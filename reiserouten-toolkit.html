@@ -203,7 +203,14 @@
   .pick{ display:flex; gap:8px; align-items:flex-start; font-size:13px; padding:3px 0; }
   .pick input{ margin-top:3px; }
   pre.draft{ margin:0; white-space:pre-wrap; font:12px/1.5 ui-monospace, Menlo, monospace; border:1px solid var(--line); border-radius:12px; padding:12px; max-height:60vh; overflow:auto; user-select:text; }
-  .week-dates{ white-space:nowrap; }
+  table.list.weeks{ font-size:14px; }
+  table.list.weeks th{ padding:10px 12px; }
+  table.list.weeks td{ padding:14px 12px; vertical-align:middle; border-bottom:1px solid var(--line); }
+  table.list.weeks tr:last-child td{ border-bottom:0; }
+  table.list.weeks tbody tr:hover{ background:var(--active); }
+  .weeks .week-name{ font-size:15px; font-weight:600; }
+  .weeks .week-dates{ white-space:nowrap; color:var(--muted); }
+  .weeks .budget-open{ display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:6px; margin-top:4px; }
   .map-head{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
   .map-week{ display:flex; align-items:center; gap:10px; }
   .map-week .btn{ font-size:21px; flex:none; }
@@ -446,6 +453,9 @@ function eventBudget(groups, eventId){
   }
   return { green, nonGreen, counted, total, programYear: latest?.programYear ?? null, at: latest?.at ?? null };
 }
+function budgetOpen(groups){
+  return [...new Set(groups.filter(group => !group.budget).map(group => group.event))].sort();
+}
 /* REIN-END */
 
 function budgetSum(budget, green, large = false){
@@ -457,7 +467,11 @@ function budgetSum(budget, green, large = false){
 
 /* ---------- Daten ---------- */
 let D = { events: [], schools: [], groups: [], options: [] };
-const ui = { view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false, progress: null, importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(), kiAgain: null, mapAll: false };
+const ui = {
+  view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false,
+  progress: null, importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(),
+  kiAgain: null, kiInfo: null, mapAll: false, budgetTried: new Set(), budgetPending: new Set()
+};
 const canEdit = () => !!HOST && HOST.canEdit();
 const ev = id => D.events.find(e => e.id === id);
 const lastEvent = () => { try { return localStorage.getItem("reiserouten-toolkit-event"); } catch(e){ return null; } };
@@ -562,25 +576,35 @@ function eventForm(e){
       ${e.id ? `<span class="grow"></span><button class="btn danger" data-act="evDelete" data-id="${esc(e.id)}"${dis()}>${ui.confirmDel === e.id ? "Wirklich löschen?" : "Projektwoche löschen"}</button>` : `<select id="evTpl" aria-label="Vorlage einsetzen" title="Planungsstand; Termine und Orte bitte prüfen"><option value="">Vorlage: SchulBrücken 2027 …</option>${VORLAGEN.map((t, i) => `<option value="${i}">${esc(t[0])} · ${dmy(t[2])} – ${dmy(t[3])}</option>`).join("")}</select>`}</div>
   </section>`;
 }
+function weekBudgetCells(event, budget){
+  const pending = ui.budgetPending.has(event);
+  const action = canEdit() ? `<button class="btn small" data-act="evBudget" data-id="${esc(event)}">Budget berechnen</button>` : "";
+  if (!budget.counted){
+    return `<td colspan="2" class="num${pending ? " src" : ""}">${pending ? "wird berechnet …" : action || "–"}</td>`;
+  }
+  const progress = budget.counted < budget.total ? `<div class="budget-open">
+    <span class="src">${esc(budget.counted)} von ${esc(budget.total)} Schulen</span>
+    ${pending ? `<span class="src">wird berechnet …</span>` : action}</div>` : "";
+  return `<td class="num">${budgetSum(budget, true)}${progress}</td><td class="num">${budgetSum(budget, false)}</td>`;
+}
+
 function viewWochen(){
   const rows = eventOrder(D.events).map(e => {
     const groups = D.groups.filter(group => group.event === e.id);
     const budget = eventBudget(D.groups, e.id);
     const persons = groups.reduce((sum, group) => sum + group.students + group.adults, 0);
-    const partial = budget.counted < budget.total;
     return `<tr class="click" data-act="open" data-id="${esc(e.id)}">
-      <td><strong>${esc(e.name)}</strong></td><td>${esc(e.place)}</td><td class="week-dates">${dmy(e.arrivalDate)} – ${dmy(e.departureDate)}</td>
-      <td class="num">${groups.length}</td><td class="num">${persons}</td>
-      <td class="num">${budgetSum(budget, true)}</td><td class="num">${budgetSum(budget, false)}</td>
-      <td class="num"${partial ? ' rowspan="2"' : ""}>
-        <button class="btn small" data-act="evEdit" data-id="${esc(e.id)}"${dis()}>Bearbeiten</button></td></tr>
-      ${partial ? `<tr><td colspan="5"></td><td colspan="2" class="num src">
-        ${budget.counted} von ${budget.total} Schulen berechnet</td></tr>` : ""}`;
+      <td><strong class="week-name">${esc(e.name)}</strong></td><td>${esc(e.place)}</td>
+      <td class="week-dates">${esc(dmy(e.arrivalDate))} – ${esc(dmy(e.departureDate))}</td>
+      <td class="num">${esc(groups.length)}</td><td class="num">${esc(persons)}</td>
+      ${weekBudgetCells(e.id, budget)}
+      <td class="num"><button class="btn small" data-act="evEdit" data-id="${esc(e.id)}"${dis()}>Bearbeiten</button></td></tr>`;
   }).join("");
   return `<section class="panel"><div class="vhead">
-    <div><h1>Projektwochen</h1><p class="muted">Anreise aller Schulen durchrechnen: Verbindungen, Vergleichspreise, Erasmus-Budget.</p></div>
+    <div><h1>Projektwochen</h1><p class="muted">Erasmus-Budget steht sofort bereit (nur Luftlinie und Personenzahl).
+      Verbindungen und Vergleichspreise berechnest du je Projektwoche.</p></div>
     <button class="btn primary" data-act="evNew"${dis()}>Neue Projektwoche</button></div>
-    ${rows ? `<div class="scroll"><table class="list"><thead><tr>
+    ${rows ? `<div class="scroll"><table class="list weeks"><thead><tr>
       <th>Name</th><th>Zielort</th><th>Zeitraum</th><th class="num">Schulen</th><th class="num">Personen</th>
       <th class="num">Green Travel</th><th class="num">Non-Green Travel</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
       : `<div class="empty"><strong>Noch keine Projektwoche</strong><span>Lege eine Projektwoche an, importiere die Schulen und lass alles berechnen.</span></div>`}
@@ -654,6 +678,7 @@ function sideWoche(){
         <p class="src">${s.cheapestMissing ? `ohne ${esc(s.cheapestMissing)} Schule(n) ohne Preis · ` : ""}Vergleichswerte, Status je Zeile</p>
         ${sumDetails("Status, Quellen und Stände der Preise", cheapest)}</div></div>` : ""}
     <div class="row"><button class="btn primary" data-act="runAll"${dis()} title="Budget, Verbindungen und Preise für alle Gruppen">Alles berechnen</button><button class="btn" data-act="import"${dis()}>Schulen importieren</button><button class="btn" data-act="excel">Excel</button><button class="btn" data-act="map">Karte</button></div>
+    ${typeof HOST.ki === "function" ? `<p class="src">Die Berechnung nutzt keine KI. KI-Recherche startest du je Schule; jede Abfrage kostet.</p>` : ""}
     ${lands.length ? `<label class="field"><span class="lbl">Land</span><select data-act="land"><option value="">alle</option>${lands.map(l => `<option${l === ui.land ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` : ""}
   </section>
   ${ui.progress ? progressPanel() : ""}${ui.importResult ? importPanel() : ""}`;
@@ -789,6 +814,22 @@ function viewSchule(){
   return `<section class="panel stack"><button class="back-link small" data-act="open" data-id="${esc(e.id)}">← ${esc(e.name)}</button><h1>${esc(s.name)}</h1></section>
     <div class="cols">${col("hin")}${col("rueck")}</div>`;
 }
+async function loadKiInfo(){
+  if (typeof HOST?.kiStatus !== "function") return;
+  try { ui.kiInfo = await HOST.kiStatus(); }
+  catch { ui.kiInfo = null; }
+}
+
+function kiInfoLine(){
+  if (!ui.kiInfo) return "";
+  const { settings, providers, usage } = ui.kiInfo;
+  if (!settings.enabled) return `<p class="src">KI-Recherche ist in der Shell ausgeschaltet (Startseite → KI-Anbindung).</p>`;
+  const model = providers?.flatMap(p => p.models).find(m => m.id === settings.model)?.name ?? settings.model;
+  const dollars = cents => (cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+  return `<p class="src">KI-Recherche an · ${esc(model)} · diesen Monat ${esc(dollars(usage.monthCents))} von
+    ${esc(dollars(settings.monthLimitCents))}</p>`;
+}
+
 function sideSchule(){
   const g = D.groups.find(x => x.id === ui.id), s = D.schools.find(x => x.id === g.school), b = g.budget;
   const comparison = ui.cmpFor === g.event ? ui.cmp?.rows.find(r => r.group === g.id) : null;
@@ -819,7 +860,8 @@ function sideSchule(){
   <section class="panel stack">
     <div class="row"><button class="btn small" data-act="resolve"${dis()}>${s.confirmed ? "Ort neu zuordnen" : "Ort auflösen und bestätigen"}</button></div>
     ${ui.resolve ? resolveList(ui.resolve, true) : ""}
-    <div class="row"><button class="btn small primary" data-act="search"${dis()}>Verbindungen suchen</button><button class="btn small" data-act="proposal">Reisevorschlag (Entwurf)</button>${HOST && typeof HOST.ki === "function" ? `<button class="btn small" data-act="ki"${dis()} title="Preise von der KI der Shell einschätzen lassen. Kostet Geld; Limits und Schlüssel verwaltet die Shell.">${ui.kiAgain === ui.id ? "Erneut fragen (kostet erneut)" : "KI-Recherche"}</button>` : ""}</div>
+    <div class="row"><button class="btn small primary" data-act="search"${dis()}>Verbindungen suchen</button><button class="btn small" data-act="proposal">Reisevorschlag (Entwurf)</button>${HOST && typeof HOST.ki === "function" ? `<button class="btn small" data-act="ki"${ui.kiInfo?.settings.enabled === false ? " disabled" : dis()} title="Preise von der KI der Shell einschätzen lassen. Kostet Geld; Limits und Schlüssel verwaltet die Shell.">${ui.kiAgain === ui.id ? "Erneut fragen (kostet erneut)" : "KI-Recherche"}</button>` : ""}</div>
+    ${kiInfoLine()}
   </section>`;
 }
 function sideHtml(){
@@ -1058,6 +1100,10 @@ async function onClick(ev_){
   if (a === "dlgClose") return closeDialog();
   if (a === "copy"){ try { await navigator.clipboard.writeText(qs("#dlg pre").textContent); toast("Entwurf kopiert."); } catch(e){ toast("Kopieren nicht möglich – bitte Text markieren."); } return; }
 
+  if (a === "evBudget"){
+    ev_.stopPropagation();
+    return calculateBudgets([id], true);
+  }
   if (a === "evNew"){ ui.editEvent = {}; ui.resolve = null; return render(); }
   if (a === "evEdit"){ ev_.stopPropagation(); ui.editEvent = JSON.parse(JSON.stringify(ev(id))); ui.resolve = null; return render(); }
   if (a === "evCancel"){ ui.editEvent = null; ui.resolve = null; ui.confirmDel = null; return render(); }
@@ -1091,12 +1137,14 @@ async function onClick(ev_){
     const again = ui.kiAgain === ui.id; ui.kiAgain = null;
     try {
       const r = await HOST.ki("reise.preise", { group: ui.id }, again);
-      await refresh(); render();
+      await refresh();
       toast(`KI-Recherche: ${r.updated} Preis(e) gespeichert.${r.hinweis ? " " + r.hinweis : ""}`, 9000);
     } catch (e){
       // Schon gefragt: zweiter Klick fragt bewusst erneut
-      if (e && e.code === "repeat"){ ui.kiAgain = ui.id; render(); }
+      if (e && e.code === "repeat") ui.kiAgain = ui.id;
       toast(e && e.message ? e.message : "KI-Recherche nicht möglich.", 9000);
+    } finally {
+      await loadKiInfo(); render();
     }
   });
   if (a === "search") return busy(async () => { const r = await run("search_connections", { group: ui.id }); await refresh(); render(); toast(r.results.filter(x => x.ok).length + " von " + r.results.length + " Suchen mit Ergebnis.", 6000); });
@@ -1110,8 +1158,9 @@ async function onClick(ev_){
   if (a === "groupSave") return busy(async () => {
     const g = D.groups.find(x => x.id === ui.id), s = D.schools.find(x => x.id === g.school);
     const r = await run("import_groups", { event: g.event, rows: [{ schule: s.name, ort: s.place, land: s.country, schueler: qs("#gS").value, begleitungen: qs("#gA").value, altersgruppen: g.ages, zusatztag: qs("#gX").checked ? 1 : 0 }] });
-    await refresh(); render(); toast(r.errors.length ? r.errors[0].message : "Gruppe gespeichert. Preise und Budget ändern sich mit der nächsten Suche.", 7000);
-  });
+    await refresh(); render();
+    toast(r.errors.length ? r.errors[0].message : "Gruppe gespeichert. Preise ändern sich mit der nächsten Suche.", 7000);
+  }).then(autoBudget);
   if (a === "select") return busy(async () => { await run("select_option", { option: id, selected: t.dataset.on === "1" }); await refresh(); render(); });
   if (a === "manual"){
     const o = D.options.find(x => x.id === id), m = o.prices.find(p => p.status === "manuell");
@@ -1145,7 +1194,55 @@ async function onImport(file){
     await refresh(); loadCompare(true);
   });
   render();
+  await autoBudget();
 }
+let budgetQueue = Promise.resolve();
+
+function calculateBudgets(events, manual = false){
+  if (!canEdit()) return;
+  const pending = events.filter(event => !ui.budgetPending.has(event));
+  if (!pending.length) return;
+  for (const event of pending){
+    ui.budgetPending.add(event);
+    if (!manual) ui.budgetTried.add(event);
+  }
+  const redraw = () => {
+    if (ui.view === "wochen") keepForm();
+    render();
+  };
+  redraw();
+  budgetQueue = budgetQueue.then(async () => {
+    const messages = [];
+    let computed = 0;
+    for (const event of pending){
+      try {
+        const { results } = await run("compute_budget", { event });
+        for (const result of results){
+          if (result.ok) computed++; else messages.push(result.message);
+        }
+      } catch { /* run meldet fehlgeschlagene Aufrufe bereits. */ }
+    }
+    try {
+      await refresh();
+      if (["woche", "karte"].includes(ui.view)) loadCompare(true);
+    } catch (e){
+      messages.push(e.message || "Budgets konnten nicht neu geladen werden.");
+    } finally {
+      for (const event of pending) ui.budgetPending.delete(event);
+      redraw();
+    }
+    const lines = manual ? [`${computed} Budgets berechnet`] : [];
+    lines.push(...messages.slice(0, 3));
+    if (messages.length > 3) lines.push(`… und ${messages.length - 3} weitere`);
+    if (lines.length) toast(lines.join(" · "), 9000);
+  });
+  return budgetQueue;
+}
+
+function autoBudget(){
+  return calculateBudgets(budgetOpen(D.groups).filter(event => !ui.budgetTried.has(event)));
+}
+
 async function refresh(){ D = (await HOST.pull()).data; }
 
 function bindSideControls(){
@@ -1192,6 +1289,10 @@ async function init(){
     } catch (e){ toast("Server nicht erreichbar (" + e.message + ").", 9000); }
   }
   applyRoute();
+  if (HOST?.status() === "in"){
+    void loadKiInfo().then(() => { if (ui.view === "schule") render(); });
+    void autoBudget();
+  }
 }
 init();
 </script>

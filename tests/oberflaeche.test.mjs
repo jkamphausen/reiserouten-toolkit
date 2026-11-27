@@ -35,3 +35,20 @@ test('Ansicht, Karte und Seitenskripte erfüllen den Oberflächenvertrag',()=>{
  assert.ok(html.includes('Vorherige Projektwoche')); assert.ok(html.includes('Nächste Projektwoche')); assert.match(html,/aria-pressed/); assert.match(html,/\.leaflet-tile-pane[^}]*grayscale\(/s); assert.match(html,/tile\.openstreetmap\.org/);
  for(const m of html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/gi)) assert.doesNotThrow(()=>new vm.Script(m[1]));
 });
+
+test('budgetOpen sortiert offene Wochen und gibt jede Kennung nur einmal zurück', () => {
+ const budgetOpen = vm.runInNewContext(`(() => { ${rein?.[1] ?? ''}; return budgetOpen; })()`);
+ const groups = [{ event: 'c', budget: null }, { event: 'a', budget: { green: 0 } }, { event: 'b' }, { event: 'c' }, { event: 'd', budget: {} }];
+ assert.deepEqual(Array.from(budgetOpen(groups)), ['b', 'c']);
+ assert.deepEqual(Array.from(budgetOpen([])), []);
+});
+
+test('Wochenliste hat eine Zeile pro Woche, Budgetaktion und Hinweis zur KI', () => {
+ const start = html.indexOf('function viewWochen');
+ const view = html.slice(start, html.indexOf('\nfunction ', start + 10));
+ assert.ok(view.includes('class="list weeks"'));
+ assert.doesNotMatch(view, /rowspan/);
+ assert.ok(html.includes('data-act="evBudget"'));
+ assert.match(html, /table\.list\.weeks td\s*\{[^}]*vertical-align\s*:\s*middle/);
+ assert.ok(html.includes('Die Berechnung nutzt keine KI'));
+});
