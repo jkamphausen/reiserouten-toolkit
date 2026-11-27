@@ -83,3 +83,9 @@ Oberfläche → Reisevorschlag → Karte.
 3. Pauschalen gegen den Programmleitfaden 2027 prüfen, Quelle in der Konfiguration vermerken.
 4. Veröffentlichung: Transitous verlangt quelloffenen Code. `unified-toolkits` ist privat; deshalb liegt
    alles Reise-Spezifische im eigenen Repo und wird in die Shell übernommen.
+
+## Für später gemerkt
+
+- **Zuordnung Schule ↔ Ort (27.11.2026):** Ausrechnen, welche Schule an welcher Schulwoche günstiger anreist
+  (Kosten und Reisezeit je Schule für jeden Zielort, als Hilfe bei der Verteilung der Schulen auf die Wochen).
+  Noch nicht gebaut.
