@@ -179,6 +179,7 @@ test('Ablauf vom Import bis zum Excel-Export, zweiter Lauf ohne Netz, Ausfall ei
 		const mine = opts.filter((o) => o.group.includes(g) && o.mode === m && o.dir === 'hin').sort((a, b) => a.rank - b.rank);
 		assert.ok(mine.length >= (g === 'krakow' && m === 'bahn' ? 0 : 1) && mine.length <= 3, `${g} ${m}: ${mine.length}`);
 		assert.ok(mine.every((o) => Date.parse(o.arr) <= Date.parse('2026-12-06T17:00:00Z')), 'Ankunft vor der spätesten Ankunft');
+		assert.ok(mine.every((o) => g === 'budapest' || o.arr >= '2026-12-05T23:00:00Z'), 'Ankunft am Anreisetag (Budapest hat Zusatztag: auch am Vortag)');
 		if (m === 'fernbus') assert.ok(mine.every((o) => o.legs.some((l) => l.kind === 'fernbus')));
 		else assert.ok(mine.every((o) => !o.legs.some((l) => l.kind === 'fernbus')));
 	}

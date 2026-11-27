@@ -6,7 +6,7 @@
  */
 import { bestPrice, Fail, validate, type AnyDoc, type Env, type Event, type Group, type Kind, type Leg, type Option, type Price, type School } from './modell.ts';
 import { ask, bookingLinks, estimatePrice, geocodeUrl, isRailStop, offReason, planUrl, Q, reduceGeocode, reducePlan, sourcePrice, SourceError, type Itinerary } from './quellen.ts';
-import { airport, budget, DIRS, EINST, ERASMUS, flightMinutes, hash, haversine, isDate, isTime, MODES, nearestAirports, slug, travelDate, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
+import { addDays, airport, budget, DIRS, EINST, ERASMUS, flightMinutes, hash, haversine, isDate, isTime, MODES, nearestAirports, slug, travelDate, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
 import { compare, exportTable, MODE_NAME, pick, proposal } from './vergleich.ts';
 
@@ -128,12 +128,22 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 			return done(false, old.length, `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${err.message}`, err.message);
 		}
 		const extraOk = g.extraDay > 0;
-		const ranked = its
+		const inTime = its
 			.filter((it) => it.legs.length && (mode !== 'fernbus' || it.legs.some((l) => l.kind === 'fernbus')))
-			.filter((it) => (dir === 'hin' ? Date.parse(it.arr) <= +deadline : Date.parse(it.dep) >= +deadline))
+			.filter((it) => (dir === 'hin' ? Date.parse(it.arr) <= +deadline : Date.parse(it.dep) >= +deadline));
+		// Ankunft am Anreisetag, Abfahrt am Abreisetag (Ortszeit am Ziel). Mit Zusatztag auch am Vortag bzw. Folgetag.
+		const onDay = inTime.filter((it) => {
+			const day = localDay(dir === 'hin' ? it.arr : it.dep, e.tz);
+			return day === t.date || (extraOk && day === addDays(t.date, dir === 'hin' ? -1 : 1));
+		});
+		// Kennt die Quelle für den Tag selbst keine Fahrt (etwa weil ein örtlicher Fahrplan dort endet), weicht sie auf
+		// andere Tage aus. Dann gilt die nächstliegende Fahrt – gekennzeichnet, nicht stillschweigend.
+		const offDay = !onDay.length && inTime.length > 0;
+		if (offDay) stale = `${stale ? stale + ' ' : ''}Für den ${t.date} selbst kennt die Quelle keine passende Fahrt; gezeigt werden die nächstliegenden Fahrten an anderen Tagen.`;
+		const ranked = (offDay ? inTime : onDay)
 			.map((it) => {
 				// Ohne Zusatztag soll die Reise am Reisetag selbst beginnen (hin) bzw. enden (rück).
-				const needsExtraDay = dir === 'hin' ? localDay(it.dep, it.legs[0].fromTz) < t.date : localDay(it.arr, it.legs[it.legs.length - 1].toTz) > t.date;
+				const needsExtraDay = dir === 'hin' ? localDay(it.dep, it.legs[0].fromTz) < localDay(it.arr, e.tz) : localDay(it.arr, it.legs[it.legs.length - 1].toTz) > localDay(it.dep, e.tz);
 				return { it, needsExtraDay, score: it.minutes + EINST.umstieg_malus_min * it.transfers + (needsExtraDay && !extraOk ? 100000 : 0) };
 			})
 			.sort((a, b) => a.score - b.score || a.it.dep.localeCompare(b.it.dep))

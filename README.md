@@ -160,8 +160,9 @@ Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
   Abfahrt. Gespeichert werden je Richtung und Verkehrsmittel die besten drei nach Dauer plus 30 Minuten je Umstieg.
 - **Ersatztag:** Liegt der Reisetag mehr als 21 Tage voraus, wird mit dem nächsten gleichen Wochentag ab
   heute in 7 Tagen gerechnet und die Option gekennzeichnet. Buchungslinks zeigen auf den echten Reisetag.
-- **Zusatztag:** Ohne Zusatztag stehen Verbindungen hinten, die vor dem Anreisetag abfahren oder nach dem
-  Abreisetag ankommen; mit Zusatztag zählen sie gleich.
+- **Reisetag:** Es zählen nur Verbindungen, die am Anreisetag ankommen bzw. am Abreisetag abfahren.
+- **Zusatztag:** Mit Zusatztag zählen auch Ankunft am Vortag und Abfahrt am Folgetag, und Fahrten über Nacht
+  stehen nicht mehr hinten.
 - **Flug:** wird geprüft, wenn die beste Bahnverbindung mindestens 12 Stunden braucht (je Schulwoche
   einstellbar) oder die Bahnsuche nichts fand. In Stufe 1 ist der Flug eine Abschätzung ohne Flugplandaten
   (`config/preisregeln.json` → `flugdauer`) und so gekennzeichnet.
