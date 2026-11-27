@@ -9,10 +9,10 @@ import type { Cell as XCell } from './tabelle.ts';
 
 export const MODE_NAME: Record<Mode, string> = { bahn: 'Bahn', fernbus: 'Fernbus', flug: 'Flug' };
 export const STATUS_NAME: Record<Status, string> = {
-	schaetzung: 'Schätzung', abgefragt: 'abgefragt', hochgerechnet: 'hochgerechnet', manuell: 'von Hand',
+	schaetzung: 'Schätzung', abgefragt: 'abgefragt', hochgerechnet: 'hochgerechnet', ki: 'KI-Recherche', manuell: 'von Hand',
 	nicht_veroeffentlicht: 'noch nicht veröffentlicht', nicht_verfuegbar: 'nicht verfügbar'
 };
-const WORST: Status[] = ['manuell', 'abgefragt', 'hochgerechnet', 'schaetzung'];
+const WORST: Status[] = ['manuell', 'abgefragt', 'hochgerechnet', 'ki', 'schaetzung'];
 
 export interface Part { dir: Dir; option: string; minutes: number; transfers: number; price: Price | null; substitute: boolean; estimated: boolean; selected: boolean }
 export interface ModeCell { total: number | null; status: Status | null; minutes: number | null; transfers: number | null; parts: Part[]; note: string | null; covered: boolean | null }

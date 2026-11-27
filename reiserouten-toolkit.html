@@ -135,6 +135,7 @@
   .num{ text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .tag{ display:inline-flex; align-items:center; gap:4px; padding:1px 7px; border-radius:9px; font-size:11px; font-weight:600; border:1px solid var(--line); white-space:nowrap; }
   .tag.schaetzung{ border-style:dashed; color:var(--muted); }
+  .tag.ki{ border-style:dotted; }
   .tag.manuell{ border-color:var(--accent); }
   .tag.abgefragt, .tag.hochgerechnet{ border-color:var(--ok); color:var(--ok); }
   .tag.nicht_verfuegbar, .tag.nicht_veroeffentlicht{ color:var(--warn); border-color:var(--warn); }
@@ -376,9 +377,9 @@ function setTheme(t){ document.documentElement.dataset.theme = t; try { localSto
 
 const TZ = "Europe/Berlin";
 const MODES = ["bahn", "fernbus", "flug"], MODE = { bahn:"Bahn", fernbus:"Fernbus", flug:"Flug" }, DIR = { hin:"Hinreise", rueck:"Rückreise" };
-const STATUS = { schaetzung:"Schätzung", abgefragt:"abgefragt", hochgerechnet:"hochgerechnet", manuell:"von Hand", nicht_veroeffentlicht:"noch nicht veröffentlicht", nicht_verfuegbar:"nicht verfügbar" };
-const SHORT_STATUS = { schaetzung:"S", abgefragt:"A", hochgerechnet:"H", manuell:"M" };
-const PRIO = ["manuell", "abgefragt", "hochgerechnet", "schaetzung"];
+const STATUS = { schaetzung:"Schätzung", abgefragt:"abgefragt", hochgerechnet:"hochgerechnet", ki:"KI-Recherche", manuell:"von Hand", nicht_veroeffentlicht:"noch nicht veröffentlicht", nicht_verfuegbar:"nicht verfügbar" };
+const SHORT_STATUS = { schaetzung:"S", abgefragt:"A", hochgerechnet:"H", ki:"K", manuell:"M" };
+const PRIO = ["manuell", "abgefragt", "hochgerechnet", "ki", "schaetzung"];
 const KNAPP_MIN = 10;
 const eur = n => n == null ? "–" : n.toLocaleString("de-DE", { maximumFractionDigits: 2 }) + " €";
 const dur = m => m == null ? "–" : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
@@ -400,7 +401,7 @@ const budgetMark = (b, green, compact) => {
 
 /* ---------- Daten ---------- */
 let D = { events: [], schools: [], groups: [], options: [] };
-const ui = { view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false, progress: null, importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set() };
+const ui = { view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false, progress: null, importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(), kiAgain: null };
 const canEdit = () => !!HOST && HOST.canEdit();
 const ev = id => D.events.find(e => e.id === id);
 const lastEvent = () => { try { return localStorage.getItem("reiserouten-toolkit-event"); } catch(e){ return null; } };
@@ -550,7 +551,7 @@ function viewWoche(){
       <td><span class="light ${esc(r.light)}" title="${esc(r.lightText)}"><i></i>${esc(lightLabel)}</span></td></tr>`;
     }).join("")}
     </tbody></table>
-    <p class="src compare-legend">S Schätzung · A Abgefragt · H Hochgerechnet · M Von Hand · G/NG Budget grün/nicht grün · Δ Differenz. Quelle und Stand beim Überfahren und in der Schulansicht.</p></div>`;
+    <p class="src compare-legend">S Schätzung · A Abgefragt · H Hochgerechnet · K KI-Recherche · M Von Hand · G/NG Budget grün/nicht grün · Δ Differenz. Quelle und Stand beim Überfahren und in der Schulansicht.</p></div>`;
   }
   return `<section class="panel"><h1>${esc(e.name)}</h1></section><section class="panel compare-panel">${table}</section>`;
 }
@@ -739,7 +740,7 @@ function sideSchule(){
   <section class="panel stack">
     <div class="row"><button class="btn small" data-act="resolve"${dis()}>${s.confirmed ? "Ort neu zuordnen" : "Ort auflösen und bestätigen"}</button></div>
     ${ui.resolve ? resolveList(ui.resolve, true) : ""}
-    <div class="row"><button class="btn small primary" data-act="search"${dis()}>Verbindungen suchen</button><button class="btn small" data-act="proposal">Reisevorschlag (Entwurf)</button></div>
+    <div class="row"><button class="btn small primary" data-act="search"${dis()}>Verbindungen suchen</button><button class="btn small" data-act="proposal">Reisevorschlag (Entwurf)</button>${HOST && typeof HOST.ki === "function" ? `<button class="btn small" data-act="ki"${dis()} title="Preise von der KI der Shell einschätzen lassen. Kostet Geld; Limits und Schlüssel verwaltet die Shell.">${ui.kiAgain === ui.id ? "Erneut fragen (kostet erneut)" : "KI-Recherche"}</button>` : ""}</div>
   </section>`;
 }
 function sideHtml(){
@@ -881,6 +882,18 @@ async function onClick(ev_){
     ui.progress.done = true; loadCompare(true);
   }).then(() => { if (ui.progress && !ui.progress.done){ ui.progress.done = true; render(); } });
 
+  if (a === "ki") return busy(async () => {
+    const again = ui.kiAgain === ui.id; ui.kiAgain = null;
+    try {
+      const r = await HOST.ki("reise.preise", { group: ui.id }, again);
+      await refresh(); render();
+      toast(`KI-Recherche: ${r.updated} Preis(e) gespeichert.${r.hinweis ? " " + r.hinweis : ""}`, 9000);
+    } catch (e){
+      // Schon gefragt: zweiter Klick fragt bewusst erneut
+      if (e && e.code === "repeat"){ ui.kiAgain = ui.id; render(); }
+      toast(e && e.message ? e.message : "KI-Recherche nicht möglich.", 9000);
+    }
+  });
   if (a === "search") return busy(async () => { const r = await run("search_connections", { group: ui.id }); await refresh(); render(); toast(r.results.filter(x => x.ok).length + " von " + r.results.length + " Suchen mit Ergebnis.", 6000); });
   if (a === "resolve") return busy(async () => { ui.resolve = await run("resolve_place", { school: D.groups.find(g => g.id === ui.id).school }); render(); });
   if (a === "confirm") return busy(async () => {

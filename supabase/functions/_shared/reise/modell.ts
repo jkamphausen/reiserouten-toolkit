@@ -106,8 +106,8 @@ export function validate(kind: Kind, d: unknown): string | null {
 	return null;
 }
 
-/** Rangfolge, welcher Preis einer Option gilt: Handeingabe vor Anbieter vor Schätzung. */
-const PRIO: Status[] = ['manuell', 'abgefragt', 'hochgerechnet', 'schaetzung'];
+/** Rangfolge, welcher Preis einer Option gilt: Handeingabe vor Anbieter vor KI-Recherche vor Schätzung. */
+const PRIO: Status[] = ['manuell', 'abgefragt', 'hochgerechnet', 'ki', 'schaetzung'];
 export function bestPrice(o: Option): Price | null {
 	for (const s of PRIO) { const p = o.prices.find((x) => x.status === s && x.total !== null); if (p) return p; }
 	return null;

@@ -51,7 +51,7 @@ const EVENT = str('ID der Schulwoche (aus list_events), z. B. ev-schulbruecke-lu
 const GROUP = str('ID der Gruppe (aus list_groups oder compare_event)');
 const OPTION = str('ID der Reiseoption (aus search_connections oder compare_event → parts[].option)');
 const OFFLINE = { type: 'boolean', description: 'true = nichts im Netz anfragen, nur den Zwischenspeicher verwenden' };
-const PRICE_RULE = 'Jeder Preis in der Antwort trägt source (Quelle), at (Abfragezeit) und status (schaetzung, abgefragt, hochgerechnet, manuell, nicht_veroeffentlicht, nicht_verfuegbar).';
+const PRICE_RULE = 'Jeder Preis in der Antwort trägt source (Quelle), at (Abfragezeit) und status (schaetzung, abgefragt, hochgerechnet, ki, manuell, nicht_veroeffentlicht, nicht_verfuegbar).';
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 const TOOLS = [

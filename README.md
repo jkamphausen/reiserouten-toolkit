@@ -5,7 +5,7 @@ Fernbus und Flug nebeneinander, daneben das Erasmus-Budget. Ein Probierwerkzeug,
 
 ## Grundsätze
 
-1. **Keine KI im Toolkit.** Auswahl, Sortierung, Schätzung und Texte entstehen aus festen Regeln und Vorlagen (`config/*.json`).
+1. **Keine KI im Toolkit.** Auswahl, Sortierung, Schätzung und Texte entstehen aus festen Regeln und Vorlagen (`config/*.json`). Die Toolkits-Shell kann zusätzlich eine abschaltbare KI-Recherche für Preise anbieten. Das Toolkit kennt dafür nur den Preisstatus `ki` und zeigt den Knopf nur, wenn die Shell die Funktion bereitstellt; der Aufruf, der Schlüssel und die Kostenkontrolle liegen in der Shell, nicht in diesem Repo.
 2. **Jeder Arbeitsschritt ist ein MCP-Werkzeug** – und geht genauso über die Oberfläche. Beide rufen dieselbe Stelle auf.
 3. **Jeder Betrag trägt Quelle, Abfragezeit und Status.** Ein Preis ohne diese drei Angaben wird nicht gespeichert (`modell.ts`).
 4. **Nicht gebaut:** Buchen, Bezahlen, Reservieren, Versand von Nachrichten, Speicherung von Namen oder anderen personenbezogenen Daten.
@@ -173,7 +173,7 @@ Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
   einstellbar) oder die Bahnsuche nichts fand. In Stufe 1 ist der Flug eine Abschätzung ohne Flugplandaten
   (`config/preisregeln.json` → `flugdauer`) und so gekennzeichnet.
 - **Preisschätzung:** je Option immer vorhanden, nach `config/preisregeln.json` (Entfernung, Land, Verkehrsmittel).
-- **Welcher Preis gilt:** Handeingabe vor Anbieterpreis vor Schätzung.
+- **Welcher Preis gilt:** Handeingabe vor Anbieterpreis (abgefragt, hochgerechnet) vor KI-Recherche (`ki`) vor Schätzung.
 - **Vergleich:** je Verkehrsmittel Hin- und Rückreise zusammen. Budget grün gilt für Bahn und Fernbus, nicht
   grün für den Flug. Differenz = Budget minus günstigste Option.
 - **Ampel:** grün = Budget deckt die Bahn, gelb = deckt nur Fernbus oder Flug, rot = deckt nichts, grau = Daten fehlen.

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { bandFor, budget, estimate, haversine, travelDate, zonedToUtc, STATUS } from '../supabase/functions/_shared/reise/rechnen.ts';
 import { parseCsv, readImport, readXlsx, writeXlsx, fromBase64 } from '../supabase/functions/_shared/reise/tabelle.ts';
-import { priceError, validate } from '../supabase/functions/_shared/reise/modell.ts';
+import { bestPrice, priceError, validate } from '../supabase/functions/_shared/reise/modell.ts';
 import { ask, SourceError } from '../supabase/functions/_shared/reise/quellen.ts';
 import { TOOLS } from '../supabase/functions/_shared/reise/werkzeuge.ts';
 import { makeEnv } from './helfer.mjs';
@@ -87,7 +87,7 @@ test('Kein Preis ohne Quelle, Abfragezeit und Status', () => {
 	assert.ok(priceError({ ...ok, status: 'geraten' }));
 	assert.ok(priceError({ ...ok, status: 'nicht_verfuegbar' }), 'Status ohne Betrag darf keinen tragen');
 	assert.equal(priceError({ ...ok, total: null, perPerson: null, status: 'nicht_veroeffentlicht' }), null);
-	assert.equal(STATUS.length, 6);
+	assert.equal(STATUS.length, 7);
 	assert.match(validate('option', { id: 'op-1', group: 'g', dir: 'hin', mode: 'bahn', minutes: 1, transfers: 0, legs: [], requestedDate: '2027-09-19', date: '2027-09-19', substitute: false, selected: false, source: { name: 'T', at: ok.at }, prices: [ok], links: [], hints: [] }), /Preisschätzung/);
 });
 
@@ -294,4 +294,12 @@ test('Echter Reisetag zuerst, Ersatztag nur als Rückgriff; knappe Umstiege fall
 	assert.deepEqual(Object.keys(g.substitute), ['rueck']);
 	const opts = (await env.store.list('option')).filter((o) => o.dir === 'hin').sort((a, b) => a.rank - b.rank);
 	assert.deepEqual(opts.map((o) => [o.substitute, o.date, o.legs[0].arr]), [[false, '2027-01-21', '2027-01-21T09:44:00Z'], [false, '2027-01-21', '2027-01-21T10:00:00Z']], 'ruhiger Umstieg vor knappem');
+});
+
+test('Preisstatus ki: gültig mit Betrag, Rang zwischen Anbieter und Schätzung', () => {
+	const p = (status, total) => ({ total, perPerson: total, currency: 'EUR', source: 'Quelle', at: '2026-11-27T10:00:00Z', status });
+	assert.equal(priceError(p('ki', 80)), null);
+	assert.match(priceError(p('ki', null)), /Betrag/);
+	assert.equal(bestPrice({ prices: [p('schaetzung', 99), p('ki', 80)] }).status, 'ki');
+	assert.equal(bestPrice({ prices: [p('ki', 80), p('manuell', 70), p('schaetzung', 99)] }).status, 'manuell');
 });
