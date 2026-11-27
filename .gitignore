@@ -1,0 +1,11 @@
+node_modules
+.DS_Store
+
+# Zugangsdaten nie einchecken
+.env
+.env.*
+!.env.example
+
+# Daten und Ausgaben bleiben lokal
+data/
+*.xlsx
