@@ -89,3 +89,8 @@ Oberfläche → Reisevorschlag → Karte.
 - **Zuordnung Schule ↔ Ort (27.11.2026):** Ausrechnen, welche Schule an welcher Schulwoche günstiger anreist
   (Kosten und Reisezeit je Schule für jeden Zielort, als Hilfe bei der Verteilung der Schulen auf die Wochen).
   Noch nicht gebaut.
+- **Reisekosten vergangener Jahre (27.11.2026):** Der Auftraggeber liefert bei Gelegenheit eine Übersicht.
+  Damit die Preisschätzung (`preisregeln.json`) abgleichen – der erste Vergleich mit bahn.de zeigte, dass sie
+  für Gruppen im Inland deutlich zu hoch liegt (Euskirchen–Stuttgart, 7 Reisende: bahn.de ab 139,93 €).
+- **Ersatztag verfeinern:** bei Rückgriff den spätesten gleichen Wochentag nehmen, den die Quelle noch kennt,
+  Ferienwochen meiden, mehrere gleiche Wochentage vergleichen. Wartet auf Freigabe (kostet Abfragen).
