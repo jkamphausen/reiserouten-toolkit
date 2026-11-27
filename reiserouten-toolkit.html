@@ -15,6 +15,8 @@
     --warn:#9a5b00; --ok:#2e7d4f; --err:#b3261e;
     --accent:#e8b54a; --accent-ink:#141414; --field:#ffffff; --field-line:#d6d3cb;
     --card:#ffffff; --axis:#141414;
+    --leg-bahn:#292635; --leg-bahn-ink:#ffffff; --leg-nah:#dedbd4; --leg-nah-ink:#201e1b;
+    --leg-bus:#315c4d; --leg-bus-ink:#ffffff; --leg-flug:#75466b; --leg-flug-ink:#ffffff;
   }
   @media (prefers-color-scheme: dark){
     :root:not([data-theme="light"]){
@@ -23,6 +25,8 @@
       --line:#2f2f33; --dash:#55555c; --text:#f5f5f7; --muted:#a1a1a8;
       --warn:#f2c46b; --ok:#6fcf97; --err:#ff8a80; --field:#141416; --field-line:#3a3a40;
       --card:#232326; --axis:#f5f5f7;
+      --leg-bahn:#dcd9ee; --leg-bahn-ink:#1d1b2a; --leg-nah:#8f8b85; --leg-nah-ink:#201e1b;
+      --leg-bus:#92cbbb; --leg-bus-ink:#162b25; --leg-flug:#d7a3cc; --leg-flug-ink:#30192c;
     }
   }
   :root[data-theme="dark"]{
@@ -31,6 +35,8 @@
     --line:#2f2f33; --dash:#55555c; --text:#f5f5f7; --muted:#a1a1a8;
     --warn:#f2c46b; --ok:#6fcf97; --err:#ff8a80; --field:#141416; --field-line:#3a3a40;
     --card:#232326; --axis:#f5f5f7;
+    --leg-bahn:#dcd9ee; --leg-bahn-ink:#1d1b2a; --leg-nah:#8f8b85; --leg-nah-ink:#201e1b;
+    --leg-bus:#92cbbb; --leg-bus-ink:#162b25; --leg-flug:#d7a3cc; --leg-flug-ink:#30192c;
   }
   *{ box-sizing:border-box; }
   html,body{ margin:0; height:100%; overflow:hidden; }
@@ -63,7 +69,7 @@
   #rail .spacer{ flex:1; }
 
   .panel{ background:var(--panel); border-radius:18px; padding:20px; min-width:0; }
-  h1{ margin:0; font-size:22px; font-weight:700; } h2{ margin:0; font-size:15px; font-weight:600; } h3{ margin:0; font-size:13px; font-weight:600; } p{ margin:0; }
+  h1{ margin:0; font-size:22px; font-weight:700; } h2{ margin:0; font-size:15px; font-weight:600; } h3,h4{ margin:0; font-size:13px; font-weight:600; } p{ margin:0; }
   .muted{ color:var(--muted); } .small{ font-size:12px; }
   .row{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
   .stack{ display:flex; flex-direction:column; gap:8px; min-width:0; }
@@ -113,17 +119,18 @@
   .syncst[data-s=saving] i{ background:#d9a400; }
   .syncst[data-s=error] i{ background:#d0433a; }
   /* ============ Reiserouten ============ */
-  #app{ grid-template-columns:64px minmax(0,1fr); }
-  @media (max-width:1180px){ #app{ grid-template-columns:64px minmax(0,1fr); } }
-  @media (max-width:720px){ #app{ grid-template-columns:minmax(0,1fr); } }
   #view{ background:transparent; padding:0; display:flex; flex-direction:column; gap:16px; }
-  .kpis{ display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; }
+  #sideBody{ gap:12px; }
+  #sideBody .panel{ padding:14px; }
+  .kpis{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
   .kpi{ border:1px solid var(--line); border-radius:14px; padding:12px 14px; }
   .kpi b{ display:block; font-size:20px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .kpi.wide{ grid-column:1 / -1; }
   .scroll{ overflow-x:auto; }
   table.list td{ vertical-align:top; }
   table.list th button{ all:unset; cursor:pointer; }
   table.list th button:hover{ color:var(--text); }
+  table.list th button:focus-visible{ outline:2px solid var(--text); outline-offset:2px; }
   table.list th[aria-sort] button::after{ content:" ↑"; } table.list th[aria-sort=descending] button::after{ content:" ↓"; }
   .num{ text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .tag{ display:inline-flex; align-items:center; gap:4px; padding:1px 7px; border-radius:9px; font-size:11px; font-weight:600; border:1px solid var(--line); white-space:nowrap; }
@@ -132,18 +139,61 @@
   .tag.abgefragt, .tag.hochgerechnet{ border-color:var(--ok); color:var(--ok); }
   .tag.nicht_verfuegbar, .tag.nicht_veroeffentlicht{ color:var(--warn); border-color:var(--warn); }
   .tag.warn{ color:var(--warn); border-color:var(--warn); }
+  .tag.compact{ font-size:10px; line-height:1.3; padding:0 3px; }
+  .kpi b.with-price{ display:flex; align-items:baseline; flex-wrap:wrap; gap:4px; }
+  .compare-panel{ padding:12px; }
+  table.compare{ table-layout:fixed; min-width:700px; font-size:12px; }
+  table.compare th, table.compare td{ padding:5px 3px; }
+  table.compare th{ font-size:10px; letter-spacing:0; white-space:normal; }
+  table.compare .clip{ display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .compare .school-link{ width:100%; padding:0; border:0; background:transparent; color:inherit; font:inherit; font-weight:700; text-align:left; cursor:pointer; }
+  .compare .school-link:hover{ text-decoration:underline; }
+  .compare .school-link:focus-visible{ outline-offset:-2px; }
+  .compare .budget-line, .compare .mode-price{ white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .compare .budget-line, .compare .mode-price, .compare .diff{ font-size:11px; }
+  .compare .warn-symbol{ color:var(--warn); }
+  .covered{ color:var(--ok); }
+  .compare .light{ display:flex; gap:3px; font-size:11px; }
+  .compare .light i{ width:8px; height:8px; }
+  .compare-legend{ margin-top:8px; font-size:10px; }
   .src{ font-size:11px; color:var(--muted); line-height:1.3; }
   .light{ display:inline-flex; align-items:center; gap:6px; font-size:12px; }
   .light i{ width:12px; height:12px; border-radius:50%; flex:none; background:var(--dash); }
   .light.gruen i{ background:#2f9e5b; } .light.gelb i{ background:#d9a400; } .light.rot i{ background:#d0433a; }
-  .cols{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
-  @media (max-width:980px){ .cols{ grid-template-columns:minmax(0,1fr); } }
-  .opt{ border:1px solid var(--line); border-radius:14px; padding:12px 14px; display:flex; flex-direction:column; gap:8px; }
+  .cols{ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%, 340px),1fr)); align-items:start; gap:12px; }
+  .route-col{ padding:12px; }
+  .route-mode + .route-mode{ margin-top:4px; }
+  .opt{ border:1px solid var(--line); border-radius:14px; background:var(--card); }
   .opt.sel{ border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
-  .opt h3{ font-size:14px; }
-  .legs{ margin:0; padding:0; list-style:none; font-size:12px; display:flex; flex-direction:column; gap:2px; }
-  .legs li{ display:grid; grid-template-columns:92px minmax(0,1fr); gap:8px; }
+  .opt-head{ display:grid; grid-template-columns:minmax(0,1fr) clamp(100px, 30%, 144px); }
+  .opt-summary, .opt-price, .opt-details{ padding:9px; }
+  .opt-times{ display:flex; align-items:baseline; gap:4px 6px; flex-wrap:wrap; font-size:11px; font-variant-numeric:tabular-nums; }
+  .opt-times strong{ font-size:16px; line-height:1.2; }
+  .opt-times > span, .opt-times strong{ white-space:nowrap; }
+  .opt-times sup{ font-size:10px; }
+  .opt-flags{ margin-left:auto; justify-content:flex-end; gap:3px; }
+  .leg-bar{ display:flex; align-items:stretch; gap:3px; overflow-x:auto; scrollbar-width:thin; }
+  .leg-segment{ flex:var(--weight) 1 0; min-width:36px; padding:3px 4px; border-radius:5px; overflow:hidden; white-space:nowrap;
+    text-overflow:ellipsis; text-align:center; font-size:11px; font-weight:700; background:var(--leg-nah); color:var(--leg-nah-ink); }
+  .leg-segment.bahn{ background:var(--leg-bahn); color:var(--leg-bahn-ink); }
+  .leg-segment.fernbus{ background:var(--leg-bus); color:var(--leg-bus-ink); }
+  .leg-segment.flug{ background:var(--leg-flug); color:var(--leg-flug-ink); }
+  .leg-gap{ flex:none; align-self:center; font-size:12px; }
+  .opt-stops{ display:flex; justify-content:space-between; gap:8px; font-size:12px; }
+  .opt-stops span{ min-width:0; overflow-wrap:anywhere; }
+  .opt-stops span:last-child{ text-align:right; }
+  .opt-toggle{ align-self:center; border:0; }
+  .opt-toggle::after{ content:""; width:6px; height:6px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(45deg) translateY(-2px); }
+  .opt-toggle[aria-expanded="true"]::after{ transform:rotate(225deg) translate(-1px,-1px); }
+  .opt-price{ border-left:1px solid var(--line); align-items:center; justify-content:center; text-align:center; gap:3px; }
+  .opt-price strong{ font-size:17px; font-variant-numeric:tabular-nums; }
+  .opt-price .tag{ white-space:normal; }
+  .opt-price .btn{ margin-top:4px; font-size:11px; line-height:1.2; padding:4px; }
+  .opt-details{ border-top:1px solid var(--line); }
+  .opt-details[hidden]{ display:none; }
+  .legs{ margin:0; padding:0; list-style:none; font-size:12px; }
   .legs time{ color:var(--muted); font-variant-numeric:tabular-nums; }
+  .legs .tight{ color:var(--warn); }
   .prices{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px; font-size:13px; }
   .prices li{ display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; }
   .steps{ margin:0; padding:0; list-style:none; font-size:12px; display:flex; flex-direction:column; gap:3px; }
@@ -155,12 +205,122 @@
   #map{ height:calc(100dvh - 220px); min-height:360px; border-radius:14px; z-index:0; }
   .foot{ font-size:11px; color:var(--muted); padding:0 4px 4px; }
   .foot a, a.lnk{ color:inherit; text-decoration:underline; }
+  .back-link{ align-self:flex-start; border:0; padding:0; background:none; color:inherit; font-family:inherit; text-decoration:underline; cursor:pointer; }
   dialog{ border:none; border-radius:18px; background:var(--panel); color:var(--text); padding:20px; width:min(760px, 94vw); }
   dialog::backdrop{ background:rgba(0,0,0,.45); }
   .busy{ opacity:.6; pointer-events:none; }
+  /* SIDEUI-START – Seitenleiste: ein-/ausblenden und Breite ziehen (gleicher Baustein in allen Toolkits) */
+  #app{ position:relative; }
+  .sidehead{ display:flex; justify-content:flex-end; margin:-6px 0 -10px; }
+  .sidebtn{ display:inline-flex; align-items:center; gap:6px; border:none; background:transparent; color:var(--muted); font:inherit; font-size:12px; padding:4px 6px 4px 10px; border-radius:8px; cursor:pointer; }
+  .sidebtn:hover{ background:var(--active); color:var(--text); }
+  .sidereopen{ display:none; position:absolute; z-index:35; top:var(--side-pad,16px); right:var(--side-pad,16px); width:28px; height:28px; padding:0; border:1px solid var(--line); border-radius:8px; background:var(--panel); color:var(--muted); cursor:pointer; align-items:center; justify-content:center; }
+  .sidereopen:hover, .sidereopen:focus-visible{ color:var(--text); background:var(--active); }
+  .sidesplit{ display:none; position:absolute; z-index:30; top:var(--side-pad,16px); bottom:var(--side-pad,16px); width:12px; cursor:col-resize; touch-action:none; outline:none; }
+  .sidesplit::after{ content:""; position:absolute; left:4px; top:50%; width:4px; height:44px; margin-top:-22px; border-radius:2px; background:var(--dash); opacity:0; transition:opacity .15s; }
+  .sidesplit:hover::after, .sidesplit:focus-visible::after, .sidesplit.drag::after{ opacity:1; }
+  .sidesplit:focus-visible::after{ background:var(--sel, var(--text)); }
+  body.sidedrag{ cursor:col-resize; user-select:none; }
+  body.sidedrag iframe{ pointer-events:none; }
+  @media (min-width:1181px){
+    #app{ grid-template-columns:var(--rail-w,64px) minmax(0,1fr) var(--side-w,360px); }
+    body:not(.focus) .sidesplit{ display:block; }
+    body.focus #app{ grid-template-columns:var(--rail-w,64px) minmax(0,1fr) 28px; }
+    body.focus #side{ display:none; }
+    body.focus .sidereopen{ display:flex; }
+  }
+  @media (max-width:1180px){
+    body[data-side="stack"] .sidehead{ display:none; }
+    body[data-side="overlay"] #app{ grid-template-columns:var(--rail-w,64px) minmax(0,1fr) 28px; }
+    body[data-side="overlay"]:not(.sideopen) .sidereopen{ display:flex; }
+  }
+  @media (max-width:720px){
+    body[data-side="overlay"] #app{ grid-template-columns:minmax(0,1fr); }
+    .sidereopen{ position:fixed; top:8px; right:8px; }
+  }
+  /* SIDEUI-END */
 </style>
 </head>
-<body>
+<body data-side="overlay" data-side-key="reiserouten-toolkit-side" data-side-width="340">
+<button class="sidereopen" data-side-toggle="open" aria-controls="side" aria-expanded="false" title="Seitenleiste einblenden" aria-label="Seitenleiste einblenden"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M12 10l-2 2 2 2"/></svg></button>
+<script>
+/* SIDEUI-START – Seitenleiste ein-/ausblenden und Breite ziehen (gleicher Baustein in allen Toolkits).
+   <body data-side="stack|overlay" data-side-key="…" data-side-width="360">:
+   „stack“ = in schmalen Fenstern unter dem Inhalt, „overlay“ = darüber; data-side-width = Standardbreite in px.
+   Ausgeblendet bleibt oben rechts ein kleiner Knopf zum Einblenden. Der Trenner zwischen Inhalt und Leiste
+   ändert die Breite (ziehen, Pfeiltasten, Pos1/Ende; Doppelklick = Standard); sie wird gemerkt. */
+const SideUI = (() => {
+  const body = document.body, key = body.dataset.sideKey || "toolkit-side", overlay = body.dataset.side === "overlay";
+  const narrow = () => matchMedia("(max-width:1180px)").matches;
+  const DEF = +(body.dataset.sideWidth || 360), MIN = 280, STEP = 24;
+  const maxW = () => Math.max(MIN, Math.min(760, Math.round(innerWidth * 0.5)));
+  const listeners = [];
+  let open = true, w = DEF, app = null, side = null, split = null;
+  try { open = localStorage.getItem(key) !== "hidden"; } catch (e){}
+  try { const s = +localStorage.getItem(key + "-w"); if (s >= MIN) w = s; } catch (e){}
+  const emit = o => listeners.forEach(f => { try { f(o); } catch (e){} });
+  const clampW = n => Math.round(Math.min(maxW(), Math.max(MIN, n)));
+  function place(){
+    if (!split || !side || !app || !side.offsetParent) return;
+    const a = app.getBoundingClientRect(), s = side.getBoundingClientRect(), gap = parseFloat(getComputedStyle(app).columnGap) || 16;
+    split.style.left = (s.left - a.left - gap / 2 - 6) + "px";
+  }
+  function setWidth(n, save){
+    w = clampW(n);
+    document.documentElement.style.setProperty("--side-w", w + "px");
+    if (split){ split.setAttribute("aria-valuenow", w); split.setAttribute("aria-valuemax", maxW()); }
+    place();
+    if (save){ try { localStorage.setItem(key + "-w", String(w)); } catch (e){} dispatchEvent(new Event("resize")); }
+  }
+  document.documentElement.style.setProperty("--side-w", clampW(w) + "px");
+  function toggle(force){
+    if (narrow()){
+      if (!overlay) return true;
+      const o = force == null ? !body.classList.contains("sideopen") : !!force;
+      body.classList.toggle("sideopen", o); emit(o); return o;
+    }
+    open = force == null ? !open : !!force;
+    try { localStorage.setItem(key, open ? "open" : "hidden"); } catch (e){}
+    body.classList.toggle("focus", !open); requestAnimationFrame(place); emit(open); return open;
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest && e.target.closest("[data-side-toggle]"); if (!b) return;
+    e.preventDefault(); e.stopPropagation();
+    toggle(b.dataset.sideToggle === "open" ? true : b.dataset.sideToggle === "close" ? false : undefined);
+  }, true);
+  body.classList.toggle("focus", !open);
+  function mount(){
+    app = document.getElementById("app"); side = document.getElementById("side");
+    if (!app || !side) return;
+    app.style.setProperty("--side-pad", getComputedStyle(app).paddingRight);
+    let re = document.querySelector(".sidereopen");
+    if (!re){ re = document.createElement("button"); re.className = "sidereopen"; re.dataset.sideToggle = "open"; re.title = re.ariaLabel = "Seitenleiste einblenden"; re.textContent = "‹"; }
+    app.appendChild(re);
+    split = document.createElement("div");
+    split.className = "sidesplit"; split.tabIndex = 0;
+    split.setAttribute("role", "separator"); split.setAttribute("aria-orientation", "vertical");
+    split.setAttribute("aria-label", "Breite der Seitenleiste"); split.title = "Ziehen ändert die Breite · Doppelklick: Standard";
+    split.setAttribute("aria-valuemin", MIN);
+    app.appendChild(split);
+    setWidth(w, false);
+    let x0 = 0, w0 = 0;
+    split.addEventListener("pointerdown", e => { if (e.button) return; e.preventDefault(); x0 = e.clientX; w0 = w; split.setPointerCapture(e.pointerId); split.classList.add("drag"); body.classList.add("sidedrag"); });
+    split.addEventListener("pointermove", e => { if (split.classList.contains("drag")) setWidth(w0 + (x0 - e.clientX), false); });
+    const end = () => { if (!split.classList.contains("drag")) return; split.classList.remove("drag"); body.classList.remove("sidedrag"); setWidth(w, true); };
+    split.addEventListener("pointerup", end); split.addEventListener("pointercancel", end);
+    split.addEventListener("dblclick", () => setWidth(DEF, true));
+    split.addEventListener("keydown", e => {
+      const n = { ArrowLeft:w + STEP, ArrowRight:w - STEP, Home:MIN, End:maxW() }[e.key];
+      if (n == null) return; e.preventDefault(); setWidth(n, true);
+    });
+    if (window.ResizeObserver) new ResizeObserver(place).observe(side);
+    addEventListener("resize", () => { if (w > maxW()) setWidth(w, false); else place(); });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", mount); else mount();
+  return { toggle, onChange:f => listeners.push(f), isOpen:() => narrow() ? (!overlay || body.classList.contains("sideopen")) : open, width:() => w, setWidth:n => setWidth(n, true) };
+})();
+/* SIDEUI-END */
+</script>
 <div id="app">
   <nav id="rail" aria-label="Bereiche">
     <span class="brand">RR</span>
@@ -185,8 +345,12 @@
   </nav>
   <div id="main">
     <div id="view" aria-live="polite"></div>
-    <p class="foot">Fahrplandaten: <a href="https://transitous.org/sources/" target="_blank" rel="noopener">Transitous</a> · Karten- und Ortsdaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>-Mitwirkende · Alle Preise sind Vergleichswerte mit Quelle, Stand und Status. Gebucht wird hier nichts.</p>
+    <p class="foot">Fahrplandaten: <a href="https://transitous.org/sources/" target="_blank" rel="noopener noreferrer">Transitous</a> · Karten- und Ortsdaten © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>-Mitwirkende · Alle Preise sind Vergleichswerte mit Quelle, Stand und Status. Gebucht wird hier nichts.</p>
   </div>
+  <aside id="side" aria-label="Angaben und Aktionen">
+    <div class="sidehead"><button class="sidebtn" data-side-toggle="close" aria-controls="side" aria-expanded="true" title="Seitenleiste ausblenden" aria-label="Seitenleiste ausblenden">Ausblenden <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16M10 10l2 2-2 2"/></svg></button></div>
+    <div id="sideBody" class="stack"></div>
+  </aside>
 </div>
 <dialog id="dlg"></dialog>
 <div id="toast" role="status"></div>
@@ -213,7 +377,9 @@ function setTheme(t){ document.documentElement.dataset.theme = t; try { localSto
 const TZ = "Europe/Berlin";
 const MODES = ["bahn", "fernbus", "flug"], MODE = { bahn:"Bahn", fernbus:"Fernbus", flug:"Flug" }, DIR = { hin:"Hinreise", rueck:"Rückreise" };
 const STATUS = { schaetzung:"Schätzung", abgefragt:"abgefragt", hochgerechnet:"hochgerechnet", manuell:"von Hand", nicht_veroeffentlicht:"noch nicht veröffentlicht", nicht_verfuegbar:"nicht verfügbar" };
+const SHORT_STATUS = { schaetzung:"S", abgefragt:"A", hochgerechnet:"H", manuell:"M" };
 const PRIO = ["manuell", "abgefragt", "hochgerechnet", "schaetzung"];
+const KNAPP_MIN = 10;
 const eur = n => n == null ? "–" : n.toLocaleString("de-DE", { maximumFractionDigits: 2 }) + " €";
 const dur = m => m == null ? "–" : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 const dmy = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : "";
@@ -221,12 +387,20 @@ const stamp = iso => new Intl.DateTimeFormat("de-DE", { timeZone: TZ, day:"2-dig
 const clock = (iso, tz) => iso ? new Intl.DateTimeFormat("de-DE", { timeZone: tz || TZ, hour:"2-digit", minute:"2-digit" }).format(new Date(iso)) : "–";
 const dayClock = (iso, tz) => iso ? new Intl.DateTimeFormat("de-DE", { timeZone: tz || TZ, weekday:"short", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" }).format(new Date(iso)).replace(",", "") : "offen";
 const best = o => { for (const s of PRIO){ const p = o.prices.find(x => x.status === s && x.total != null); if (p) return p; } return null; };
-/** Ein Betrag steht nie allein: Status, Quelle und Stand gehören dazu. */
-const priceMeta = p => `<span class="tag ${esc(p.status)}">${esc(STATUS[p.status] || p.status)}</span> <span class="src">${esc(p.source)} · Stand ${esc(stamp(p.at))}</span>`;
+const provenance = p => p ? `${p.source} · Stand ${stamp(p.at)}` : "Quelle und Stand fehlen";
+const mark = (label, title, cls = "") => `<span class="tag ${esc(cls)}" title="${esc(title)}">${esc(label)}</span>`;
+const priceLabel = p => STATUS[p.status] || p.status;
+const priceMark = p => mark(priceLabel(p), provenance(p), p.status);
+const priceMeta = p => `${priceMark(p)} <span class="src">Quelle: ${esc(provenance(p))}</span>`;
+const budgetMeta = b => `Leitfaden ${b.programYear} · ${provenance(b)}`;
+const budgetMark = (b, green, compact) => {
+  const label = green ? "grün" : "nicht grün";
+  return mark(compact ? (green ? "G" : "NG") : label, `Berechnetes Budget ${label} · ${budgetMeta(b)}`, green ? "compact covered" : "compact");
+};
 
 /* ---------- Daten ---------- */
 let D = { events: [], schools: [], groups: [], options: [] };
-const ui = { view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false, progress: null, importResult: null, resolve: null, status: null, log: null, editEvent: null };
+const ui = { view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false, progress: null, importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set() };
 const canEdit = () => !!HOST && HOST.canEdit();
 const ev = id => D.events.find(e => e.id === id);
 const lastEvent = () => { try { return localStorage.getItem("reiserouten-toolkit-event"); } catch(e){ return null; } };
@@ -236,8 +410,10 @@ async function run(action, params){
   catch (e){ toast(e.message || "Fehler", 8000); throw e; }
 }
 async function busy(fn){
-  if (ui.busy) return; ui.busy = true; qs("#view").classList.add("busy");
-  try { await fn(); } catch (e){ /* Meldung kam schon als Hinweis */ } finally { ui.busy = false; qs("#view").classList.remove("busy"); }
+  if (ui.busy) return;
+  const panels = [qs("#view"), qs("#sideBody")];
+  ui.busy = true; panels.forEach(el => el.classList.add("busy"));
+  try { await fn(); } catch (e){ /* Meldung kam schon als Hinweis */ } finally { ui.busy = false; panels.forEach(el => el.classList.remove("busy")); }
 }
 let cmpTimer = null;
 function loadCompare(now){
@@ -277,7 +453,9 @@ function render(){
     if (b.dataset.go === ui.view || (ui.view === "schule" && b.dataset.go === "woche")) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   }
   const v = qs("#view");
+  qs("#sideBody").innerHTML = sideHtml();
   if (!HOST || HOST.status() !== "in"){ v.innerHTML = `<section class="panel"><div class="empty"><strong>Das Reiserouten-Toolkit braucht die Toolkits-Shell mit Anmeldung.</strong><span>Verbindungen, Zwischenspeicher und Protokoll liegen auf dem Server. Öffne es in der Shell unter <code>/reise</code> und melde dich an.</span></div></section>`; return; }
+  if (map && ui.view !== "karte"){ map.remove(); map = null; }
   v.innerHTML = ({ wochen: viewWochen, woche: viewWoche, schule: viewSchule, karte: viewKarte, quellen: viewQuellen })[ui.view]();
   if (ui.view === "karte") mountMap();
 }
@@ -329,115 +507,247 @@ function viewWochen(){
   </section>${ui.editEvent ? eventForm(ui.editEvent) : ""}`;
 }
 
+function partSources(c){
+  return c.parts.filter(p => p.price).map(p => `${DIR[p.dir]}: ${priceLabel(p.price)} · ${provenance(p.price)}`).join(" · ");
+}
 function modeCell(c){
-  if (!c.parts.length) return `<td class="muted small">${esc(c.note || "–")}</td>`;
-  const flags = [c.parts.some(p => p.substitute) ? `<span class="tag warn" title="Fahrplan für den Reisetag noch nicht veröffentlicht; gerechnet mit gleichem Wochentag">Ersatztag</span>` : "", c.parts.some(p => p.estimated) ? `<span class="tag warn" title="Keine echte Verbindung, nur Abschätzung">Abschätzung</span>` : ""].join(" ");
-  const metas = [...new Map(c.parts.filter(p => p.price).map(p => [p.price.source + p.price.status + p.price.at, p.price])).values()];
-  return `<td><div>${dur(c.minutes)} · ${c.transfers} Umst.</div>
-    <div><strong>${c.total == null ? "–" : eur(c.total)}</strong> ${c.covered === true ? `<span title="Budget deckt diese Option" style="color:var(--ok)">✓</span>` : ""}</div>
-    ${c.total == null ? "" : metas.map(p => `<div>${priceMeta(p)}</div>`).join("")}
-    ${flags ? `<div>${flags}</div>` : ""}${c.note ? `<div class="src">${esc(c.note)}</div>` : ""}</td>`;
+  const note = c.note ? `<div class="clip muted" title="${esc(c.note)}">${esc(c.note)}</div>` : "";
+  if (!c.parts.length) return `<td>${note || "–"}</td>`;
+  const flags = [
+    c.parts.some(p => p.substitute) ? `<span class="warn-symbol" title="Ersatztag · Fahrplan für den Reisetag noch nicht veröffentlicht; gerechnet mit gleichem Wochentag" aria-label="Ersatztag">↷</span>` : "",
+    c.parts.some(p => p.estimated) ? `<span class="warn-symbol" title="Abschätzung · keine echte Verbindung" aria-label="Abschätzung">≈</span>` : ""
+  ].filter(Boolean).join(" ");
+  const status = STATUS[c.status] || c.status;
+  return `<td><div>${esc(dur(c.minutes))} · ${esc(c.transfers)} Umst. ${flags}</div>
+    ${c.total == null ? (note || "–") : `<div class="mode-price"><strong>${esc(eur(c.total))}</strong> ${mark(SHORT_STATUS[c.status] || status, `${status} · ${partSources(c)}`, "compact " + c.status)}
+    ${c.covered === true ? `<span class="covered" title="Budget deckt diese Option" aria-label="Budget deckt diese Option">✓</span>` : ""}</div>`}</td>`;
 }
 const SORT = { school: r => r.school.name.toLowerCase(), persons: r => r.persons, km: r => r.km ?? -1, budget: r => r.budget ? r.budget.green : -1, bahn: r => r.modes.bahn.total ?? 1e9, fernbus: r => r.modes.fernbus.total ?? 1e9, flug: r => r.modes.flug.total ?? 1e9, diff: r => r.diff ?? -1e9, light: r => ["gruen", "gelb", "rot", "offen"].indexOf(r.light) };
+const diffSources = r => `Berechnete Differenz · ${budgetMeta(r.budget)} · ${partSources(r.modes[r.cheapest.mode])}`;
+const diffAmount = r => (r.diff > 0 ? "+" : "") + eur(r.diff);
 function viewWoche(){
   const e = ev(ui.id), c = ui.cmp;
-  const th = (key, label, cls = "") => `<th class="${cls}"${ui.sort.key === key ? ` aria-sort="${ui.sort.dir > 0 ? "ascending" : "descending"}"` : ""}><button data-act="sort" data-key="${key}">${label}</button></th>`;
+  const th = (key, label, cls = "") => `<th class="${esc(cls)}"${ui.sort.key === key ? ` aria-sort="${ui.sort.dir > 0 ? "ascending" : "descending"}"` : ""}><button data-act="sort" data-key="${esc(key)}">${esc(label)}</button></th>`;
   let table = `<div class="empty"><span>Lade Vergleich …</span></div>`;
   if (c){
-    const lands = [...new Set(c.rows.map(r => r.school.country))].sort();
     const f = SORT[ui.sort.key], rows = c.rows.filter(r => !ui.land || r.school.country === ui.land).sort((a, b) => (f(a) < f(b) ? -1 : f(a) > f(b) ? 1 : 0) * ui.sort.dir);
     table = !c.rows.length ? `<div class="empty"><strong>Noch keine Schulen</strong><span>Importiere eine CSV- oder Excel-Datei mit den Spalten <code>schule; ort; land; schueler; begleitungen; altersgruppen; zusatztag</code> (optional <code>lat; lon</code>). Bitte keine Namen von Personen.</span></div>` :
-    `<div class="row" style="margin-bottom:8px"><label class="row small muted">Land <select data-act="land" style="width:auto"><option value="">alle</option>${lands.map(l => `<option${l === ui.land ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label></div>
-    <div class="scroll"><table class="list"><thead><tr>${th("school", "Schule")}${th("persons", "Gruppe", "num")}${th("km", "Entfernung", "num")}${th("budget", "Erasmus-Budget", "num")}${th("bahn", "Bahn")}${th("fernbus", "Fernbus")}${th("flug", "Flug")}${th("diff", "Differenz", "num")}${th("light", "Ampel")}</tr></thead><tbody>
-    ${rows.map(r => `<tr class="click" data-act="school" data-id="${esc(r.group)}">
-      <td><strong>${esc(r.school.name)}</strong><div class="src">${esc(r.school.place)}, ${esc(r.school.country)}</div>${r.school.confirmed ? "" : `<span class="tag warn">Ort bestätigen</span>`}</td>
-      <td class="num">${r.persons}<div class="src">${r.students} + ${r.adults}</div></td>
-      <td class="num">${r.km == null ? "–" : r.km.toLocaleString("de-DE") + " km"}<div class="src">${esc(r.band || "")}</div>${r.warning ? `<span class="tag warn" title="${esc(r.warning)}">Bandgrenze</span>` : ""}</td>
-      <td class="num">${r.budget ? `${eur(r.budget.green)} <span class="src">grün</span><br>${eur(r.budget.nonGreen)} <span class="src">nicht grün</span><div class="src" title="${esc(r.budget.source)}">Leitfaden ${r.budget.programYear} · Stand ${esc(stamp(r.budget.at))}</div>` : "–"}</td>
+    `<div class="scroll" tabindex="0" role="region" aria-label="Schulwochenvergleich"><table class="list compare"><colgroup>
+      <col style="width:13%"><col style="width:5.5%"><col style="width:10.5%"><col style="width:18%">
+      <col style="width:12.5%" span="3"><col style="width:9%"><col style="width:6.5%">
+    </colgroup><thead><tr>${th("school", "Schule")}${th("persons", "Gruppe", "num")}${th("km", "Entfernung", "num")}${th("budget", "Erasmus-Budget", "num")}${th("bahn", "Bahn")}${th("fernbus", "Fernbus")}${th("flug", "Flug")}${th("diff", "Differenz", "num")}${th("light", "Ampel")}</tr></thead><tbody>
+    ${rows.map(r => {
+      const place = `${r.school.place}, ${r.school.country}`;
+      const schoolTitle = r.school.name + (r.school.confirmed ? "" : " · Ort bestätigen");
+      const lightLabel = { gruen:"Bahn", gelb:"Teils", rot:"Keine", offen:"Offen" }[r.light];
+      return `<tr class="click" data-act="school" data-id="${esc(r.group)}">
+      <td><button class="school-link clip" data-act="school" data-id="${esc(r.group)}" title="${esc(schoolTitle)}">${r.school.confirmed ? "" : `<span class="warn-symbol" aria-label="Ort bestätigen">⚠</span> `}${esc(r.school.name)}</button><div class="src clip" title="${esc(place)}">${esc(place)}</div></td>
+      <td class="num">${esc(r.persons)}<div class="src">${esc(r.students)} + ${esc(r.adults)}</div></td>
+      <td class="num">${r.km == null ? "–" : esc(r.km.toLocaleString("de-DE")) + " km"}<div class="src clip" title="${esc([r.band, r.warning].filter(Boolean).join(" · "))}">${r.warning ? `<span class="warn-symbol" aria-label="Bandgrenze">⚠</span> ` : ""}${esc(r.band || "")}</div></td>
+      <td class="num budget-line">${r.budget ? `${esc(eur(r.budget.green))} ${budgetMark(r.budget, true, true)} · ${esc(eur(r.budget.nonGreen))} ${budgetMark(r.budget, false, true)}` : "–"}</td>
       ${MODES.map(m => modeCell(r.modes[m])).join("")}
-      <td class="num">${r.diff == null ? "–" : `<strong style="color:var(${r.diff < 0 ? "--err" : "--ok"})">${r.diff > 0 ? "+" : ""}${eur(r.diff)}</strong><div class="src">gegen ${MODE[r.cheapest.mode]}</div>`}</td>
-      <td><span class="light ${r.light}"><i></i>${esc(r.lightText)}</span></td></tr>`).join("")}
-    </tbody></table></div>`;
+      <td class="num diff">${r.diff == null ? "–" : `<strong style="color:var(${r.diff < 0 ? "--err" : "--ok"})">${esc(diffAmount(r))}</strong> ${mark("Δ", diffSources(r), "compact")}<div class="src">gegen ${esc(MODE[r.cheapest.mode])}</div>`}</td>
+      <td><span class="light ${esc(r.light)}" title="${esc(r.lightText)}"><i></i>${esc(lightLabel)}</span></td></tr>`;
+    }).join("")}
+    </tbody></table>
+    <p class="src compare-legend">S Schätzung · A Abgefragt · H Hochgerechnet · M Von Hand · G/NG Budget grün/nicht grün · Δ Differenz. Quelle und Stand beim Überfahren und in der Schulansicht.</p></div>`;
   }
-  const s = c ? c.sums : null;
+  return `<section class="panel"><h1>${esc(e.name)}</h1></section><section class="panel compare-panel">${table}</section>`;
+}
+function sumDetails(label, sources){
+  const unique = [...new Set(sources)];
+  return `<details class="src"><summary>${esc(label)}</summary>${unique.length ? unique.map(source => `<p>${esc(source)}</p>`).join("") : `<p>Keine Einzelwerte vorhanden.</p>`}</details>`;
+}
+function sideWoche(){
+  const e = ev(ui.id), c = ui.cmp, s = c && c.sums;
+  const lands = c ? [...new Set(c.rows.map(r => r.school.country))].sort() : [];
+  const budgets = c ? c.rows.filter(r => r.budget).map(r => budgetMeta(r.budget)) : [];
+  const cheapest = c ? c.rows.filter(r => r.cheapest).map(r => `${r.school.name} · ${MODE[r.cheapest.mode]} · ${partSources(r.modes[r.cheapest.mode])}`) : [];
   return `<section class="panel stack">
-    <div class="vhead"><div><h1>${esc(e.name)}</h1><p class="muted">${esc(e.place)} · ${dmy(e.arrivalDate)} bis ${dmy(e.departureDate)} · Ankunft bis ${esc(e.latestArrival)}, Abfahrt ab ${esc(e.earliestDeparture)}</p></div>
-      <div class="row"><button class="btn primary" data-act="runAll"${dis()} title="Budget, Verbindungen und Preise für alle Gruppen">Alles berechnen</button><button class="btn" data-act="import"${dis()}>Schulen importieren</button><button class="btn" data-act="excel">Excel</button><button class="btn" data-act="map">Karte</button></div></div>
-    ${s ? `<div class="kpis"><div class="kpi"><span class="lbl">Schulen</span><b>${s.schools}</b></div><div class="kpi"><span class="lbl">Personen</span><b>${s.persons}</b></div>
-      <div class="kpi"><span class="lbl">Erasmus-Budget grün</span><b>${eur(s.budgetGreen)}</b><span class="src">nicht grün ${eur(s.budgetNonGreen)}${s.budgetMissing ? ` · ${s.budgetMissing} ohne Budget` : ""}</span></div>
-      <div class="kpi"><span class="lbl">Summe günstigste Optionen</span><b>${eur(s.cheapest)}</b><span class="src">${s.cheapestMissing ? `ohne ${s.cheapestMissing} Schule(n) ohne Preis · ` : ""}Vergleichswerte, Status je Zeile</span></div></div>` : ""}
+    <p class="muted small">${esc(e.place)} · ${esc(dmy(e.arrivalDate))} bis ${esc(dmy(e.departureDate))} · Ankunft bis ${esc(e.latestArrival)}, Abfahrt ab ${esc(e.earliestDeparture)}</p>
+    ${s ? `<div class="kpis"><div class="kpi"><span class="lbl">Schulen</span><b>${esc(s.schools)}</b></div><div class="kpi"><span class="lbl">Personen</span><b>${esc(s.persons)}</b></div>
+      <div class="kpi wide"><span class="lbl">Erasmus-Budget</span><b class="with-price">${esc(eur(s.budgetGreen))} ${mark("Summe grün", budgets.join("\n") || "Keine Budgetberechnungen")}</b>
+        <div>${esc(eur(s.budgetNonGreen))} ${mark("Summe nicht grün", budgets.join("\n") || "Keine Budgetberechnungen")}</div>
+        ${s.budgetMissing ? `<p class="src">${esc(s.budgetMissing)} ohne Budget</p>` : ""}
+        ${sumDetails("Quellen und Stände der Budgets", budgets)}</div>
+      <div class="kpi wide"><span class="lbl">Summe günstigste Optionen</span><b class="with-price">${esc(eur(s.cheapest))} ${mark("Summe", cheapest.join("\n") || "Keine Preise")}</b>
+        <p class="src">${s.cheapestMissing ? `ohne ${esc(s.cheapestMissing)} Schule(n) ohne Preis · ` : ""}Vergleichswerte, Status je Zeile</p>
+        ${sumDetails("Status, Quellen und Stände der Preise", cheapest)}</div></div>` : ""}
+    <div class="row"><button class="btn primary" data-act="runAll"${dis()} title="Budget, Verbindungen und Preise für alle Gruppen">Alles berechnen</button><button class="btn" data-act="import"${dis()}>Schulen importieren</button><button class="btn" data-act="excel">Excel</button><button class="btn" data-act="map">Karte</button></div>
+    ${lands.length ? `<label class="field"><span class="lbl">Land</span><select data-act="land"><option value="">alle</option>${lands.map(l => `<option${l === ui.land ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` : ""}
   </section>
-  ${ui.progress ? progressPanel() : ""}${ui.importResult ? importPanel() : ""}
-  <section class="panel">${table}</section>`;
+  ${ui.progress ? progressPanel() : ""}${ui.importResult ? importPanel() : ""}`;
 }
 function progressPanel(){
   const p = ui.progress;
-  return `<section class="panel stack"><div class="row"><h2 class="grow">${p.done ? "Berechnung fertig" : `Berechne … ${p.groups.length} von ${p.total} Gruppen`}</h2>${p.done ? `<button class="btn small" data-act="progressClose">Schließen</button>` : ""}</div>
-    ${p.groups.map(g => `<details${g.ok ? "" : " open"}><summary>${g.ok ? "✓" : "⚠"} ${esc(g.school)}</summary><ul class="steps">${g.steps.map(s => `<li class="${s.ok ? "" : "bad"}">${s.ok ? "✓" : "–"} ${esc(s.message)}</li>`).join("")}</ul></details>`).join("")}</section>`;
+  return `<section class="panel stack"><div class="row"><h2 class="grow">${p.done ? "Berechnung fertig" : `Berechne … ${esc(p.groups.length)} von ${esc(p.total)} Gruppen`}</h2>${p.done ? `<button class="btn small" data-act="progressClose">Schließen</button>` : ""}</div>
+    ${p.groups.map(g => {
+      const budget = p.budgets?.get(g.group);
+      return `<details${g.ok ? "" : " open"}><summary>${g.ok ? "✓" : "⚠"} ${esc(g.school)}</summary><ul class="steps">${g.steps.map(s => `<li class="${s.ok ? "" : "bad"}">${s.ok ? "✓" : "–"} ${progressMessage(s, budget)}</li>`).join("")}</ul></details>`;
+    }).join("")}</section>`;
+}
+function progressMessage(step, budget){
+  if (step.step !== "budget" || !step.ok) return esc(step.message);
+  if (!budget) return "Budget berechnet · Quelle und Stand noch nicht geladen";
+  const amounts = /^(.* km, )([\d.,]+ €) grün \/ ([\d.,]+ €) nicht grün(.*)$/u.exec(step.message);
+  if (!amounts) return esc(step.message);
+  return `${esc(amounts[1])}${esc(amounts[2])} ${budgetMark(budget, true, false)} / ${esc(amounts[3])} ${budgetMark(budget, false, false)}${esc(amounts[4])}
+    <span class="src">Quelle: ${esc(budgetMeta(budget))}</span>`;
 }
 function importPanel(){
   const r = ui.importResult;
-  return `<section class="panel stack"><div class="row"><h2 class="grow">Import: ${r.imported} Zeile(n) übernommen (${r.created} neu, ${r.updated} geändert)${r.errors.length ? `, ${r.errors.length} mit Fehler` : ""}</h2><button class="btn small" data-act="importClose">Schließen</button></div>
-    ${r.errors.length ? `<ul class="steps">${r.errors.map(x => `<li class="bad">Zeile ${x.line}: ${esc(x.message)}</li>`).join("")}</ul>` : ""}</section>`;
+  return `<section class="panel stack"><div class="row"><h2 class="grow">Import: ${esc(r.imported)} Zeile(n) übernommen (${esc(r.created)} neu, ${esc(r.updated)} geändert)${r.errors.length ? `, ${esc(r.errors.length)} mit Fehler` : ""}</h2><button class="btn small" data-act="importClose">Schließen</button></div>
+    ${r.errors.length ? `<ul class="steps">${r.errors.map(x => `<li class="bad">Zeile ${esc(x.line)}: ${esc(x.message)}</li>`).join("")}</ul>` : ""}</section>`;
 }
 
 function resolveList(r, forSchool){
   const pick = (name, list, label, fmt) => list.length ? `<div class="stack" style="gap:0"><span class="lbl">${label}</span>${list.map((x, i) => `<label class="pick"><input type="${name === "ap" ? "checkbox" : "radio"}" name="${name}" value="${i}"${name === "ap" ? (i < 2 ? " checked" : "") : i === 0 ? " checked" : ""}> <span>${fmt(x)}</span></label>`).join("")}</div>` : `<p class="small muted">${label}: nichts gefunden.</p>`;
   return `<div class="stack" style="border:1px solid var(--line); border-radius:12px; padding:12px">
     ${r.notes.map(n => `<p class="note warn">${esc(n)}</p>`).join("")}
-    ${pick("co", r.coordinates, "Koordinaten des Orts", x => `${esc(x.name)} <span class="src">${esc([x.area, x.country].filter(Boolean).join(", "))} · ${x.lat.toFixed(4)}, ${x.lon.toFixed(4)}</span>`)}
+    ${pick("co", r.coordinates, "Koordinaten des Orts", x => `${esc(x.name)} <span class="src">${esc([x.area, x.country].filter(Boolean).join(", "))} · ${esc(x.lat.toFixed(4))}, ${esc(x.lon.toFixed(4))}</span>`)}
     ${pick("st", r.stations, forSchool ? "Startbahnhof" : "Zielbahnhof", x => `${esc(x.name)} <span class="src">${esc([x.area, x.country].filter(Boolean).join(", "))}</span>`)}
     ${r.stations.length ? `<label class="pick"><input type="radio" name="st" value="-1"> <span>kein Bahnhof (ab Ortsmitte suchen)</span></label>` : ""}
-    ${pick("ap", r.airports, "Nächste Flughäfen", x => `${esc(x.iata)} ${esc(x.name)} <span class="src">${x.km} km</span>`)}
+    ${pick("ap", r.airports, "Nächste Flughäfen", x => `${esc(x.iata)} ${esc(x.name)} <span class="src">${esc(x.km)} km</span>`)}
     <p class="src">Ortssuche: ${esc(r.source)}</p>
     <div class="row"><button class="btn primary" data-act="${forSchool ? "confirm" : "evUse"}"${dis()}>${forSchool ? "Zuordnung bestätigen" : "Übernehmen"}</button><button class="btn" data-act="resolveClose">Schließen</button></div></div>`;
 }
 
+const LEG_KINDS = new Set(["bahn", "nahverkehr", "zubringer", "fernbus", "flug"]);
+const minuteDiff = (start, end) => start && end ? (Date.parse(end) - Date.parse(start)) / 60000 : null;
+function gaps(o){
+  return o.legs.slice(1).map((next, i) => {
+    const minutes = minuteDiff(o.legs[i].arr, next.dep);
+    return Number.isFinite(minutes) ? minutes : null;
+  });
+}
+function localDay(iso, tz){
+  const parts = new Intl.DateTimeFormat("en-CA", { timeZone: tz || TZ, year:"numeric", month:"2-digit", day:"2-digit" }).formatToParts(new Date(iso));
+  const value = type => parts.find(p => p.type === type).value;
+  return Date.UTC(+value("year"), +value("month") - 1, +value("day")) / 86400000;
+}
+function legDuration(l){
+  const minutes = l.minutes ?? minuteDiff(l.dep, l.arr);
+  return Number.isFinite(minutes) ? Math.max(0, Math.round(minutes)) : null;
+}
 function optionCard(o){
   const first = o.legs[0], last = o.legs[o.legs.length - 1];
-  const flags = [o.selected ? `<span class="tag manuell">Vorschlag</span>` : "", o.substitute ? `<span class="tag warn" title="Fahrplan für den ${dmy(o.requestedDate)} ist noch nicht veröffentlicht">Ersatztag ${dmy(o.date)}</span>` : "",
-    o.needsExtraDay ? `<span class="tag warn">braucht Zusatztag</span>` : "", o.estimated ? `<span class="tag warn">Abschätzung, keine echte Verbindung</span>` : "", o.stale ? `<span class="tag warn">nicht mehr im Suchergebnis</span>` : ""].filter(Boolean).join(" ");
+  const fromTz = first?.fromTz, toTz = last?.toTz, waits = gaps(o);
+  const shortest = Math.min(...waits.filter(m => m != null));
+  const days = o.dep && o.arr ? localDay(o.arr, toTz) - localDay(o.dep, fromTz) : 0;
+  const tripDate = o.dep ? `${dayClock(o.dep, fromTz)} → ${dayClock(o.arr, toTz)}` : `Reisetag ${dmy(o.requestedDate)}, Zeiten offen`;
+  const flags = [
+    o.selected ? mark("Vorschlag", "Als Reisevorschlag gewählt", "manuell") : "",
+    o.substitute ? mark(`Ersatztag ${dmy(o.date).slice(0, 6)}`, `Ersatztag ${dmy(o.date)} · Fahrplan für den ${dmy(o.requestedDate)} ist noch nicht veröffentlicht`, "warn") : "",
+    o.needsExtraDay ? `<span class="tag warn">braucht Zusatztag</span>` : "",
+    o.estimated ? mark("Abschätzung", "Abschätzung, keine echte Verbindung", "warn") : "",
+    o.stale ? `<span class="tag warn">nicht mehr im Suchergebnis</span>` : "",
+    shortest < KNAPP_MIN ? `<span class="tag warn">knapper Umstieg ${esc(Math.floor(shortest))} min</span>` : ""
+  ].filter(Boolean).join("");
+  const segments = o.legs.map((l, i) => {
+    const label = l.line || "–", title = [label, l.agency].filter(Boolean).join(" · ");
+    const gap = waits[i] > 60 ? `<span class="leg-gap muted" title="Umstieg ${esc(Math.floor(waits[i]))} min" aria-label="Umstieg ${esc(Math.floor(waits[i]))} Minuten">→</span>` : "";
+    return `<span class="leg-segment ${esc(LEG_KINDS.has(l.kind) ? l.kind : "nahverkehr")}" style="--weight:${esc(Math.max(1, legDuration(l) ?? 1))}" title="${esc(title)}">${esc(label)}</span>${gap}`;
+  }).join("");
+  const legs = o.legs.map((l, i) => {
+    const timed = l.dep || l.arr;
+    const duration = dur(legDuration(l));
+    const middle = [l.line, l.agency].filter(Boolean);
+    if (timed) middle.push(duration);
+    const wait = waits[i] == null ? "" : ` <span class="${waits[i] < KNAPP_MIN ? "tight" : "muted"}">· Umstieg ${esc(Math.floor(waits[i]))} min</span>`;
+    return `<li>${l.dep ? `<time>${esc(clock(l.dep, l.fromTz))}</time> ` : !timed ? `<span class="muted">${esc(duration)} · </span>` : ""}${esc(l.from)} → ${l.arr ? `<time>${esc(clock(l.arr, l.toTz))}</time> ` : ""}${esc(l.to)}${middle.length ? ` · ${esc(middle.join(" · "))}` : ""}${wait}</li>`;
+  }).join("");
+  const price = best(o), meta = price || o.prices[0];
+  const open = ui.openOptions.has(o.id), detailId = `details-${o.id}`;
+  const transfers = o.estimated ? "Umstiege offen" : `${o.transfers} Umstieg${o.transfers === 1 ? "" : "e"}`;
   return `<article class="opt${o.selected ? " sel" : ""}">
-    <div class="row"><h3 class="grow">${MODE[o.mode]}${o.stale ? "" : ` · Nr. ${o.rank}`} · ${o.estimated ? "etwa " : ""}${dur(o.minutes)} · ${o.estimated ? "Umstiege offen" : o.transfers + " Umstieg" + (o.transfers === 1 ? "" : "e")}</h3>${flags}</div>
-    <div class="small">${o.dep ? `${esc(dayClock(o.dep, first && first.fromTz))} → ${esc(dayClock(o.arr, last && last.toTz))}` : `Reisetag ${dmy(o.requestedDate)}, Zeiten offen`}${o.agencies.length ? ` · ${esc(o.agencies.join(", "))}` : ""}</div>
-    <details><summary>Teilstrecken (${o.legs.length})</summary><ul class="legs">${o.legs.map(l => `<li><time>${l.dep ? `${esc(clock(l.dep, l.fromTz))}–${esc(clock(l.arr, l.toTz))}` : dur(l.minutes)}</time><span>${esc(l.from)} → ${esc(l.to)} <span class="src">${esc([l.line, l.agency].filter(Boolean).join(", "))}</span></span></li>`).join("")}</ul></details>
-    <ul class="prices">${o.prices.map(p => `<li><strong>${p.total == null ? "kein Betrag" : `${eur(p.total)} gesamt`}</strong>${p.total == null ? "" : `<span class="small">${eur(p.perPerson)} pro Person</span>`} ${priceMeta(p)}${p.note ? `<span class="src">${esc(p.note)}</span>` : ""}${p.link ? `<a class="lnk small" href="${safeUrl(p.link)}" target="_blank" rel="noopener noreferrer">Buchungslink</a>` : ""}</li>`).join("")}</ul>
-    ${o.hints.map(h => `<p class="note">${esc(h.text)} – <a class="lnk" href="${safeUrl(h.url)}" target="_blank" rel="noopener noreferrer">Gruppensuche bei bahn.de</a></p>`).join("")}
-    ${o.source.note ? `<p class="note warn">${esc(o.source.note)}</p>` : ""}
-    <p class="src">Verbindung: ${esc(o.source.name)} · Stand ${esc(stamp(o.source.at))}</p>
-    <div class="row">
-      <button class="btn small${o.selected ? "" : " primary"}" data-act="select" data-id="${esc(o.id)}" data-on="${o.selected ? "0" : "1"}"${dis()}>${o.selected ? "Auswahl aufheben" : "Als Vorschlag wählen"}</button>
-      ${o.links.map(l => `<a class="btn small" href="${safeUrl(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} öffnen</a>`).join("")}
-      <button class="btn small" data-act="manual" data-id="${esc(o.id)}"${dis()}>Preis von Hand</button>
-      ${o.prices.some(p => p.status === "manuell") ? `<button class="btn small danger" data-act="manualDel" data-id="${esc(o.id)}"${dis()}>Handpreis entfernen</button>` : ""}
-      <button class="btn small" data-act="fetch" data-id="${esc(o.id)}"${dis()} title="Preis bei einer Quelle abrufen">Quelle fragen</button>
+    <div class="opt-head">
+      <div class="opt-summary stack">
+        <div class="opt-times">
+          <strong title="${esc(tripDate)}">${o.dep || o.arr ? `${esc(clock(o.dep, fromTz))} – ${esc(clock(o.arr, toTz))}` : "Zeiten offen"}${days > 0 ? ` <sup title="Ankunft ${esc(days)} Tag(e) später">+${esc(days)}</sup>` : ""}</strong>
+          <span class="muted">| ${o.estimated ? "etwa " : ""}${esc(dur(o.minutes))}</span><span class="muted">| ${esc(transfers)}</span>
+          ${flags ? `<div class="row opt-flags">${flags}</div>` : ""}
+        </div>
+        ${segments ? `<div class="leg-bar">${segments}</div>
+          <div class="opt-stops"><span>${esc(first.from)}</span><span>${esc(last.to)}</span></div>` : ""}
+        <button type="button" class="btn small opt-toggle" data-act="optionDetails" data-id="${esc(o.id)}" aria-controls="${esc(detailId)}" aria-expanded="${esc(open)}">Details</button>
+      </div>
+      <div class="opt-price stack">
+        <strong>${price ? esc(eur(price.total)) : "kein Preis"}</strong>
+        ${price ? `<span class="small">${esc(eur(price.perPerson))} pro Person</span>` : ""}
+        ${meta ? priceMark(meta) : ""}
+        <button class="btn small${o.selected ? "" : " primary"}" data-act="select" data-id="${esc(o.id)}" data-on="${o.selected ? "0" : "1"}"${dis()}>${o.selected ? "Auswahl aufheben" : "Als Vorschlag wählen"}</button>
+      </div>
+    </div>
+    <div id="${esc(detailId)}" class="opt-details stack"${open ? "" : " hidden"}>
+      <p class="src">${o.stale ? "" : `Nr. ${esc(o.rank)} · `}${esc(tripDate)}${o.agencies.length ? ` · ${esc(o.agencies.join(", "))}` : ""}</p>
+      <h4>Teilstrecken (${esc(o.legs.length)})</h4>
+      <ul class="legs">${legs}</ul>
+      <ul class="prices">${o.prices.map(p => `<li><strong>${p.total == null ? "kein Betrag" : `${esc(eur(p.total))} gesamt`}</strong>${p.total == null ? "" : `<span class="small">${esc(eur(p.perPerson))} pro Person</span>`} ${priceMeta(p)}${p.note ? `<span class="src">${esc(p.note)}</span>` : ""}${p.link ? `<a class="lnk small" href="${safeUrl(p.link)}" target="_blank" rel="noopener noreferrer">Buchungslink</a>` : ""}</li>`).join("")}</ul>
+      ${o.hints.map(h => `<p class="note">${esc(h.text)} – <a class="lnk" href="${safeUrl(h.url)}" target="_blank" rel="noopener noreferrer">Gruppensuche bei bahn.de</a></p>`).join("")}
+      ${o.source.note ? `<p class="note warn">${esc(o.source.note)}</p>` : ""}
+      <p class="src">Verbindung: ${esc(o.source.name)} · Stand ${esc(stamp(o.source.at))}</p>
+      <div class="row">
+        ${o.links.map(l => `<a class="btn small" href="${safeUrl(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} öffnen</a>`).join("")}
+        <button class="btn small" data-act="manual" data-id="${esc(o.id)}"${dis()}>Preis von Hand</button>
+        ${o.prices.some(p => p.status === "manuell") ? `<button class="btn small danger" data-act="manualDel" data-id="${esc(o.id)}"${dis()}>Handpreis entfernen</button>` : ""}
+        <button class="btn small" data-act="fetch" data-id="${esc(o.id)}"${dis()} title="Preis bei einer Quelle abrufen">Quelle fragen</button>
+      </div>
     </div></article>`;
 }
 function viewSchule(){
-  const g = D.groups.find(x => x.id === ui.id), s = D.schools.find(x => x.id === g.school), e = ev(g.event), b = g.budget;
+  const g = D.groups.find(x => x.id === ui.id), s = D.schools.find(x => x.id === g.school), e = ev(g.event);
   const col = dir => {
-    const mine = D.options.filter(o => o.group === g.id && o.dir === dir).sort((a, c) => MODES.indexOf(a.mode) - MODES.indexOf(c.mode) || a.rank - c.rank);
-    const notes = MODES.map(m => g.notes && g.notes[`${dir}.${m}`] ? `<p class="note warn">${MODE[m]}: ${esc(g.notes[`${dir}.${m}`])}</p>` : "").join("");
-    return `<section class="panel stack"><h2>${DIR[dir]} · ${dmy(dir === "hin" ? e.arrivalDate : e.departureDate)} <span class="muted small">${dir === "hin" ? "Ankunft bis " + esc(e.latestArrival) : "Abfahrt ab " + esc(e.earliestDeparture)}</span></h2>${notes}
-      ${mine.map(optionCard).join("") || `<p class="muted">Noch keine Verbindungen gespeichert.</p>`}</section>`;
+    const mine = D.options.filter(o => o.group === g.id && o.dir === dir).sort((a, b) => a.rank - b.rank);
+    const modes = MODES.map(mode => {
+      const options = mine.filter(o => o.mode === mode), note = g.notes?.[`${dir}.${mode}`];
+      return options.length || note ? `<section class="stack route-mode"><h3>${esc(MODE[mode])}</h3>
+        ${note ? `<p class="note warn">${esc(note)}</p>` : ""}${options.map(optionCard).join("")}</section>` : "";
+    }).join("");
+    return `<section class="panel stack route-col"><h2>${esc(DIR[dir])} · ${esc(dmy(dir === "hin" ? e.arrivalDate : e.departureDate))} <span class="muted small">${dir === "hin" ? "Ankunft bis " + esc(e.latestArrival) : "Abfahrt ab " + esc(e.earliestDeparture)}</span></h2>
+      ${modes}${mine.length ? "" : `<p class="muted">Noch keine Verbindungen gespeichert.</p>`}</section>`;
   };
+  return `<section class="panel stack"><button class="back-link small" data-act="open" data-id="${esc(e.id)}">← ${esc(e.name)}</button><h1>${esc(s.name)}</h1></section>
+    <div class="cols">${col("hin")}${col("rueck")}</div>`;
+}
+function sideSchule(){
+  const g = D.groups.find(x => x.id === ui.id), s = D.schools.find(x => x.id === g.school), b = g.budget;
+  const comparison = ui.cmpFor === g.event ? ui.cmp?.rows.find(r => r.group === g.id) : null;
   return `<section class="panel stack">
-    <div class="vhead"><div><p class="small"><a class="lnk" href="#/woche/${encodeURIComponent(e.id)}">← ${esc(e.name)}</a></p><h1>${esc(s.name)}</h1><p class="muted">${esc(s.place)}, ${esc(s.country)} · ${g.students} Schüler:innen + ${g.adults} Begleitung(en)${g.ages ? ` · ${esc(g.ages)} Jahre` : ""}${g.extraDay ? " · mit Zusatztag" : ""}</p></div>
-      <div class="row"><button class="btn primary" data-act="search"${dis()}>Verbindungen suchen</button><button class="btn" data-act="proposal">Reisevorschlag (Entwurf)</button></div></div>
-    <div class="kpis">
-      <div class="kpi"><span class="lbl">Ort und Startbahnhof</span><b style="font-size:15px">${s.confirmed ? "bestätigt" : "offen"}</b><span class="src">${s.lat == null ? "keine Koordinaten" : `${s.lat.toFixed(4)}, ${s.lon.toFixed(4)}`}${s.station ? ` · ${esc(s.station.name)}` : ""}${s.airports.length ? ` · ${esc(s.airports.join(", "))}` : ""}</span></div>
-      <div class="kpi"><span class="lbl">Luftlinie</span><b>${b ? b.km.toLocaleString("de-DE") + " km" : "–"}</b><span class="src">${b && b.band ? `Band ${b.band.fromKm}–${b.band.toKm ?? "…"} km` : ""}</span></div>
-      <div class="kpi"><span class="lbl">Erasmus-Budget</span><b>${b ? eur(b.green) : "–"}</b><span class="src">${b ? `grün · nicht grün ${eur(b.nonGreen)} · ${esc(b.source)} · Stand ${esc(stamp(b.at))}` : "noch nicht berechnet"}</span></div>
+    <h2>Schule</h2><p>${esc(s.place)}, ${esc(s.country)}</p>
+    <div class="stack">
+      <div><span class="lbl">Ort und Startbahnhof</span><p><strong>${s.confirmed ? "bestätigt" : "offen"}</strong> · ${s.station ? esc(s.station.name) : "kein Startbahnhof"}</p>
+        <p class="src">${s.lat == null ? "keine Koordinaten" : `${esc(s.lat.toFixed(4))}, ${esc(s.lon.toFixed(4))}`}${s.airports.length ? ` · ${esc(s.airports.join(", "))}` : ""}</p></div>
+      <div><span class="lbl">Luftlinie</span><p><strong>${b ? esc(b.km.toLocaleString("de-DE")) + " km" : "–"}</strong>${b ? ` <span class="src">${b.band ? `Band ${esc(b.band.fromKm)}–${esc(b.band.toKm ?? "…")} km` : "unter 10 km"}</span>` : ""}</p></div>
+      <div><span class="lbl">Erasmus-Budget</span>${b ? `<p class="row"><span><strong>${esc(eur(b.green))}</strong> ${budgetMark(b, true, false)}</span>
+        <span><strong>${esc(eur(b.nonGreen))}</strong> ${budgetMark(b, false, false)}</span></p><p class="src">Quelle: ${esc(budgetMeta(b))}</p>` : `<p class="src">noch nicht berechnet</p>`}</div>
     </div>
-    ${b && b.warning ? `<p class="note warn">${esc(b.warning)}</p>` : ""}
-    <div class="row"><button class="btn small" data-act="resolve"${dis()}>${s.confirmed ? "Ort neu zuordnen" : "Ort auflösen und bestätigen"}</button>
-      <label class="row small">Schüler:innen <input type="number" min="0" max="60" id="gS" value="${g.students}" style="width:70px"></label>
-      <label class="row small">Begleitungen <input type="number" min="0" max="20" id="gA" value="${g.adults}" style="width:70px"></label>
-      <label class="row small"><input type="checkbox" id="gX"${g.extraDay ? " checked" : ""}> Zusatztag</label>
-      <button class="btn small" data-act="groupSave"${dis()}>Gruppe speichern</button></div>
-    ${ui.resolve ? resolveList(ui.resolve, true) : ""}
+    ${b?.warning ? `<p class="note warn">${esc(b.warning)}</p>` : ""}
+    ${comparison ? `<details class="src"><summary>Angaben aus dem Schulwochenvergleich</summary><p>${esc(comparison.lightText)}</p>
+      ${MODES.map(m => comparison.modes[m].note ? `<p>${esc(MODE[m])} · ${esc(comparison.modes[m].note)}</p>` : "").join("")}
+      ${comparison.diff == null ? "" : `<p><strong>${esc(diffAmount(comparison))}</strong> ${mark("Differenz", diffSources(comparison))} gegen ${esc(MODE[comparison.cheapest.mode])}</p><p>${esc(diffSources(comparison))}</p>`}</details>` : ""}
   </section>
-  <div class="cols">${col("hin")}${col("rueck")}</div>`;
+  <section class="panel stack">
+    <h2>Gruppe bearbeiten</h2>
+    <p class="muted small">${esc(g.students)} Schüler:innen + ${esc(g.adults)} Begleitung(en)${g.ages ? ` · ${esc(g.ages)} Jahre` : ""}${g.extraDay ? " · mit Zusatztag" : ""}</p>
+    <div class="grid2">
+      <label class="field"><span class="lbl">Schüler:innen</span><input type="number" min="0" max="60" id="gS" value="${esc(g.students)}"></label>
+      <label class="field"><span class="lbl">Begleitungen</span><input type="number" min="0" max="20" id="gA" value="${esc(g.adults)}"></label>
+    </div>
+    <label class="row small"><input type="checkbox" id="gX"${g.extraDay ? " checked" : ""}> Zusatztag</label>
+    <div class="row"><button class="btn small" data-act="groupSave"${dis()}>Gruppe speichern</button></div>
+  </section>
+  <section class="panel stack">
+    <div class="row"><button class="btn small" data-act="resolve"${dis()}>${s.confirmed ? "Ort neu zuordnen" : "Ort auflösen und bestätigen"}</button></div>
+    ${ui.resolve ? resolveList(ui.resolve, true) : ""}
+    <div class="row"><button class="btn small primary" data-act="search"${dis()}>Verbindungen suchen</button><button class="btn small" data-act="proposal">Reisevorschlag (Entwurf)</button></div>
+  </section>`;
+}
+function sideHtml(){
+  if (HOST && HOST.status() === "in"){
+    if (ui.view === "woche") return sideWoche();
+    if (ui.view === "schule") return sideSchule();
+  }
+  return `<p class="panel small muted">Hier erscheinen Kennzahlen und Aktionen, sobald eine Schulwoche oder Schule geöffnet ist.</p>`;
 }
 
 function viewKarte(){
@@ -457,15 +767,15 @@ async function mountMap(){
   if (!qs("#map") || qs("#map") !== el) return;
   if (map){ map.remove(); map = null; }
   map = L.map(el).setView([e.lat, e.lon], 5);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>-Mitwirkende' }).addTo(map);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>-Mitwirkende' }).addTo(map);
   const COLOR = { gruen:"#2f9e5b", gelb:"#d9a400", rot:"#d0433a", offen:"#8a8a8a" }, pts = [[e.lat, e.lon]];
-  L.circleMarker([e.lat, e.lon], { radius: 9, color:"#141414", fillColor:"#e8b54a", fillOpacity: 1, weight: 2 }).addTo(map).bindTooltip(e.place, { permanent: true, direction:"top" });
+  L.circleMarker([e.lat, e.lon], { radius: 9, color:"#141414", fillColor:"#e8b54a", fillOpacity: 1, weight: 2 }).addTo(map).bindTooltip(esc(e.place), { permanent: true, direction:"top" });
   for (const r of c.rows){
     if (r.school.lat == null) continue;
     const p = [r.school.lat, r.school.lon]; pts.push(p);
     L.polyline([p, [e.lat, e.lon]], { color: COLOR[r.light], weight: 3, opacity: .8 }).addTo(map);
     L.circleMarker(p, { radius: 7, color:"#141414", weight: 1, fillColor: COLOR[r.light], fillOpacity: 1 }).addTo(map)
-      .bindTooltip(`${r.school.name} · ${r.school.place} · ${r.lightText}`).on("click", () => go("schule", r.group));
+      .bindTooltip(esc(`${r.school.name} · ${r.school.place} · ${r.lightText}`)).on("click", () => go("schule", r.group));
   }
   if (pts.length > 1) map.fitBounds(pts, { padding: [30, 30] });
 }
@@ -496,6 +806,16 @@ function viewQuellen(){
 /* ---------- Dialoge ---------- */
 function dialog(html){ const d = qs("#dlg"); d.innerHTML = html; if (!d.open) d.showModal(); }
 const closeDialog = () => qs("#dlg").close();
+function proposalHtml(text){
+  return text.split("\n").map(line => {
+    const price = /^(Preis: [\d.,]+ € gesamt \([\d.,]+ € pro Person\), )([^·]+?)( · Quelle: .+?)$/u.exec(line);
+    if (price) return esc(price[1]) + mark(price[2], price[3].slice(3)) + esc(price[3]);
+    const budget = /^(Erasmus-Budget .*?: [\d.,]+ € )(bei grünem Reisen)(, [\d.,]+ € )(sonst)( \((.+)\)\.)$/u.exec(line);
+    if (budget) return esc(budget[1]) + mark(budget[2], "Berechnetes Budget grün · " + budget[6]) +
+      esc(budget[3]) + mark(budget[4], "Berechnetes Budget nicht grün · " + budget[6]) + esc(budget[5]);
+    return esc(line);
+  }).join("\n");
+}
 
 /* ---------- Bedienung ---------- */
 const picked = name => { const el = qs(`input[name=${name}]:checked`); return el ? +el.value : null; };
@@ -516,6 +836,13 @@ async function onClick(ev_){
   if (a === "theme") return setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   if (a === "open") return go("woche", id);
   if (a === "school") return go("schule", id);
+  if (a === "optionDetails"){
+    const open = !ui.openOptions.has(id);
+    if (open) ui.openOptions.add(id); else ui.openOptions.delete(id);
+    t.setAttribute("aria-expanded", String(open));
+    document.getElementById(t.getAttribute("aria-controls")).hidden = !open;
+    return;
+  }
   if (a === "map") return go("karte", ui.id);
   if (a === "sort"){ ui.sort = { key: t.dataset.key, dir: ui.sort.key === t.dataset.key ? -ui.sort.dir : 1 }; return render(); }
   if (a === "progressClose"){ ui.progress = null; return render(); }
@@ -549,7 +876,9 @@ async function onClick(ev_){
       ui.progress.groups.push(...r.progress); ui.progress.total = r.total; render();
       if (r.done) break; after = r.after;
     }
-    ui.progress.done = true; await refresh(); loadCompare(true);
+    await refresh();
+    ui.progress.budgets = new Map(D.groups.map(g => [g.id, g.budget]));
+    ui.progress.done = true; loadCompare(true);
   }).then(() => { if (ui.progress && !ui.progress.done){ ui.progress.done = true; render(); } });
 
   if (a === "search") return busy(async () => { const r = await run("search_connections", { group: ui.id }); await refresh(); render(); toast(r.results.filter(x => x.ok).length + " von " + r.results.length + " Suchen mit Ergebnis.", 6000); });
@@ -569,7 +898,8 @@ async function onClick(ev_){
   if (a === "manual"){
     const o = D.options.find(x => x.id === id), m = o.prices.find(p => p.status === "manuell");
     return dialog(`<div class="stack"><h2>Preis von Hand · ${MODE[o.mode]} ${DIR[o.dir]}</h2>
-      <label class="field"><span class="lbl">Betrag gesamt für die Gruppe (€)</span><input type="number" min="0" step="0.01" id="mTotal" value="${m ? m.total : ""}"></label>
+      <label class="field"><span class="lbl">Betrag gesamt für die Gruppe (€)</span><input type="number" min="0" step="0.01" id="mTotal" value="${esc(m?.total)}"></label>
+      ${m ? `<p>${priceMeta(m)}</p>` : ""}
       <label class="field"><span class="lbl">Hinweis, z. B. woher der Preis stammt (keine Namen)</span><input type="text" id="mNote" maxlength="300" value="${esc(m && m.note || "")}"></label>
       <p class="src">Gespeichert wird mit Quelle „Handeingabe“, der Zeit jetzt und dem Status „von Hand“.</p>
       <div class="row"><button class="btn primary" data-act="manualSave" data-id="${esc(id)}">Speichern</button><button class="btn" data-act="dlgClose">Abbrechen</button></div></div>`);
@@ -585,7 +915,7 @@ async function onClick(ev_){
   }
   if (a === "fetchGo"){ const source = qs("#fSrc").value; closeDialog(); return busy(async () => { const r = await run("fetch_prices", { option: id, source }); await refresh(); render(); toast(r.price.total == null ? (r.price.note || STATUS[r.price.status]) : "Preis aktualisiert.", 7000); }); }
   if (a === "proposal") return busy(async () => { const r = await run("render_proposal", { group: ui.id });
-    dialog(`<div class="stack"><h2>Reisevorschlag – Entwurf</h2><p class="src">Aus der Textvorlage erzeugt. Wird nirgends gespeichert oder versendet.</p><pre class="draft">${esc(r.text)}</pre><div class="row"><button class="btn primary" data-act="copy">Kopieren</button><button class="btn" data-act="dlgClose">Schließen</button></div></div>`); });
+    dialog(`<div class="stack"><h2>Reisevorschlag – Entwurf</h2><p class="src">Aus der Textvorlage erzeugt. Wird nirgends gespeichert oder versendet.</p><pre class="draft">${proposalHtml(r.text)}</pre><div class="row"><button class="btn primary" data-act="copy">Kopieren</button><button class="btn" data-act="dlgClose">Schließen</button></div></div>`); });
   if (a === "provider") return busy(async () => { await run("set_provider", { provider: id, enabled: t.dataset.on === "1" }); await loadStatus(); });
 }
 async function onImport(file){
@@ -600,9 +930,24 @@ async function onImport(file){
 }
 async function refresh(){ D = (await HOST.pull()).data; }
 
+function bindSideControls(){
+  const reopen = qs(".sidereopen"), close = qs(".sidebtn");
+  const sync = () => {
+    const open = String(SideUI.isOpen());
+    reopen.setAttribute("aria-expanded", open);
+    close.setAttribute("aria-expanded", open);
+  };
+  SideUI.onChange(open => {
+    sync();
+    (open ? close : reopen).focus();
+  });
+  addEventListener("resize", sync);
+  sync();
+}
 async function init(){
   let theme = null; try { theme = localStorage.getItem("reiserouten-toolkit-theme"); } catch(e){}
   setTheme(theme || (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+  bindSideControls();
   document.addEventListener("click", e => { onClick(e).catch(() => {}); });
   document.addEventListener("change", e => { if (e.target.dataset && e.target.dataset.act === "land"){ ui.land = e.target.value; render(); } });
   document.addEventListener("change", e => {
