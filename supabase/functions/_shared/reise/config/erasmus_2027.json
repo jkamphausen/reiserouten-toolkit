@@ -1,0 +1,17 @@
+{
+  "programmjahr": 2027,
+  "quelle": "Erasmus+ Programme Guide 2027, Version 1 vom 18.11.2026, Abschnitt „Mobility projects for young people – Youth exchanges“, Tabelle Travel (Green travel / Non-Green travel)",
+  "quelle_url": "https://erasmus-plus.ec.europa.eu/sites/default/files/2026-11/programme-guide-erasmus-27_en.pdf",
+  "geprueft_am": "2026-11-27",
+  "hinweis": "Betrag pro Person für Hin- und Rückreise zusammen. Entfernung ist die einfache Luftlinie. Begleitungen zählen wie Teilnehmende. Unter 10 km gibt es keine Pauschale.",
+  "grenzwarnung_km": 10,
+  "baender": [
+    { "ab_km": 10, "bis_km": 99, "gruen": 56, "nicht_gruen": 28 },
+    { "ab_km": 100, "bis_km": 499, "gruen": 285, "nicht_gruen": 211 },
+    { "ab_km": 500, "bis_km": 1999, "gruen": 417, "nicht_gruen": 309 },
+    { "ab_km": 2000, "bis_km": 2999, "gruen": 535, "nicht_gruen": 395 },
+    { "ab_km": 3000, "bis_km": 3999, "gruen": 785, "nicht_gruen": 580 },
+    { "ab_km": 4000, "bis_km": 7999, "gruen": 1188, "nicht_gruen": 1188 },
+    { "ab_km": 8000, "bis_km": null, "gruen": 1735, "nicht_gruen": 1735 }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "projekt": { "name": "reiserouten-toolkit", "version": "0.1.0" },
+  "einstellungen": {
+    "flug_ab_bahn_stunden": 12,
+    "verbindungen_gueltig_tage": 7,
+    "preise_gueltig_stunden": 24,
+    "fahrplan_horizont_tage": 21,
+    "ersatztag_vorlauf_tage": 7,
+    "optionen_je_richtung": 3,
+    "umstieg_malus_min": 30,
+    "suchfenster_stunden": 12,
+    "gruppentarif_ab_personen": 6,
+    "gruppentarif_link": "https://www.bahn.de/angebot/gruppen",
+    "zeitzone_ziel": "Europe/Berlin"
+  },
+  "quellen": {
+    "transitous": {
+      "name": "Transitous", "stufe": 1, "an": true, "inoffiziell": false, "modul": true, "liefert": "Verbindungen, Ortssuche",
+      "basis": "https://api.transitous.org", "abstand_ms": 1100, "tageslimit": 400,
+      "nachweis": "Fahrplandaten: Transitous (https://transitous.org/sources/), Karten- und Ortsdaten © OpenStreetMap-Mitwirkende",
+      "bedingungen": "https://transitous.org/api/"
+    },
+    "schaetzung": { "name": "Eigene Berechnung", "stufe": 1, "an": true, "inoffiziell": false, "modul": true, "liefert": "Luftlinie, Budget, Preisschätzung, Flug-Abschätzung" },
+    "links": { "name": "Buchungslinks", "stufe": 1, "an": true, "inoffiziell": false, "modul": true, "liefert": "Sprung in die Suche von bahn.de, Flix und Google Flights; keine Preise" },
+    "manuell": { "name": "Handeingabe", "stufe": 1, "an": true, "inoffiziell": false, "modul": true, "liefert": "Preise von Hand" },
+    "regiojet": { "name": "RegioJet", "stufe": 2, "an": false, "inoffiziell": false, "modul": false, "liefert": "Preise", "buchungsfenster_tage": 90 },
+    "sncf_open_data": { "name": "SNCF Open Data", "stufe": 2, "an": false, "inoffiziell": false, "modul": false, "liefert": "Schätzbasis", "buchungsfenster_tage": 120 },
+    "serpapi_flights": { "name": "Google Flights über SerpApi", "stufe": 2, "an": false, "inoffiziell": false, "modul": false, "liefert": "Flugpreise (höchstens 9 Personen, darüber hochrechnen)", "buchungsfenster_tage": 330 },
+    "flix_web": { "name": "Flix-Websuche", "stufe": 2, "an": false, "inoffiziell": true, "modul": false, "liefert": "Preise", "buchungsfenster_tage": 180 },
+    "db_vendo": { "name": "DB-Einzelpreise (db-vendo-client)", "stufe": 3, "an": false, "inoffiziell": true, "modul": false, "liefert": "Preise", "buchungsfenster_tage": 180 },
+    "mav": { "name": "MÁV", "stufe": 3, "an": false, "inoffiziell": true, "modul": false, "liefert": "Preise", "buchungsfenster_tage": 60 },
+    "oebb": { "name": "ÖBB", "stufe": 3, "an": false, "inoffiziell": true, "modul": false, "liefert": "Preise", "buchungsfenster_tage": 180 }
+  }
+}
