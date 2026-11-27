@@ -283,6 +283,13 @@ function render(){
 }
 const dis = () => canEdit() ? "" : " disabled title=\"Nur mit Schreibrecht\"";
 
+/* Planungsstand der SchulBrücken 2027: Kurzname, Zielort für die Ortssuche, An- und Abreisetag */
+const VORLAGEN = [
+  ["Stuttgart", "Stuttgart", "2027-01-21", "2027-01-29"], ["Wittenberg", "Lutherstadt Wittenberg", "2027-02-11", "2027-02-19"],
+  ["Rheine", "Rheine", "2027-02-25", "2027-03-05"], ["Naumburg", "Naumburg (Saale)", "2027-03-11", "2027-03-19"],
+  ["Weimar", "Weimar", "2027-06-04", "2027-06-11"], ["Lübeck", "Lübeck", "2027-09-19", "2027-09-25"],
+  ["Wuppertal", "Wuppertal", "2027-10-07", "2027-10-15"], ["Mönchengladbach", "Mönchengladbach", "2027-10-21", "2027-10-29"]
+];
 function eventForm(e){
   const v = (k, d = "") => esc(e[k] ?? d);
   return `<section class="panel stack"><h2>${e.id ? "Schulwoche bearbeiten" : "Neue Schulwoche"}</h2>
@@ -292,18 +299,21 @@ function eventForm(e){
     </div>
     ${ui.resolve ? resolveList(ui.resolve, false) : ""}
     <div class="grid3">
-      <label class="field"><span class="lbl">Breite (lat)</span><input type="number" step="any" data-f="lat" value="${v("lat")}"></label>
-      <label class="field"><span class="lbl">Länge (lon)</span><input type="number" step="any" data-f="lon" value="${v("lon")}"></label>
-      <label class="field"><span class="lbl">Zielflughäfen (Kürzel, mit Komma)</span><input type="text" data-f="airports" value="${esc((e.airports || []).join(", "))}" placeholder="z. B. HAM"></label>
       <label class="field"><span class="lbl">Anreisetag</span><input type="date" data-f="arrivalDate" value="${v("arrivalDate")}"></label>
       <label class="field"><span class="lbl">Späteste Ankunft</span><input type="time" data-f="latestArrival" value="${v("latestArrival", "18:00")}"></label>
       <label class="field"><span class="lbl">Flüge prüfen ab Bahnreisezeit (Stunden)</span><input type="number" min="0" max="72" data-f="flightFromHours" value="${v("flightFromHours", 12)}"></label>
       <label class="field"><span class="lbl">Abreisetag</span><input type="date" data-f="departureDate" value="${v("departureDate")}"></label>
       <label class="field"><span class="lbl">Früheste Abfahrt</span><input type="time" data-f="earliestDeparture" value="${v("earliestDeparture", "09:00")}"></label>
-      <label class="field"><span class="lbl">Zielbahnhof (Name, optional)</span><input type="text" data-f="stationName" value="${esc(e.station ? e.station.name : "")}"></label>
     </div>
+    <p class="src">${e.lat != null ? `Zielort: ${(+e.lat).toFixed(4)}, ${(+e.lon).toFixed(4)}${e.station ? ` · ${esc(e.station.name)}` : ""}${(e.airports || []).length ? ` · ${esc(e.airports.join(", "))}` : ""}. Änderst du den Zielort, wird beim Speichern neu gesucht.` : "Koordinaten, Zielbahnhof und Flughäfen sucht das Toolkit beim Speichern selbst. Mit „Ort suchen“ kannst du vorher zwischen den Treffern wählen."}</p>
+    <details><summary class="small muted">Von Hand eintragen</summary><div class="grid3" style="margin-top:8px">
+      <label class="field"><span class="lbl">Breite (lat)</span><input type="number" step="any" data-f="lat" value="${v("lat")}"></label>
+      <label class="field"><span class="lbl">Länge (lon)</span><input type="number" step="any" data-f="lon" value="${v("lon")}"></label>
+      <label class="field"><span class="lbl">Zielflughäfen (Kürzel, mit Komma)</span><input type="text" data-f="airports" value="${esc((e.airports || []).join(", "))}" placeholder="z. B. HAM"></label>
+      <label class="field"><span class="lbl">Zielbahnhof (Name, optional)</span><input type="text" data-f="stationName" value="${esc(e.station ? e.station.name : "")}"></label>
+    </div></details>
     <div class="row"><button class="btn primary" data-act="evSave"${dis()}>Speichern</button><button class="btn" data-act="evCancel">Abbrechen</button>
-      ${e.id ? `<span class="grow"></span><button class="btn danger" data-act="evDelete" data-id="${esc(e.id)}"${dis()}>${ui.confirmDel === e.id ? "Wirklich löschen?" : "Schulwoche löschen"}</button>` : `<button class="btn" data-act="evSample" title="Annahme aus dem Auftrag; Koordinaten bitte prüfen">Probelauf Lübeck 2027 einsetzen</button>`}</div>
+      ${e.id ? `<span class="grow"></span><button class="btn danger" data-act="evDelete" data-id="${esc(e.id)}"${dis()}>${ui.confirmDel === e.id ? "Wirklich löschen?" : "Schulwoche löschen"}</button>` : `<select id="evTpl" aria-label="Vorlage einsetzen" title="Planungsstand; Termine und Orte bitte prüfen"><option value="">Vorlage: SchulBrücken 2027 …</option>${VORLAGEN.map((t, i) => `<option value="${i}">${esc(t[0])} · ${dmy(t[2])} – ${dmy(t[3])}</option>`).join("")}</select>`}</div>
   </section>`;
 }
 function viewWochen(){
@@ -522,7 +532,6 @@ async function onClick(ev_){
     if (ui.confirmDel !== id){ keepForm(); ui.confirmDel = id; render(); return toast("Löscht die Schulwoche samt Gruppen und Verbindungen. Die Schulen bleiben. Zum Bestätigen noch einmal klicken.", 8000); }
     return busy(async () => { await run("delete_event", { event: id }); ui.confirmDel = null; ui.editEvent = null; await refresh(); render(); toast("Schulwoche gelöscht."); });
   }
-  if (a === "evSample"){ ui.editEvent = { name: "SchulBrücke Lübeck 2027", place: "Travemünde-Priwall", lat: 53.9575, lon: 10.8855, airports: ["HAM"], arrivalDate: "2027-09-19", departureDate: "2027-09-25", latestArrival: "18:00", earliestDeparture: "09:00", flightFromHours: 12 }; return render(); }
   if (a === "evResolve") return busy(async () => { keepForm(); ui.resolve = await run("resolve_place", { text: ui.editEvent.place }); render(); });
   if (a === "evUse"){ keepForm(); const r = ui.resolve, c = r.coordinates[picked("co")], s = r.stations[picked("st")];
     if (c){ ui.editEvent.lat = c.lat; ui.editEvent.lon = c.lon; } ui.editEvent.station = s ? { name: s.name, id: s.id, lat: s.lat, lon: s.lon } : null;
@@ -596,6 +605,11 @@ async function init(){
   setTheme(theme || (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   document.addEventListener("click", e => { onClick(e).catch(() => {}); });
   document.addEventListener("change", e => { if (e.target.dataset && e.target.dataset.act === "land"){ ui.land = e.target.value; render(); } });
+  document.addEventListener("change", e => {
+    if (e.target.id === "evTpl" && e.target.value !== ""){ const t = VORLAGEN[+e.target.value]; ui.editEvent = { name: `SchulBrücke ${t[0]} 2027`, place: t[1], arrivalDate: t[2], departureDate: t[3] }; ui.resolve = null; render(); }
+    // neuer Zielort → alte Koordinaten verwerfen, der Server sucht beim Speichern neu
+    if (e.target.dataset && e.target.dataset.f === "place" && ui.editEvent){ for (const k of ["lat", "lon", "airports", "stationName"]) qs(`[data-f=${k}]`).value = ""; for (const k of ["lat", "lon", "airports", "station"]) delete ui.editEvent[k]; }
+  });
   qs("#fileImport").addEventListener("change", e => { const f = e.target.files[0]; e.target.value = ""; if (f) onImport(f); });
   addEventListener("hashchange", applyRoute);
   if (HOST && HOST.status() === "in"){

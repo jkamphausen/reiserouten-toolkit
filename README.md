@@ -59,10 +59,13 @@ von selbst, hilft `docker restart supabase_edge_runtime_unified-toolkits`.
 
 ### Ablauf in der Oberfläche
 
-1. Schulwoche anlegen (Zielort suchen oder Koordinaten eintragen).
+1. Schulwoche anlegen: Vorlage wählen oder Name, Zielort und Termine eintragen. Koordinaten, Zielbahnhof und
+   Flughäfen sucht das Toolkit beim Speichern selbst (erster Treffer); „Ort suchen“ zeigt die Auswahl.
 2. Schulen importieren (CSV oder Excel).
-3. Je Schule: „Ort auflösen und bestätigen“ – Koordinaten, Startbahnhof, Flughäfen. Danach ist die Zuordnung fest.
-4. „Alles berechnen“. Der Lauf zeigt je Gruppe, was gelang und was nicht.
+3. „Alles berechnen“. Schulen ohne Koordinaten werden dabei automatisch zugeordnet (erster Treffer im
+   angegebenen Land) und bleiben als „Ort bestätigen“ markiert, bis jemand die Zuordnung geprüft hat.
+   Der Lauf zeigt je Gruppe, was gelang und was nicht.
+4. Stimmt eine Zuordnung nicht: in der Schule „Ort auflösen und bestätigen“.
 5. In der Schule: Vorschlag wählen, Preis von Hand eintragen, Reisevorschlag als Entwurf öffnen.
 6. Vergleich als Excel, Karte.
 
