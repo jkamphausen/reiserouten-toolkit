@@ -1,0 +1,148 @@
+/**
+ * Vergleich je Schulwoche (F17), Ampel (F18), Excel-Tabelle (F21) und Reisevorschlag (F20).
+ * Alles aus festen Regeln und Vorlagen.
+ */
+import VORLAGEN from './config/vorlagen.json' with { type: 'json' };
+import { bestPrice, type Event, type Group, type Option, type Price, type School } from './modell.ts';
+import { DIRS, EINST, MODES, type Dir, type Mode, type Status } from './rechnen.ts';
+import type { Cell as XCell } from './tabelle.ts';
+
+export const MODE_NAME: Record<Mode, string> = { bahn: 'Bahn', fernbus: 'Fernbus', flug: 'Flug' };
+export const STATUS_NAME: Record<Status, string> = {
+	schaetzung: 'Schätzung', abgefragt: 'abgefragt', hochgerechnet: 'hochgerechnet', manuell: 'von Hand',
+	nicht_veroeffentlicht: 'noch nicht veröffentlicht', nicht_verfuegbar: 'nicht verfügbar'
+};
+const WORST: Status[] = ['manuell', 'abgefragt', 'hochgerechnet', 'schaetzung'];
+
+export interface Part { dir: Dir; option: string; minutes: number; transfers: number; price: Price | null; substitute: boolean; estimated: boolean; selected: boolean }
+export interface ModeCell { total: number | null; status: Status | null; minutes: number | null; transfers: number | null; parts: Part[]; note: string | null; covered: boolean | null }
+export interface Row {
+	group: string; school: Pick<School, 'id' | 'name' | 'place' | 'country' | 'confirmed' | 'lat' | 'lon'>; persons: number; students: number; adults: number;
+	km: number | null; band: string | null; budget: Group['budget']; warning: string | null;
+	modes: Record<Mode, ModeCell>; cheapest: { mode: Mode; total: number } | null; diff: number | null;
+	light: 'gruen' | 'gelb' | 'rot' | 'offen'; lightText: string;
+}
+
+/** Welche Option je Richtung und Verkehrsmittel zählt: die gewählte, sonst die beste nach Rang. */
+export function pick(options: Option[], group: string, dir: Dir, mode: Mode): Option | null {
+	const c = options.filter((o) => o.group === group && o.dir === dir && o.mode === mode);
+	return c.find((o) => o.selected) ?? c.filter((o) => !o.stale).sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id))[0] ?? null;
+}
+
+export function compare(event: Event, schools: School[], groups: Group[], options: Option[]) {
+	const rows: Row[] = groups.filter((g) => g.event === event.id).map((g) => {
+		const s = schools.find((x) => x.id === g.school)!;
+		const b = g.budget;
+		const budgetFor = (m: Mode) => (b ? (m === 'flug' ? b.nonGreen : b.green) : null);
+		const modes = Object.fromEntries(MODES.map((m) => {
+			const parts = DIRS.map((dir) => pick(options, g.id, dir, m)).filter((o): o is Option => !!o)
+				.map((o): Part => ({ dir: o.dir, option: o.id, minutes: o.minutes, transfers: o.transfers, price: bestPrice(o), substitute: o.substitute, estimated: o.estimated, selected: o.selected }));
+			const both = parts.length === 2 && parts.every((p) => p.price);
+			const total = both ? parts.reduce((sum, p) => sum + p.price!.total!, 0) : null;
+			const status = both ? WORST[Math.max(...parts.map((p) => WORST.indexOf(p.price!.status)))] : null;
+			const hin = parts.find((p) => p.dir === 'hin') ?? parts[0];
+			const note = parts.length === 2 ? null : [g.notes?.[`hin.${m}`], g.notes?.[`rueck.${m}`]].filter(Boolean).join(' · ') || (parts.length ? 'nur eine Richtung gefunden' : 'noch nicht gesucht');
+			const bud = budgetFor(m);
+			return [m, { total, status, minutes: hin?.minutes ?? null, transfers: hin?.transfers ?? null, parts, note, covered: total == null || bud == null ? null : bud >= total } satisfies ModeCell];
+		})) as Record<Mode, ModeCell>;
+		const priced = MODES.filter((m) => modes[m].total != null).sort((a, c) => modes[a].total! - modes[c].total! || MODES.indexOf(a) - MODES.indexOf(c));
+		const cheapest = priced.length ? { mode: priced[0], total: modes[priced[0]].total! } : null;
+		const diff = cheapest && b ? budgetFor(cheapest.mode)! - cheapest.total : null;
+		// F18
+		let light: Row['light'] = 'offen', lightText = 'Budget oder Preise fehlen noch';
+		if (b && priced.length) {
+			if (modes.bahn.covered) { light = 'gruen'; lightText = 'Budget deckt die Bahn'; }
+			else if (modes.fernbus.covered || modes.flug.covered) { light = 'gelb'; lightText = `Budget deckt nur ${[modes.fernbus.covered && 'Fernbus', modes.flug.covered && 'Flug'].filter(Boolean).join(' und ')}`; }
+			else { light = 'rot'; lightText = 'Budget deckt keine Option'; }
+		}
+		return {
+			group: g.id, school: { id: s.id, name: s.name, place: s.place, country: s.country, confirmed: s.confirmed, lat: s.lat, lon: s.lon },
+			persons: g.students + g.adults, students: g.students, adults: g.adults,
+			km: b?.km ?? null, band: b?.band ? `${b.band.fromKm}–${b.band.toKm ?? '…'} km` : b ? 'unter 10 km' : null, budget: b, warning: b?.warning ?? null,
+			modes, cheapest, diff, light, lightText
+		};
+	}).sort((a, b) => a.school.name.localeCompare(b.school.name, 'de') || a.group.localeCompare(b.group));
+	const withCheapest = rows.filter((r) => r.cheapest);
+	return {
+		event,
+		sums: {
+			schools: rows.length, persons: rows.reduce((s, r) => s + r.persons, 0),
+			budgetGreen: rows.reduce((s, r) => s + (r.budget?.green ?? 0), 0), budgetNonGreen: rows.reduce((s, r) => s + (r.budget?.nonGreen ?? 0), 0),
+			budgetMissing: rows.filter((r) => !r.budget).length,
+			cheapest: withCheapest.reduce((s, r) => s + r.cheapest!.total, 0), cheapestMissing: rows.length - withCheapest.length
+		},
+		rows,
+		attribution: 'Fahrplandaten: Transitous (transitous.org/sources) · © OpenStreetMap-Mitwirkende'
+	};
+}
+export type Comparison = ReturnType<typeof compare>;
+
+// ---------- Text ----------
+export const fmtDur = (min: number) => `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
+export const fmtDate = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+export function fmtStamp(iso: string, tz = EINST.zeitzone_ziel) {
+	return new Intl.DateTimeFormat('de-DE', { timeZone: tz, day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)).replace(',', '');
+}
+const clock = (iso: string | null, tz?: string) => (iso ? new Intl.DateTimeFormat('de-DE', { timeZone: tz || EINST.zeitzone_ziel, hour: '2-digit', minute: '2-digit' }).format(new Date(iso)) : '–');
+const dayClock = (iso: string | null, tz?: string) => (iso ? new Intl.DateTimeFormat('de-DE', { timeZone: tz || EINST.zeitzone_ziel, weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(iso)).replace(',', '') : '–');
+/** Betrag nie ohne Quelle, Stand und Status. */
+export function fmtPrice(p: Price | null) {
+	if (!p) return 'kein Preis';
+	const what = p.total == null ? STATUS_NAME[p.status] : `${p.total.toLocaleString('de-DE')} € gesamt (${p.perPerson!.toLocaleString('de-DE')} € pro Person), ${STATUS_NAME[p.status]}`;
+	return `${what} · Quelle: ${p.source} · Stand ${fmtStamp(p.at)}${p.note ? ` · ${p.note}` : ''}`;
+}
+const fill = (t: string, v: Record<string, string | number>) => t.replace(/\{(\w+)\}/g, (_, k) => String(v[k] ?? ''));
+
+// ---------- F21 Tabelle für Excel ----------
+export function exportTable(c: Comparison): XCell[][] {
+	const head: XCell[] = ['Schule', 'Ort', 'Land', 'Personen', 'Luftlinie km', 'Band', 'Budget grün €', 'Budget nicht grün €', 'Budget Quelle', 'Budget Stand'];
+	for (const m of MODES) head.push(...['Dauer hin', 'Umstiege hin', 'Dauer rück', 'Umstiege rück', 'Preis gesamt €', 'Status', 'Quelle', 'Stand'].map((x) => `${MODE_NAME[m]} ${x}`), `${MODE_NAME[m]} Hinweis`);
+	head.push('Günstigste Option', 'Differenz Budget − günstigste €', 'Ampel', 'Warnung');
+	const rows: XCell[][] = [head];
+	for (const r of c.rows) {
+		const row: XCell[] = [r.school.name, r.school.place, r.school.country, r.persons, r.km, r.band, r.budget?.green ?? null, r.budget?.nonGreen ?? null, r.budget?.source ?? null, r.budget ? fmtStamp(r.budget.at) : null];
+		for (const m of MODES) {
+			const x = r.modes[m], hin = x.parts.find((p) => p.dir === 'hin'), rueck = x.parts.find((p) => p.dir === 'rueck');
+			const uniq = (f: (p: Price) => string) => [...new Set(x.parts.filter((p) => p.price).map((p) => f(p.price!)))].join(' / ');
+			const flags = [x.note, x.parts.some((p) => p.substitute) ? 'mit Ersatztag gerechnet' : null, x.parts.some((p) => p.estimated) ? 'Abschätzung, keine echte Verbindung' : null].filter(Boolean).join('; ');
+			row.push(hin ? fmtDur(hin.minutes) : null, hin?.transfers ?? null, rueck ? fmtDur(rueck.minutes) : null, rueck?.transfers ?? null,
+				x.total, x.status ? STATUS_NAME[x.status] : null, x.total == null ? null : uniq((p) => p.source), x.total == null ? null : uniq((p) => fmtStamp(p.at)), flags || null);
+		}
+		row.push(r.cheapest ? MODE_NAME[r.cheapest.mode] : null, r.diff, r.lightText, r.warning);
+		rows.push(row);
+	}
+	rows.push([], ['Summe', null, null, c.sums.persons, null, null, c.sums.budgetGreen, c.sums.budgetNonGreen], ['Summe der günstigsten Optionen €', c.sums.cheapest, c.sums.cheapestMissing ? `ohne ${c.sums.cheapestMissing} Schule(n) ohne Preis` : null],
+		[`${c.event.name}, ${c.event.place}, ${fmtDate(c.event.arrivalDate)} bis ${fmtDate(c.event.departureDate)}`], [c.attribution], ['Alle Preise sind Vergleichswerte. Jeder Betrag steht mit Quelle, Stand und Status.']);
+	return rows;
+}
+
+// ---------- F20 Reisevorschlag ----------
+export function proposal(event: Event, school: School, group: Group, options: Option[]): string {
+	const V = VORLAGEN.reisevorschlag, persons = group.students + group.adults;
+	let text = fill(V.kopf, { schule: school.name, ort: school.place, land: school.country, woche: event.name, zielort: event.place, anreise: fmtDate(event.arrivalDate), abreise: fmtDate(event.departureDate), personen: persons, schueler: group.students, begleitungen: group.adults });
+	for (const dir of DIRS) {
+		const mine = options.filter((o) => o.group === group.id && o.dir === dir);
+		const chosen = mine.find((o) => o.selected), o = chosen ?? pick(options, group.id, dir, 'bahn') ?? pick(options, group.id, dir, 'fernbus') ?? pick(options, group.id, dir, 'flug');
+		const richtung = dir === 'hin' ? 'Hinreise' : 'Rückreise';
+		if (!o) { text += fill(V.ohne, { richtung }); continue; }
+		const first = o.legs[0], last = o.legs[o.legs.length - 1];
+		const hints = [
+			chosen ? null : 'Hinweis: Diese Verbindung ist noch nicht als Vorschlag gewählt (automatisch die beste nach Dauer und Umstiegen).',
+			o.estimated ? 'Hinweis: Abschätzung ohne Flugplandaten; Zeiten und Verbindung bitte in der Flugsuche prüfen.' : null,
+			o.needsExtraDay ? 'Hinweis: Diese Verbindung braucht einen zusätzlichen Reisetag.' : null,
+			o.source.note ? `Hinweis: ${o.source.note}` : null,
+			...o.hints.map((h) => `${h.text}: ${h.url}`)
+		].filter(Boolean).map((h) => h + '\n').join('');
+		text += fill(V.richtung, {
+			richtung, datum: fmtDate(o.requestedDate),
+			ersatz: o.substitute ? ` (Fahrplan für diesen Tag noch nicht veröffentlicht; gerechnet mit dem ${fmtDate(o.date)}, gleicher Wochentag)` : '',
+			verkehrsmittel: MODE_NAME[o.mode], ab: o.dep ? dayClock(o.dep, first?.fromTz) : 'offen', an: o.arr ? dayClock(o.arr, last?.toTz) : 'offen',
+			dauer: (o.estimated ? 'etwa ' : '') + fmtDur(o.minutes), umstiege: o.estimated ? 'Umstiege offen' : o.transfers === 0 ? 'ohne Umstieg' : `${o.transfers} Umstieg${o.transfers > 1 ? 'e' : ''}`,
+			strecken: o.legs.map((l) => fill(V.strecke, { ab: clock(l.dep, l.fromTz), von: l.from, an: clock(l.arr, l.toTz), nach: l.to, linie: [l.line, l.agency].filter(Boolean).join(', ') })).join('\n'),
+			preis: fmtPrice(bestPrice(o)), link: o.links.map((l) => `${l.label}: ${l.url}`).join('\n        ') || 'kein Link', hinweise: hints
+		});
+		text += `Quelle der Verbindung: ${o.source.name}, Stand ${fmtStamp(o.source.at)}\n`;
+	}
+	const b = group.budget;
+	return text + (b ? fill(V.fuss, { budget_gruen: b.green.toLocaleString('de-DE'), budget_nicht_gruen: b.nonGreen.toLocaleString('de-DE'), budget_quelle: `${b.source}; ${b.km.toLocaleString('de-DE')} km Luftlinie; Stand ${fmtStamp(b.at)}` }) : '\nErasmus-Budget: noch nicht berechnet.\n');
+}
