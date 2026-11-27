@@ -152,7 +152,8 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 		// Der echte Reisetag zuerst: Viele Fahrpläne reichen weit über den angenommenen Horizont hinaus.
 		// Erst wenn die Quelle für ihn keine Fahrt am Tag selbst kennt, wird mit dem Ersatztag gerechnet.
 		const tries = sub.substitute && requested >= today(env) ? [{ date: requested, substitute: false }, sub] : [sub];
-		const sp = s.station ?? { lat: s.lat, lon: s.lon }, here = `${sp.lat},${sp.lon}`, there = `${e.lat},${e.lon}`;
+		// Gesucht wird von Bahnhof zu Bahnhof, wo einer zugeordnet ist – sonst hängt die Quelle Stadtverkehr bis zur Ortsmitte an.
+		const sp = s.station ?? { lat: s.lat, lon: s.lon }, ep = e.station ?? e, here = `${sp.lat},${sp.lon}`, there = `${ep.lat},${ep.lon}`;
 		const extraOk = g.extraDay > 0;
 		let t = tries[0], deadline = new Date(0), at = now, stale: string | null = null, inTime: Itinerary[] = [], onDay: Itinerary[] = [];
 		for (t of tries) {
@@ -200,7 +201,7 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 				rank: i + 1, date: t.date, substitute: t.substitute, needsExtraDay, estimated: false,
 				source: { name: Q.transitous.name, at, ...(stale ? { note: stale } : {}) }, prices: [], links: []
 			};
-			const home = { name: s.station?.name || s.place, lat: sp.lat, lon: sp.lon }, venue = { name: e.place, lat: e.lat, lon: e.lon };
+			const home = { name: s.station?.name || s.place, lat: sp.lat, lon: sp.lon }, venue = { name: e.station?.name || e.place, lat: ep.lat, lon: ep.lon };
 			o.links = bookingLinks(o, g, dir === 'hin' ? { from: home, to: venue } : { from: venue, to: home }, null);
 			if (mode === 'bahn' && n >= EINST.gruppentarif_ab_personen) o.hints = [{ text: `DB-Gruppentarif möglich (ab ${EINST.gruppentarif_ab_personen} Personen, kein Live-Preis)`, url: EINST.gruppentarif_link }];
 			fresh.push(o);
