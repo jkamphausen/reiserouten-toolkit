@@ -445,7 +445,7 @@ function viewKarte(){
   return `<section class="panel stack"><div class="vhead"><div><h1>Karte · ${esc(e.name)}</h1><p class="muted">Ein Punkt je Schule, Linie zum Zielort, Farbe nach Ampel. Klick auf einen Punkt öffnet die Schule.</p></div><button class="btn" data-act="open" data-id="${esc(e.id)}">Zum Vergleich</button></div><div id="map"></div></section>`;
 }
 let map = null;
-function leaflet(){
+function loadLeaflet(){
   return window.L ? Promise.resolve() : new Promise((ok, no) => {
     const c = document.createElement("link"); c.rel = "stylesheet"; c.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(c);
     const s = document.createElement("script"); s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; s.onload = ok; s.onerror = () => no(new Error("Karte konnte nicht geladen werden")); document.head.appendChild(s);
@@ -453,7 +453,7 @@ function leaflet(){
 }
 async function mountMap(){
   const el = qs("#map"), e = ev(ui.id), c = ui.cmp; if (!el || !c) return;
-  try { await leaflet(); } catch (err){ el.innerHTML = `<div class="empty"><span>${esc(err.message)} (kein Netz?).</span></div>`; return; }
+  try { await loadLeaflet(); } catch (err){ el.innerHTML = `<div class="empty"><span>${esc(err.message)} (kein Netz?).</span></div>`; return; }
   if (!qs("#map") || qs("#map") !== el) return;
   if (map){ map.remove(); map = null; }
   map = L.map(el).setView([e.lat, e.lon], 5);
