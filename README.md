@@ -160,9 +160,12 @@ Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
   (Version 1 vom 18.11.2026, Abschnitt Youth exchanges). Ein neues Jahr ist eine neue Datei.
 - **Bandwarnung:** wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt.
 - **Verbindungen:** Hinreise mit Ankunft bis zur spätesten Ankunft, Rückreise mit Abfahrt ab der frühesten
-  Abfahrt. Gespeichert werden je Richtung und Verkehrsmittel die besten drei nach Dauer plus 30 Minuten je Umstieg.
-- **Ersatztag:** Liegt der Reisetag mehr als 21 Tage voraus, wird mit dem nächsten gleichen Wochentag ab
-  heute in 7 Tagen gerechnet und die Option gekennzeichnet. Buchungslinks zeigen auf den echten Reisetag.
+  Abfahrt. Gespeichert werden je Richtung und Verkehrsmittel die besten drei nach Dauer plus 45 Minuten je Umstieg
+  und weiteren 60 Minuten je knappem Umstieg (unter 10 Minuten).
+- **Ersatztag:** Zuerst wird der echte Reisetag abgefragt (Transitous lädt Fahrpläne bis zu einem Jahr voraus;
+  für deutsche Strecken liegen sie meist schon vor). Kennt die Quelle für ihn keine Fahrt und liegt er mehr als
+  21 Tage voraus, wird mit dem nächsten gleichen Wochentag ab heute in 7 Tagen gerechnet und die Option
+  gekennzeichnet. Buchungslinks zeigen auf den echten Reisetag.
 - **Reisetag:** Es zählen nur Verbindungen, die am Anreisetag ankommen bzw. am Abreisetag abfahren.
 - **Zusatztag:** Mit Zusatztag zählen auch Ankunft am Vortag und Abfahrt am Folgetag, und Fahrten über Nacht
   stehen nicht mehr hinten.
@@ -195,9 +198,9 @@ Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
 
 ## Bekannte Grenzen
 
-- September 2027 liegt außerhalb der Fahrpläne: Der Probelauf rechnet mit Ersatztagen.
+- Ausländische Fahrpläne reichen oft nur wenige Wochen voraus: Für solche Strecken wird mit Ersatztagen gerechnet.
 - Die Flix-Suche lässt sich nur mit Datum und Personenzahl vorbelegen; Start und Ziel sind dort zu wählen
-  (Flix verlangt eigene Stadt-Kennungen). bahn.de nimmt online höchstens 5 Reisende an.
+  (Flix verlangt eigene Stadt-Kennungen). Der bahn.de-Link nennt alle Reisenden (Begleitungen als Erwachsene, Schüler:innen als Jugendliche 15–26).
 - Wer in der Shell Schreibrecht hat, kann Reise-Dokumente über die allgemeine Function löschen, aber nicht
   ändern oder anlegen.
 

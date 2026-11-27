@@ -267,3 +267,31 @@ test('Orte werden ohne Handeingabe zugeordnet: Schulwoche beim Speichern, Schule
 	const s = (await run(env, 'list_groups', { event: e.id })).find((g) => g.school.name === 'A').school;
 	assert.deepEqual([s.lat, s.station.name, s.confirmed], [47.4979, 'Budapest-Keleti', false], 'bleibt als ungeprüft markiert');
 });
+
+test('Echter Reisetag zuerst, Ersatztag nur als Rückgriff; knappe Umstiege fallen in der Rangfolge zurück', async () => {
+	const leg = (mode, from, to, a, b) => ({ mode, startTime: a, endTime: b, displayName: mode, agencyName: 'Bahn', from: { name: from, tz: 'Europe/Berlin' }, to: { name: to, tz: 'Europe/Berlin' } });
+	const trip = (legs) => ({ startTime: legs[0].startTime, endTime: legs.at(-1).endTime, duration: (Date.parse(legs.at(-1).endTime) - Date.parse(legs[0].startTime)) / 1000, transfers: legs.length - 1, legs });
+	// gleiche Zahl an Umstiegen – einmal mit 4 Minuten Umstiegszeit, einmal 16 Minuten länger unterwegs mit 20 Minuten Umstiegszeit
+	const knapp = trip([leg('RAIL', 'A', 'B', '2027-01-21T08:00:00Z', '2027-01-21T10:00:00Z'), leg('RAIL', 'B', 'C', '2027-01-21T10:04:00Z', '2027-01-21T12:00:00Z')]);
+	const ruhig = trip([leg('RAIL', 'A', 'B', '2027-01-21T07:44:00Z', '2027-01-21T09:44:00Z'), leg('RAIL', 'B', 'C', '2027-01-21T10:04:00Z', '2027-01-21T12:00:00Z')]);
+	const asked = [];
+	const fetch = async (url) => {
+		const u = new URL(url), day = (u.searchParams.get('time') ?? '').slice(0, 10);
+		if (u.pathname.endsWith('/plan')) asked.push(`${u.searchParams.get('arriveBy')} ${day}`);
+		// Hinreise: Fahrplan für den echten Tag vorhanden. Rückreise: nichts, egal für welchen Tag.
+		const body = u.pathname.endsWith('/plan') ? { itineraries: day === '2027-01-21' ? [knapp, ruhig] : [] } : [];
+		return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+	};
+	const { env } = makeEnv({ fetch });
+	const e = await run(env, 'upsert_event', { name: 'Woche', place: 'C', lat: 48.78, lon: 9.18, arrivalDate: '2027-01-21', departureDate: '2027-01-29' });
+	const imp = await run(env, 'import_groups', { event: e.id, csv: 'schule;ort;land;schueler;begleitungen;altersgruppen;zusatztag;lat;lon\nA;A-Stadt;DE;6;1;;0;50.65;6.79' });
+	const r = await run(env, 'search_connections', { group: imp.groups[0].group, mode: 'bahn' });
+	assert.match(r.results.find((x) => x.dir === 'hin').message, /2 Verbindung\(en\)$/, 'echter Tag, kein Ersatztag');
+	assert.match(r.results.find((x) => x.dir === 'rueck').message, /keine Verbindung|0 Verbindung/);
+	assert.deepEqual(asked.filter((a) => a.startsWith('true')), ['true 2027-01-21'], 'Hinreise: eine Abfrage, kein zweiter Versuch');
+	assert.equal(asked.filter((a) => a.startsWith('false')).length, 2, 'Rückreise: echter Tag, dann Ersatztag');
+	const g = (await run(env, 'list_groups', { event: e.id }))[0];
+	assert.deepEqual(Object.keys(g.substitute), ['rueck']);
+	const opts = (await env.store.list('option')).filter((o) => o.dir === 'hin').sort((a, b) => a.rank - b.rank);
+	assert.deepEqual(opts.map((o) => [o.substitute, o.date, o.legs[0].arr]), [[false, '2027-01-21', '2027-01-21T09:44:00Z'], [false, '2027-01-21', '2027-01-21T10:00:00Z']], 'ruhiger Umstieg vor knappem');
+});

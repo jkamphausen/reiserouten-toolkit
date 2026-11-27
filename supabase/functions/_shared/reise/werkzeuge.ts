@@ -148,29 +148,37 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 		}
 		message = fresh.length ? `Flug ${fresh[0].legs[1].line} abgeschätzt` : `Flug: ${note}`;
 	} else {
-		const t = travelDate(requested, today(env), g.substitute[dir]);
-		if (t.substitute) g.substitute[dir] = t.date; else delete g.substitute[dir];
-		const deadline = zonedToUtc(t.date, dir === 'hin' ? e.latestArrival : e.earliestDeparture, e.tz);
+		const sub = travelDate(requested, today(env), g.substitute[dir]);
+		// Der echte Reisetag zuerst: Viele Fahrpläne reichen weit über den angenommenen Horizont hinaus.
+		// Erst wenn die Quelle für ihn keine Fahrt am Tag selbst kennt, wird mit dem Ersatztag gerechnet.
+		const tries = sub.substitute && requested >= today(env) ? [{ date: requested, substitute: false }, sub] : [sub];
 		const sp = s.station ?? { lat: s.lat, lon: s.lon }, here = `${sp.lat},${sp.lon}`, there = `${e.lat},${e.lon}`;
-		let its: Itinerary[], at: string, stale: string | null;
-		try {
-			const r = await ask(env, 'transitous', `${g.id} ${dir} ${mode}`, planUrl({ from: dir === 'hin' ? here : there, to: dir === 'hin' ? there : here, time: deadline.toISOString(), arriveBy: dir === 'hin', mode }),
-				EINST.verbindungen_gueltig_tage * 86400000, reducePlan);
-			its = r.data; at = r.at; stale = r.note;
-		} catch (err) {
-			if (!(err instanceof SourceError)) throw err;
-			// Fehler einer Quelle bricht nichts ab: Bestehendes bleibt, der Grund steht an der Gruppe.
-			return done(false, old.length, `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${err.message}`, err.message);
-		}
 		const extraOk = g.extraDay > 0;
-		const inTime = its
-			.filter((it) => it.legs.length && (mode !== 'fernbus' || it.legs.some((l) => l.kind === 'fernbus')))
-			.filter((it) => (dir === 'hin' ? Date.parse(it.arr) <= +deadline : Date.parse(it.dep) >= +deadline));
-		// Ankunft am Anreisetag, Abfahrt am Abreisetag (Ortszeit am Ziel). Mit Zusatztag auch am Vortag bzw. Folgetag.
-		const onDay = inTime.filter((it) => {
-			const day = localDay(dir === 'hin' ? it.arr : it.dep, e.tz);
-			return day === t.date || (extraOk && day === addDays(t.date, dir === 'hin' ? -1 : 1));
-		});
+		let t = tries[0], deadline = new Date(0), at = now, stale: string | null = null, inTime: Itinerary[] = [], onDay: Itinerary[] = [];
+		for (t of tries) {
+			deadline = zonedToUtc(t.date, dir === 'hin' ? e.latestArrival : e.earliestDeparture, e.tz);
+			let its: Itinerary[];
+			try {
+				const r = await ask(env, 'transitous', `${g.id} ${dir} ${mode} ${t.date}`, planUrl({ from: dir === 'hin' ? here : there, to: dir === 'hin' ? there : here, time: deadline.toISOString(), arriveBy: dir === 'hin', mode }),
+					EINST.verbindungen_gueltig_tage * 86400000, reducePlan);
+				its = r.data; at = r.at; stale = r.note;
+			} catch (err) {
+				if (!(err instanceof SourceError)) throw err;
+				// Fehler einer Quelle bricht nichts ab: Bestehendes bleibt, der Grund steht an der Gruppe.
+				return done(false, old.length, `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${err.message}`, err.message);
+			}
+			const limit = +deadline, day0 = t.date;
+			inTime = its
+				.filter((it) => it.legs.length && (mode !== 'fernbus' || it.legs.some((l) => l.kind === 'fernbus')))
+				.filter((it) => (dir === 'hin' ? Date.parse(it.arr) <= limit : Date.parse(it.dep) >= limit));
+			// Ankunft am Anreisetag, Abfahrt am Abreisetag (Ortszeit am Ziel). Mit Zusatztag auch am Vortag bzw. Folgetag.
+			onDay = inTime.filter((it) => {
+				const day = localDay(dir === 'hin' ? it.arr : it.dep, e.tz);
+				return day === day0 || (extraOk && day === addDays(day0, dir === 'hin' ? -1 : 1));
+			});
+			if (onDay.length) break;
+		}
+		if (t.substitute) g.substitute[dir] = t.date; else delete g.substitute[dir];
 		// Kennt die Quelle für den Tag selbst keine Fahrt (etwa weil ein örtlicher Fahrplan dort endet), weicht sie auf
 		// andere Tage aus. Dann gilt die nächstliegende Fahrt – gekennzeichnet, nicht stillschweigend.
 		const offDay = !onDay.length && inTime.length > 0;
@@ -179,7 +187,9 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 			.map((it) => {
 				// Ohne Zusatztag soll die Reise am Reisetag selbst beginnen (hin) bzw. enden (rück).
 				const needsExtraDay = dir === 'hin' ? localDay(it.dep, it.legs[0].fromTz) < localDay(it.arr, e.tz) : localDay(it.arr, it.legs[it.legs.length - 1].toTz) > localDay(it.dep, e.tz);
-				return { it, needsExtraDay, score: it.minutes + EINST.umstieg_malus_min * it.transfers + (needsExtraDay && !extraOk ? 100000 : 0) };
+				// Wenige Umstiege zählen, knappe Umstiege (Gruppe mit Gepäck) zählen doppelt gegen eine Fahrt.
+				const tight = it.legs.slice(1).filter((l, k) => l.dep && it.legs[k].arr && (Date.parse(l.dep) - Date.parse(it.legs[k].arr!)) / 60000 < EINST.umstieg_knapp_min).length;
+				return { it, needsExtraDay, score: it.minutes + EINST.umstieg_malus_min * it.transfers + EINST.umstieg_knapp_malus_min * tight + (needsExtraDay && !extraOk ? 100000 : 0) };
 			})
 			.sort((a, b) => a.score - b.score || a.it.dep.localeCompare(b.it.dep))
 			.slice(0, EINST.optionen_je_richtung);
