@@ -52,6 +52,7 @@ async function open(env: Env) {
 }
 type Db = Awaited<ReturnType<typeof open>>;
 const today = (env: Env) => env.now().toISOString().slice(0, 10);
+const DIR_NAME: Record<Dir, string> = { hin: 'hin', rueck: 'rück' };
 const persons = (g: Group) => g.students + g.adults;
 
 // ---------- Budget (F2–F5) ----------
@@ -89,7 +90,8 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 		// Flüge werden erst geprüft, wenn die Bahn länger braucht als die Schwelle (oder keine Bahn gefunden wurde).
 		const rail = pick(await db.all<Option>('option'), g.id, dir, 'bahn');
 		const a = airport(s.airports[0] ?? ''), b = airport(e.airports[0] ?? '');
-		if (!rail && !g.notes[`${dir}.bahn`]) note = 'erst nach der Bahnsuche geprüft';
+		// „Keine Bahn gefunden“ zählt nur, wenn die Suche wirklich lief – nicht, wenn die Quelle aus war.
+		if (!rail && !g.notes[`${dir}.bahn`]?.startsWith('keine Verbindung gefunden')) note = 'erst nach einer gelungenen Bahnsuche geprüft';
 		else if (rail && rail.minutes < e.flightFromHours * 60) note = `nicht geprüft: Bahn braucht ${Math.floor(rail.minutes / 60)} h, Flüge erst ab ${e.flightFromHours} h`;
 		else if (!a || !b) note = 'kein Flughafen zugeordnet';
 		else if (a.iata === b.iata) note = 'Start- und Zielflughafen sind gleich';
@@ -106,7 +108,7 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 			const id = `op-${hash([g.id, dir, mode, from.iata, to.iata].join('|'))}`;
 			fresh.push({
 				...base, id, dep: null, arr: null, minutes: m.total, transfers: 0, legs, agencies: [], rank: 1, date: requested, substitute: false, needsExtraDay: false, estimated: true,
-				source: { name: 'Eigene Berechnung (Abschätzung ohne Flugplandaten)', at: now }, prices: [], links: bookingLinks({ mode, dir, legs, dep: null, requestedDate: requested, date: requested }, n, { from: '', to: '' }, { from: from.iata, to: to.iata })
+				source: { name: 'Eigene Berechnung (Abschätzung ohne Flugplandaten)', at: now }, prices: [], links: bookingLinks({ mode, dir, legs, dep: null, requestedDate: requested, date: requested }, n, null, { from: from.iata, to: to.iata })
 			});
 		}
 		message = fresh.length ? `Flug ${fresh[0].legs[1].line} abgeschätzt` : `Flug: ${note}`;
@@ -123,7 +125,7 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 		} catch (err) {
 			if (!(err instanceof SourceError)) throw err;
 			// Fehler einer Quelle bricht nichts ab: Bestehendes bleibt, der Grund steht an der Gruppe.
-			return done(false, old.length, `${MODE_NAME[mode]} ${dir}: ${err.message}`, err.message);
+			return done(false, old.length, `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${err.message}`, err.message);
 		}
 		const extraOk = g.extraDay > 0;
 		const ranked = its
@@ -143,12 +145,13 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 				rank: i + 1, date: t.date, substitute: t.substitute, needsExtraDay, estimated: false,
 				source: { name: Q.transitous.name, at, ...(stale ? { note: stale } : {}) }, prices: [], links: []
 			};
-			o.links = bookingLinks(o, n, { from: (dir === 'hin' ? s.station?.name : e.station?.name) || (dir === 'hin' ? s.place : e.place), to: (dir === 'hin' ? e.station?.name : s.station?.name) || (dir === 'hin' ? e.place : s.place) }, null);
+			const home = { name: s.station?.name || s.place, lat: sp.lat, lon: sp.lon }, venue = { name: e.place, lat: e.lat, lon: e.lon };
+			o.links = bookingLinks(o, n, dir === 'hin' ? { from: home, to: venue } : { from: venue, to: home }, null);
 			if (mode === 'bahn' && n >= EINST.gruppentarif_ab_personen) o.hints = [{ text: `DB-Gruppentarif möglich (ab ${EINST.gruppentarif_ab_personen} Personen, kein Live-Preis)`, url: EINST.gruppentarif_link }];
 			fresh.push(o);
 		});
 		if (!fresh.length) note = `keine Verbindung gefunden (${t.substitute ? 'Ersatztag ' : ''}${t.date}, ${dir === 'hin' ? 'Ankunft bis ' + e.latestArrival : 'Abfahrt ab ' + e.earliestDeparture})`;
-		message = `${MODE_NAME[mode]} ${dir}: ${fresh.length} Verbindung(en)${t.substitute ? `, gerechnet mit Ersatztag ${t.date}` : ''}${stale ? `. ${stale}` : ''}`;
+		message = `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${fresh.length} Verbindung(en)${t.substitute ? `, gerechnet mit Ersatztag ${t.date}` : ''}${stale ? `. ${stale}` : ''}`;
 	}
 
 	// speichern: Bisheriges mit gleicher Kennung behält Auswahl und Preise; die Schätzung ist immer da
@@ -246,8 +249,8 @@ export const TOOLS: Record<string, Tool> = {
 			return (await groupsOf(db, e)).map((g) => {
 				const s = schools.find((x) => x.id === g.school)!, mine = options.filter((o) => o.group === g.id);
 				const count = Object.fromEntries(DIRS.map((d) => [d, Object.fromEntries(MODES.map((m) => [m, mine.filter((o) => o.dir === d && o.mode === m).length]))]));
-				const open_ = [!s.confirmed && 'Ort und Startbahnhof bestätigen', !g.budget && 'Budget berechnen', ...DIRS.filter((d) => !mine.some((o) => o.dir === d && o.mode === 'bahn')).map((d) => `Bahn ${d} suchen`),
-					...DIRS.filter((d) => !mine.some((o) => o.dir === d && o.selected)).map((d) => `Vorschlag ${d} wählen`)].filter(Boolean);
+				const open_ = [!s.confirmed && 'Ort und Startbahnhof bestätigen', !g.budget && 'Budget berechnen', ...DIRS.filter((d) => !mine.some((o) => o.dir === d && o.mode === 'bahn')).map((d) => `Bahn ${DIR_NAME[d]} suchen`),
+					...DIRS.filter((d) => !mine.some((o) => o.dir === d && o.selected)).map((d) => `Vorschlag ${DIR_NAME[d]} wählen`)].filter(Boolean);
 				return { group: g.id, school: s, students: g.students, adults: g.adults, ages: g.ages, extraDay: g.extraDay, budget: g.budget, options: count, substitute: g.substitute, notes: g.notes, selected: mine.filter((o) => o.selected).map((o) => o.id), open: open_ };
 			});
 		}
@@ -453,6 +456,16 @@ export const TOOLS: Record<string, Tool> = {
 		}
 	},
 	log: { min: 'viewer', writes: false, run: async (env, p) => ({ entries: await env.store.logs(p.limit == null ? 100 : N(p.limit, 'limit', 1, 500)) }) },
+	delete_event: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const db = await open(env), e = await eventOf(db, p);
+			for (const o of (await db.all<Option>('option')).filter((x) => x.event === e.id)) await db.drop('option', o.id);
+			for (const g of await groupsOf(db, e)) await db.drop('group', g.id);
+			await db.drop('event', e.id);
+			return { event: e.id, deleted: true };
+		}
+	},
 	delete_group: {
 		min: 'editor', writes: true,
 		run: async (env, p) => {

@@ -135,30 +135,30 @@ export const isRailStop = (p: Place) => p.modes.some((m) => LEG_KIND[m] === 'bah
 // =====================================================================
 // Buchungslinks: Sprung in die Suche, aus den Daten der Option zusammengesetzt
 // =====================================================================
-const pad = (n: number) => String(n).padStart(2, '0');
 function local(isoTime: string | null, tz: string | undefined, date: string) {
 	if (!isoTime) return { date, time: '08:00' };
 	const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: tz || EINST.zeitzone_ziel, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).formatToParts(new Date(isoTime)).map((x) => [x.type, x.value]));
 	return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}` };
 }
+export interface End { name: string; lat: number; lon: number }
 /**
  * Der Link zeigt auf den gewünschten Reisetag (nicht auf den Ersatztag), mit der Uhrzeit der Option.
- * `ends` = Namen von Start und Ziel für die Suche; `airports` = Kürzel für Flüge.
+ * `ends` = Start und Ziel mit Koordinaten; `airports` = Kürzel für Flüge.
+ *
+ * Geprüft am 27.11.2026:
+ *  - bahn.de belegt die Suche nur vor, wenn Start und Ziel als Ort mit Koordinaten mitkommen (soid/zoid);
+ *    Namen allein ergeben „Keine Verbindungen gefunden“. Online höchstens 5 Reisende, darüber die Gruppensuche (F15).
+ *  - Flix übernimmt aus dem Link Datum und Personenzahl, Orte nur über eigene Stadt-Kennungen, die das
+ *    Toolkit nicht hat. Start und Ziel sind dort von Hand zu wählen.
  */
-export function bookingLinks(o: Pick<Option, 'mode' | 'dir' | 'legs' | 'dep' | 'requestedDate' | 'date'>, persons: number, ends: { from: string; to: string }, airports: { from: string; to: string } | null): { label: string; url: string }[] {
+export function bookingLinks(o: Pick<Option, 'mode' | 'dir' | 'legs' | 'dep' | 'requestedDate' | 'date'>, persons: number, ends: { from: End; to: End } | null, airports: { from: string; to: string } | null): { label: string; url: string }[] {
 	const first = o.legs[0], t = local(o.dep, first?.fromTz, o.date);
 	const day = o.requestedDate, [y, m, d] = day.split('-');
-	if (o.mode === 'bahn') {
-		const h = new URLSearchParams({ sts: 'true', so: ends.from, zo: ends.to, kl: '2', r: `13:16:KLASSENLOS:${Math.min(persons, 5)}`, hd: `${day}T${t.time}:00`, hza: 'D', ar: 'false', s: 'true', d: 'false', fm: 'false', bp: 'false' });
-		return [{ label: 'bahn.de', url: `https://www.bahn.de/buchung/fahrplan/suche#${h}` }];
+	if (o.mode === 'bahn' && ends) {
+		const lid = (e: End) => encodeURIComponent(`A=2@O=${e.name}@X=${Math.round(e.lon * 1e6)}@Y=${Math.round(e.lat * 1e6)}@`);
+		return [{ label: 'bahn.de', url: `https://www.bahn.de/buchung/fahrplan/suche#sts=true&so=${encodeURIComponent(ends.from.name)}&zo=${encodeURIComponent(ends.to.name)}&soid=${lid(ends.from)}&zoid=${lid(ends.to)}&kl=2&r=13:16:KLASSENLOS:${Math.min(persons, 5)}&hd=${day}T${t.time}:00&hza=D&ar=false&s=true&d=false&hz=%5B%5D&fm=false&bp=false` }];
 	}
-	if (o.mode === 'fernbus') {
-		const flix = o.legs.filter((l) => l.kind === 'fernbus' && /^eu-flixbus_/.test(l.fromStop ?? '') && /^eu-flixbus_/.test(l.toStop ?? ''));
-		const p = new URLSearchParams({ rideDate: `${d}.${m}.${y}`, adult: String(persons), _locale: 'de' });
-		// Flix kennt seine Haltestellen unter derselben Kennung wie der Fahrplan
-		if (flix.length) { p.set('departureStop', flix[0].fromStop!.replace('eu-flixbus_', '')); p.set('arrivalStop', flix[flix.length - 1].toStop!.replace('eu-flixbus_', '')); }
-		return [{ label: 'Flix', url: flix.length ? `https://shop.flixbus.de/search?${p}` : 'https://www.flixbus.de/' }];
-	}
+	if (o.mode === 'fernbus') return [{ label: 'Flix (Orte dort wählen)', url: `https://shop.flixbus.de/search?${new URLSearchParams({ rideDate: `${d}.${m}.${y}`, adult: String(persons), _locale: 'de' })}` }];
 	if (!airports) return [];
 	const q = `Flüge von ${airports.from} nach ${airports.to} am ${day} für ${persons} Erwachsene, nur Hinflug`;
 	return [{ label: 'Google Flights', url: `https://www.google.com/travel/flights?${new URLSearchParams({ q, hl: 'de', curr: 'EUR' })}` }];

@@ -41,7 +41,7 @@ export function compare(event: Event, schools: School[], groups: Group[], option
 			const total = both ? parts.reduce((sum, p) => sum + p.price!.total!, 0) : null;
 			const status = both ? WORST[Math.max(...parts.map((p) => WORST.indexOf(p.price!.status)))] : null;
 			const hin = parts.find((p) => p.dir === 'hin') ?? parts[0];
-			const note = parts.length === 2 ? null : [g.notes?.[`hin.${m}`], g.notes?.[`rueck.${m}`]].filter(Boolean).join(' · ') || (parts.length ? 'nur eine Richtung gefunden' : 'noch nicht gesucht');
+			const note = parts.length === 2 ? null : [...new Set([g.notes?.[`hin.${m}`], g.notes?.[`rueck.${m}`]].filter(Boolean))].join(' · ') || (parts.length ? 'nur eine Richtung gefunden' : 'noch nicht gesucht');
 			const bud = budgetFor(m);
 			return [m, { total, status, minutes: hin?.minutes ?? null, transfers: hin?.transfers ?? null, parts, note, covered: total == null || bud == null ? null : bud >= total } satisfies ModeCell];
 		})) as Record<Mode, ModeCell>;
@@ -138,7 +138,8 @@ export function proposal(event: Event, school: School, group: Group, options: Op
 			ersatz: o.substitute ? ` (Fahrplan für diesen Tag noch nicht veröffentlicht; gerechnet mit dem ${fmtDate(o.date)}, gleicher Wochentag)` : '',
 			verkehrsmittel: MODE_NAME[o.mode], ab: o.dep ? dayClock(o.dep, first?.fromTz) : 'offen', an: o.arr ? dayClock(o.arr, last?.toTz) : 'offen',
 			dauer: (o.estimated ? 'etwa ' : '') + fmtDur(o.minutes), umstiege: o.estimated ? 'Umstiege offen' : o.transfers === 0 ? 'ohne Umstieg' : `${o.transfers} Umstieg${o.transfers > 1 ? 'e' : ''}`,
-			strecken: o.legs.map((l) => fill(V.strecke, { ab: clock(l.dep, l.fromTz), von: l.from, an: clock(l.arr, l.toTz), nach: l.to, linie: [l.line, l.agency].filter(Boolean).join(', ') })).join('\n'),
+			strecken: o.legs.map((l) => (l.dep ? fill(V.strecke, { ab: clock(l.dep, l.fromTz), von: l.from, an: clock(l.arr, l.toTz), nach: l.to, linie: [l.line, l.agency].filter(Boolean).join(', ') })
+				: `  etwa ${fmtDur(l.minutes ?? 0)}: ${l.from} → ${l.to} · ${l.line}`)).join('\n'),
 			preis: fmtPrice(bestPrice(o)), link: o.links.map((l) => `${l.label}: ${l.url}`).join('\n        ') || 'kein Link', hinweise: hints
 		});
 		text += `Quelle der Verbindung: ${o.source.name}, Stand ${fmtStamp(o.source.at)}\n`;
