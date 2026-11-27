@@ -56,10 +56,17 @@ const DIR_NAME: Record<Dir, string> = { hin: 'hin', rueck: 'rück' };
 const persons = (g: Group) => g.students + g.adults;
 
 // ---------- Budget (F2–F5) ----------
-async function budgetFor(db: Db, env: Env, g: Group): Promise<{ group: string; ok: boolean; message: string }> {
+const BUDGET_LOOKUP_MS = 30_000;
+async function budgetFor(db: Db, env: Env, g: Group, lookupUntil?: number): Promise<{ group: string; ok: boolean; message: string }> {
 	const s = await db.get<School>('school', g.school, 'Schule'), e = await db.get<Event>('event', g.event, 'Projektwoche');
-	if (s.lat == null || s.lon == null) return { group: g.id, ok: false, message: `${s.name}: Ort ist noch nicht in Koordinaten aufgelöst.` };
-	const b = budget(haversine({ lat: s.lat, lon: s.lon }, e), persons(g), e.programYear, env.now().toISOString());
+	if (s.lat == null || s.lon == null) {
+		if (lookupUntil !== undefined && env.now().getTime() >= lookupUntil) {
+			return { group: g.id, ok: false, message: `${s.name}: Ort noch nicht zugeordnet – bitte „Budget berechnen“ erneut ausführen.` };
+		}
+		const place = await autoPlace(db, env, s, lookupUntil);
+		if (!place.ok) return { group: g.id, ...place };
+	}
+	const b = budget(haversine({ lat: s.lat!, lon: s.lon! }, e), persons(g), e.programYear, env.now().toISOString());
 	// gleiche Werte → alter Stand bleibt (Wiederholbarkeit)
 	if (g.budget && JSON.stringify({ ...g.budget, at: '' }) === JSON.stringify({ ...b, at: '' })) b.at = g.budget.at;
 	g.budget = b;
@@ -68,11 +75,24 @@ async function budgetFor(db: Db, env: Env, g: Group): Promise<{ group: string; o
 }
 
 // ---------- Ortssuche: Vorschläge für Koordinaten, Bahnhöfe und Flughäfen ----------
-async function lookup(env: Env, text: string, country: string, sch: School | null) {
+async function lookup(env: Env, text: string, country: string, sch: School | null, until?: number) {
+	const remaining = () => until === undefined ? Infinity : Math.max(0, until - env.now().getTime());
+	// Das Zeitfenster gilt auch nach der Wartezeit für das Abfragelimit.
+	const sourceEnv: Env = until === undefined ? env : {
+		...env,
+		sleep: (ms) => env.sleep(Math.min(ms, remaining())),
+		fetch: (url, init) => {
+			const ms = remaining();
+			if (!ms) throw new DOMException('Zeitfenster für Ortssuche abgelaufen', 'TimeoutError');
+			const timeout = AbortSignal.timeout(ms);
+			return env.fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout });
+		}
+	};
 	const notes: string[] = [], ttl = EINST.verbindungen_gueltig_tage * 86400000;
 	const q = async (type: 'STOP' | 'PLACE,ADDRESS') => {
+		if (!remaining()) return [];
 		try {
-			const r = await ask(env, 'transitous', `Ort ${text} (${type})`, geocodeUrl(text, type), ttl, reduceGeocode);
+			const r = await ask(sourceEnv, 'transitous', `Ort ${text} (${type})`, geocodeUrl(text, type), ttl, reduceGeocode);
 			if (r.note) notes.push(r.note);
 			const inCountry = r.data.filter((x) => !country || x.country === country);
 			return inCountry.length ? inCountry : r.data;
@@ -92,8 +112,8 @@ async function lookup(env: Env, text: string, country: string, sch: School | nul
 	};
 }
 /** Erster Treffer im angegebenen Land. Die Schule bleibt unbestätigt, damit die Oberfläche „Ort bestätigen“ zeigt. */
-async function autoPlace(db: Db, env: Env, s: School): Promise<{ ok: boolean; message: string }> {
-	const r = await lookup(env, s.place, s.country, null), c = r.coordinates.find((x) => x.country === s.country);
+async function autoPlace(db: Db, env: Env, s: School, until?: number): Promise<{ ok: boolean; message: string }> {
+	const r = await lookup(env, s.place, s.country, null, until), c = r.coordinates.find((x) => x.country === s.country);
 	if (!c) return { ok: false, message: `${s.name}: „${s.place}“ (${s.country}) nicht gefunden${r.notes.length ? ' – ' + r.notes[0] : ''}. Bitte den Ort von Hand zuordnen.` };
 	const st = r.stations.find((x) => x.country === s.country && haversine(x, c) < 30);
 	s.lat = c.lat; s.lon = c.lon; s.station = st ? { name: st.name, id: st.id, lat: st.lat, lon: st.lon } : null;
@@ -272,6 +292,9 @@ export const TOOLS: Record<string, Tool> = {
 			if (!ERASMUS[String(e.programYear)]) throw new Fail(`Für das Programmjahr ${e.programYear} gibt es keine Pauschalen-Datei (vorhanden: ${Object.keys(ERASMUS).join(', ')}).`);
 			if (!isTime(e.latestArrival) || !isTime(e.earliestDeparture)) throw new Fail('Späteste Ankunft und früheste Abfahrt als HH:MM.');
 			await db.save('event', e);
+			if (old && (old.lat !== e.lat || old.lon !== e.lon || old.programYear !== e.programYear)) {
+				for (const g of await groupsOf(db, e)) await budgetFor(db, env, g, 0);
+			}
 			return e;
 		}
 	},
@@ -279,6 +302,7 @@ export const TOOLS: Record<string, Tool> = {
 	import_groups: {
 		min: 'editor', writes: true,
 		run: async (env, p) => {
+			const lookupUntil = env.now().getTime() + BUDGET_LOOKUP_MS;
 			const db = await open(env), e = await eventOf(db, p);
 			let table: string[][];
 			if (typeof p.csv === 'string') table = parseCsv(p.csv);
@@ -288,6 +312,7 @@ export const TOOLS: Record<string, Tool> = {
 			if (table.length > 500) throw new Fail('Höchstens 500 Zeilen.');
 			const { rows, errors } = readImport(table);
 			const out: { line: number; school: string; group: string; created: boolean }[] = [];
+			const budgets = { computed: 0, open: [] as { group: string; message: string }[] };
 			for (const r of rows) {
 				const sid = `sc-${slug(`${r.land}-${r.ort}-${r.schule}`, 60)}`, gid = `gr-${e.id.replace(/^ev-/, '')}-${sid.replace(/^sc-/, '')}`;
 				const s0 = (await db.all<School>('school')).find((s) => s.id === sid), g0 = (await db.all<Group>('group')).find((g) => g.id === gid);
@@ -297,11 +322,12 @@ export const TOOLS: Record<string, Tool> = {
 				const g: Group = { ...(g0 ?? { id: gid, event: e.id, school: sid, budget: null, substitute: {}, notes: {} }), students: r.schueler, adults: r.begleitungen, ages: r.altersgruppen, extraDay: r.zusatztag };
 				try {
 					await db.save('school', s); await db.save('group', g);
-					if (s.lat != null) await budgetFor(db, env, g);
+					const { group, ok, message } = await budgetFor(db, env, g, lookupUntil);
+					if (ok) budgets.computed++; else budgets.open.push({ group, message });
 					out.push({ line: r.line, school: sid, group: gid, created: !g0 });
 				} catch (err) { if (!(err instanceof Fail)) throw err; errors.push({ line: r.line, message: err.message }); }
 			}
-			return { imported: out.length, created: out.filter((o) => o.created).length, updated: out.filter((o) => !o.created).length, groups: out, errors: errors.sort((a, b) => a.line - b.line), columns: SPALTEN };
+			return { imported: out.length, created: out.filter((o) => o.created).length, updated: out.filter((o) => !o.created).length, groups: out, errors: errors.sort((a, b) => a.line - b.line), columns: SPALTEN, budgets };
 		}
 	},
 
@@ -349,10 +375,11 @@ export const TOOLS: Record<string, Tool> = {
 	compute_budget: {
 		min: 'editor', writes: true,
 		run: async (env, p) => {
+			const lookupUntil = env.now().getTime() + BUDGET_LOOKUP_MS;
 			const db = await open(env);
 			const groups = p.group != null ? [await db.get<Group>('group', p.group, 'Gruppe')] : await groupsOf(db, await eventOf(db, p));
 			const results = [];
-			for (const g of groups) results.push({ ...(await budgetFor(db, env, g)), budget: g.budget });
+			for (const g of groups) results.push({ ...(await budgetFor(db, env, g, lookupUntil)), budget: g.budget });
 			return { results };
 		}
 	},
@@ -479,7 +506,10 @@ export const TOOLS: Record<string, Tool> = {
 				const g = groups[i], steps: { step: string; ok: boolean; message: string }[] = [];
 				const s = await db.get<School>('school', g.school, 'Schule');
 				if (s.lat == null) { const r = await autoPlace(db, env, s); steps.push({ step: 'ort', ...r }); }
-				const b = await budgetFor(db, env, g);
+				// Der Ortsschritt meldet seine Zuordnung bereits; beim Budget nicht erneut suchen.
+				const b = s.lat == null || s.lon == null
+					? { ok: false, message: 'Budget noch nicht berechnet.' }
+					: await budgetFor(db, env, g, 0);
 				steps.push({ step: 'budget', ok: b.ok, message: b.message });
 				for (const d of DIRS) for (const m of MODES) { const r = await search(db, env, g, d, m); steps.push({ step: `${d}.${m}`, ok: r.ok, message: r.message }); }
 				progress.push({ group: g.id, school: schools.find((s) => s.id === g.school)?.name ?? g.school, index: i + 1, of: groups.length, ok: steps.every((s) => s.ok), steps });

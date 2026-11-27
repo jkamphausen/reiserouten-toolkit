@@ -250,7 +250,7 @@ test('run_event lässt sich fortsetzen', async () => {
 	} finally { Date.now = real; }
 });
 
-test('Orte werden ohne Handeingabe zugeordnet: Schulwoche beim Speichern, Schulen beim Sammellauf', async () => {
+test('Orte werden ohne Handeingabe zugeordnet: Projektwoche beim Speichern, Schulen beim Import', async () => {
 	const hits = { STOP: [{ type: 'STOP', name: 'Budapest-Keleti', id: 'hu_keleti', lat: 47.5, lon: 19.08, country: 'HU', modes: ['RAIL'] }], 'PLACE,ADDRESS': [{ type: 'PLACE', name: 'Budapest', lat: 47.4979, lon: 19.0402, country: 'HU' }] };
 	const fetch = async (url) => { const u = new URL(url); return new Response(JSON.stringify(u.pathname.endsWith('/geocode') ? (u.searchParams.get('text') === 'Budapest' ? hits[u.searchParams.get('type')] : []) : { itineraries: [] }), { status: 200, headers: { 'content-type': 'application/json' } }); };
 	const { env } = makeEnv({ fetch });
@@ -260,12 +260,14 @@ test('Orte werden ohne Handeingabe zugeordnet: Schulwoche beim Speichern, Schule
 	// Ort geändert, keine Koordinaten mitgegeben → neu suchen statt alte behalten
 	await assert.rejects(run(env, 'upsert_event', { id: e.id, place: 'Xyz' }), /nicht gefunden/);
 
-	await run(env, 'import_groups', { event: e.id, csv: 'schule;ort;land;schueler;begleitungen\nA;Budapest;HU;6;1\nB;Budapest;PL;6;1' });
-	const r = await run(env, 'run_event', { event: e.id });
-	const [a, b] = r.progress.map((g) => g.steps[0]);
-	assert.deepEqual([a.step, a.ok, b.step, b.ok], ['ort', true, 'ort', false], 'falsches Land wird nicht geraten');
+	const imported = await run(env, 'import_groups', { event: e.id, csv: 'schule;ort;land;schueler;begleitungen\nA;Budapest;HU;6;1\nB;Budapest;PL;6;1' });
+	assert.equal(imported.budgets.computed, 1);
+	assert.match(imported.budgets.open[0].message, /Budapest.*PL.*nicht gefunden/, 'falsches Land wird nicht geraten');
 	const s = (await run(env, 'list_groups', { event: e.id })).find((g) => g.school.name === 'A').school;
 	assert.deepEqual([s.lat, s.station.name, s.confirmed], [47.4979, 'Budapest-Keleti', false], 'bleibt als ungeprüft markiert');
+	const r = await run(env, 'run_event', { event: e.id });
+	const [a, b] = r.progress.map((g) => g.steps[0]);
+	assert.deepEqual([a.step, a.ok, b.step, b.ok], ['budget', true, 'ort', false], 'nur der offene Ort wird erneut geprüft');
 });
 
 test('Echter Reisetag zuerst, Ersatztag nur als Rückgriff; knappe Umstiege fallen in der Rangfolge zurück', async () => {

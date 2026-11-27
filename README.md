@@ -61,7 +61,8 @@ von selbst, hilft `docker restart supabase_edge_runtime_unified-toolkits`.
 
 1. Projektwoche anlegen: Vorlage wählen oder Name, Zielort und Termine eintragen. Koordinaten, Zielbahnhof und
    Flughäfen sucht das Toolkit beim Speichern selbst (erster Treffer); „Ort suchen“ zeigt die Auswahl.
-2. Schulen importieren (CSV oder Excel).
+2. Schulen importieren (CSV oder Excel). Das Budget entsteht schon beim Import. Fehlende Schulorte werden
+   automatisch zugeordnet und bleiben als „bitte prüfen“ offen.
 3. „Alles berechnen“. Schulen ohne Koordinaten werden dabei automatisch zugeordnet (erster Treffer im
    angegebenen Land) und bleiben als „Ort bestätigen“ markiert, bis jemand die Zuordnung geprüft hat.
    Der Lauf zeigt je Gruppe, was gelang und was nicht.

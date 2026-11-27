@@ -70,7 +70,7 @@ const TOOLS = [
 	},
 	{
 		name: 'import_groups', writes: true,
-		description: 'Liest Schulen und Gruppen einer Projektwoche aus einer CSV- oder Excel-Datei (path) oder aus CSV-Text (csv). Feste Spalten: schule; ort; land (zweistellig); schueler; begleitungen; altersgruppen; zusatztag (0/1); optional lat; lon. Keine Namen von Personen. Fehlerhafte Zeilen brechen den Import nicht ab: Die Antwort nennt imported, created, updated und errors[{line, message}]. Erneuter Import derselben Schule aktualisiert die Gruppe.',
+		description: 'Liest Schulen und Gruppen einer Projektwoche aus einer CSV- oder Excel-Datei (path) oder aus CSV-Text (csv). Feste Spalten: schule; ort; land (zweistellig); schueler; begleitungen; altersgruppen; zusatztag (0/1); optional lat; lon. Keine Namen von Personen. Fehlerhafte Zeilen brechen den Import nicht ab: Die Antwort nennt imported, created, updated und errors[{line, message}]. Erneuter Import derselben Schule aktualisiert die Gruppe. Das Budget entsteht sofort; fehlende Orte werden automatisch zugeordnet und bleiben zur Prüfung offen. budgets meldet berechnete und offene Budgets.',
 		inputSchema: obj({ event: EVENT, path: str('Pfad zu einer .csv- oder .xlsx-Datei auf diesem Rechner'), csv: str('CSV-Text statt einer Datei') }, ['event'])
 	},
 	{ name: 'list_groups', writes: false, description: 'Listet die Gruppen einer Projektwoche mit Schule, Personenzahl, Budget, Anzahl gespeicherter Optionen je Richtung und Verkehrsmittel, Hinweisen (notes) und den noch offenen Schritten (open). Benutzen, um zu sehen, was für welche Schule noch fehlt. Ändert nichts.', inputSchema: obj({ event: EVENT }, ['event']) },
@@ -88,7 +88,7 @@ const TOOLS = [
 			airports: { type: 'array', items: { type: 'string' }, description: 'IATA-Kürzel; ohne Angabe die drei nächsten' }
 		}, ['school', 'lat', 'lon'])
 	},
-	{ name: 'compute_budget', writes: true, description: 'Berechnet das Erasmus-Budget (Luftlinie, Entfernungsband, Pauschale × Personen, Green Travel und Non-Green Travel) für eine Gruppe (group) oder alle Gruppen einer Projektwoche (event). Meldet eine Warnung, wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt. Braucht aufgelöste Koordinaten der Schule.', inputSchema: obj({ event: EVENT, group: GROUP }) },
+	{ name: 'compute_budget', writes: true, description: 'Berechnet das Erasmus-Budget (Luftlinie, Entfernungsband, Pauschale × Personen, Green Travel und Non-Green Travel) für eine Gruppe (group) oder alle Gruppen einer Projektwoche (event). Meldet eine Warnung, wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt. Ordnet fehlende Schulorte automatisch zu; die Zuordnung bleibt zur Prüfung offen.', inputSchema: obj({ event: EVENT, group: GROUP }) },
 	{
 		name: 'search_connections', writes: true,
 		description: 'Sucht Verbindungen für eine Gruppe und speichert je Richtung und Verkehrsmittel die besten drei (nach Dauer und Umstiegen), jede mit Preisschätzung und Buchungslink. Ohne dir/mode: beide Richtungen und alle Verkehrsmittel. Bahn und Fernbus kommen aus Transitous; Flug ist in Stufe 1 eine Abschätzung und wird nur geprüft, wenn die Bahn länger braucht als die Schwelle. Liegt der Reisetag außerhalb des Fahrplans, wird mit einem Ersatztag gerechnet (substitute: true). Fällt die Quelle aus, bleibt Bestehendes erhalten und results[].message nennt den Grund. ' + PRICE_RULE,
