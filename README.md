@@ -1,6 +1,6 @@
 # Reiserouten-Toolkit SchulBrücke (Prototyp)
 
-Rechnet für eine Schulwoche die Anreise aller Schulen durch: Verbindungen, Vergleichspreise für Bahn,
+Rechnet für eine Projektwoche die Anreise aller Schulen durch: Verbindungen, Vergleichspreise für Bahn,
 Fernbus und Flug nebeneinander, daneben das Erasmus-Budget. Ein Probierwerkzeug, kein Produkt.
 
 ## Grundsätze
@@ -25,7 +25,7 @@ Das Toolkit ist Teil der Toolkits-Shell (`unified-toolkits`) und nutzt deren Sup
 | MCP-Server | `mcp/server.mjs` | meldet sich als Nutzer an und ruft die Edge Function auf (stdio) |
 | Tests | `tests/` | ohne Netz und ohne Datenbank; Anbieter nur gegen Aufzeichnungen |
 
-Schulwochen, Schulen, Gruppen und Optionen sind Dokumente des Toolkits `reise` (Arten `event`, `school`,
+Projektwochen, Schulen, Gruppen und Optionen sind Dokumente des Toolkits `reise` (Arten `event`, `school`,
 `group`, `option`; Preise liegen an der Option). Der Browser liest sie über den Reactor der Shell und
 bekommt Änderungen live. Geschrieben wird nie direkt: Jede Änderung ist ein Arbeitsschritt der Function,
 die jedes Objekt prüft. Anbieterabfragen laufen nur auf dem Server, weil sich User-Agent, Abfragelimit,
@@ -59,7 +59,7 @@ von selbst, hilft `docker restart supabase_edge_runtime_unified-toolkits`.
 
 ### Ablauf in der Oberfläche
 
-1. Schulwoche anlegen: Vorlage wählen oder Name, Zielort und Termine eintragen. Koordinaten, Zielbahnhof und
+1. Projektwoche anlegen: Vorlage wählen oder Name, Zielort und Termine eintragen. Koordinaten, Zielbahnhof und
    Flughäfen sucht das Toolkit beim Speichern selbst (erster Treffer); „Ort suchen“ zeigt die Auswahl.
 2. Schulen importieren (CSV oder Excel).
 3. „Alles berechnen“. Schulen ohne Koordinaten werden dabei automatisch zugeordnet (erster Treffer im
@@ -105,17 +105,17 @@ tut, prüft die Edge Function wie bei jedem anderen Nutzer.
 
 | Werkzeug | Zweck | Ändert Daten |
 | --- | --- | --- |
-| `list_events` | Schulwochen auflisten | nein |
-| `upsert_event` | Schulwoche anlegen oder ändern | ja |
+| `list_events` | Projektwochen auflisten | nein |
+| `upsert_event` | Projektwoche anlegen oder ändern | ja |
 | `import_groups` | Schulen und Gruppen aus CSV oder Excel einlesen | ja |
-| `list_groups` | Gruppen einer Schulwoche mit Stand der Berechnung | nein |
+| `list_groups` | Gruppen einer Projektwoche mit Stand der Berechnung | nein |
 | `resolve_place` | Ort in Koordinaten, Bahnhöfe und Flughäfen auflösen | nein |
 | `confirm_place` | Zuordnung für eine Schule festschreiben | ja |
-| `compute_budget` | Erasmus-Budget für eine Gruppe oder die ganze Schulwoche | ja |
+| `compute_budget` | Erasmus-Budget für eine Gruppe oder die ganze Projektwoche | ja |
 | `search_connections` | Verbindungen für Gruppe, Richtung und Verkehrsmittel suchen | ja |
 | `fetch_prices` | Preise für eine Option bei einer Quelle abrufen | ja |
 | `set_manual_price` | Preis von Hand eintragen | ja |
-| `compare_event` | Vergleichsliste einer Schulwoche liefern | nein |
+| `compare_event` | Vergleichsliste einer Projektwoche liefern | nein |
 | `select_option` | Option als Vorschlag markieren | ja |
 | `render_proposal` | Reisevorschlag für eine Schule als Text erzeugen | nein |
 | `export_event` | Vergleichsliste als Excel schreiben | nein |
@@ -155,7 +155,7 @@ Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
 ## Regeln
 
 - **Luftlinie:** Haversine zwischen Ort der Schule und Zielort.
-- **Erasmus-Budget:** Personen × Pauschale des Entfernungsbands, grün und nicht grün getrennt, Begleitungen
+- **Erasmus-Budget:** Personen × Pauschale des Entfernungsbands, Green Travel und Non-Green Travel getrennt, Begleitungen
   zählen mit. Werte in `config/erasmus_2027.json`, geprüft am 27.11.2026 gegen den Programme Guide 2027
   (Version 1 vom 18.11.2026, Abschnitt Youth exchanges). Ein neues Jahr ist eine neue Datei.
 - **Bandwarnung:** wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt.
@@ -169,13 +169,13 @@ Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
 - **Reisetag:** Es zählen nur Verbindungen, die am Anreisetag ankommen bzw. am Abreisetag abfahren.
 - **Zusatztag:** Mit Zusatztag zählen auch Ankunft am Vortag und Abfahrt am Folgetag, und Fahrten über Nacht
   stehen nicht mehr hinten.
-- **Flug:** wird geprüft, wenn die beste Bahnverbindung mindestens 12 Stunden braucht (je Schulwoche
+- **Flug:** wird geprüft, wenn die beste Bahnverbindung mindestens 12 Stunden braucht (je Projektwoche
   einstellbar) oder die Bahnsuche nichts fand. In Stufe 1 ist der Flug eine Abschätzung ohne Flugplandaten
   (`config/preisregeln.json` → `flugdauer`) und so gekennzeichnet.
 - **Preisschätzung:** je Option immer vorhanden, nach `config/preisregeln.json` (Entfernung, Land, Verkehrsmittel).
 - **Welcher Preis gilt:** Handeingabe vor Anbieterpreis (abgefragt, hochgerechnet) vor KI-Recherche (`ki`) vor Schätzung.
-- **Vergleich:** je Verkehrsmittel Hin- und Rückreise zusammen. Budget grün gilt für Bahn und Fernbus, nicht
-  grün für den Flug. Differenz = Budget minus günstigste Option.
+- **Vergleich:** je Verkehrsmittel Hin- und Rückreise zusammen. Das Budget für Green Travel gilt für Bahn und Fernbus,
+  das für Non-Green Travel für den Flug. Differenz = Budget minus günstigste Option.
 - **Ampel:** grün = Budget deckt die Bahn, gelb = deckt nur Fernbus oder Flug, rot = deckt nichts, grau = Daten fehlen.
 - **DB-Gruppentarif:** ab 6 Personen Hinweis mit Link zur Gruppenseite von bahn.de, kein Live-Preis.
 
@@ -185,7 +185,7 @@ Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
 - Daten kommen per CSV oder Excel, keine Anbindung an andere Systeme.
 - Probelauf: SchulBrücke Lübeck, 19.–25.09.2027, Zielort Travemünde-Priwall (Knopf „Probelauf einsetzen“; Koordinaten prüfen).
 - Erasmus-Pauschalen nach Programmleitfaden 2027.
-- Flüge ab 12 Stunden Bahnreisezeit, je Schulwoche einstellbar.
+- Flüge ab 12 Stunden Bahnreisezeit, je Projektwoche einstellbar.
 - Zusätzlicher Reisetag je Gruppe einstellbar.
 
 ## Abweichungen vom Auftrag

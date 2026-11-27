@@ -71,7 +71,7 @@ export function validate(kind: Kind, d: unknown): string | null {
 	if (typeof o.id !== 'string' || !ID.test(o.id)) return 'Ungültige ID';
 	if (kind === 'event') {
 		const e = d as Event;
-		if (!str(e.name, 120, 1) || !str(e.place, 120, 1)) return 'Schulwoche braucht Name und Zielort';
+		if (!str(e.name, 120, 1) || !str(e.place, 120, 1)) return 'Projektwoche braucht Name und Zielort';
 		if (!num(e.lat, -90, 90) || !num(e.lon, -180, 180)) return 'Zielkoordinaten fehlen';
 		if (!station(e.station)) return 'Zielbahnhof ungültig';
 		if (!Array.isArray(e.airports) || e.airports.length > 5 || !e.airports.every((a) => /^[A-Z]{3}$/.test(a))) return 'Zielflughäfen als Liste dreistelliger Kürzel';
@@ -87,7 +87,7 @@ export function validate(kind: Kind, d: unknown): string | null {
 		if (typeof s.confirmed !== 'boolean' || (s.confirmed && s.lat === null)) return 'Bestätigt geht nur mit Koordinaten';
 	} else if (kind === 'group') {
 		const g = d as Group;
-		if (!str(g.event, 120, 1) || !str(g.school, 120, 1)) return 'Gruppe braucht Schulwoche und Schule';
+		if (!str(g.event, 120, 1) || !str(g.school, 120, 1)) return 'Gruppe braucht Projektwoche und Schule';
 		if (!int(g.students, 0, 60) || !int(g.adults, 0, 20) || g.students + g.adults < 1) return 'Personenzahlen ungültig';
 		if (!str(g.ages, 60) || !int(g.extraDay, 0, 1)) return 'Altersgruppen oder Zusatztag ungültig';
 		if (g.budget !== null && (!num(g.budget?.green, 0, 1e7) || !num(g.budget?.nonGreen, 0, 1e7) || !str(g.budget?.source, 400, 1) || !iso(g.budget?.at))) return 'Budget ohne Betrag, Quelle oder Zeit';

@@ -4,6 +4,6 @@
     "richtung": "\n{richtung} am {datum}{ersatz}\n{verkehrsmittel}: Abfahrt {ab}, Ankunft {an}, Dauer {dauer}, {umstiege}\n{strecken}\nPreis: {preis}\nBuchen: {link}\n{hinweise}",
     "strecke": "  {ab} {von} → {an} {nach} · {linie}",
     "ohne": "\n{richtung}: noch keine Verbindung gewählt oder gefunden.\n",
-    "fuss": "\nErasmus-Budget für Hin- und Rückreise: {budget_gruen} € bei grünem Reisen, {budget_nicht_gruen} € sonst ({budget_quelle}).\n\nAlle Preise sind Vergleichswerte mit Quelle, Stand und Status; verbindlich ist erst das Angebot beim Buchen. Gebucht wird nicht über dieses Werkzeug.\nFahrplandaten: Transitous (transitous.org/sources), © OpenStreetMap-Mitwirkende.\n"
+    "fuss": "\nErasmus-Budget für Hin- und Rückreise: {budget_gruen} € Green Travel, {budget_nicht_gruen} € Non-Green Travel ({budget_quelle}).\n\nAlle Preise sind Vergleichswerte mit Quelle, Stand und Status; verbindlich ist erst das Angebot beim Buchen. Gebucht wird nicht über dieses Werkzeug.\nFahrplandaten: Transitous (transitous.org/sources), © OpenStreetMap-Mitwirkende.\n"
   }
 }

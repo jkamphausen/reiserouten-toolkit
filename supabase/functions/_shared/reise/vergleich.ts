@@ -1,5 +1,5 @@
 /**
- * Vergleich je Schulwoche (F17), Ampel (F18), Excel-Tabelle (F21) und Reisevorschlag (F20).
+ * Vergleich je Projektwoche (F17), Ampel (F18), Excel-Tabelle (F21) und Reisevorschlag (F20).
  * Alles aus festen Regeln und Vorlagen.
  */
 import VORLAGEN from './config/vorlagen.json' with { type: 'json' };
@@ -95,7 +95,7 @@ const fill = (t: string, v: Record<string, string | number>) => t.replace(/\{(\w
 
 // ---------- F21 Tabelle für Excel ----------
 export function exportTable(c: Comparison): XCell[][] {
-	const head: XCell[] = ['Schule', 'Ort', 'Land', 'Personen', 'Luftlinie km', 'Band', 'Budget grün €', 'Budget nicht grün €', 'Budget Quelle', 'Budget Stand'];
+	const head: XCell[] = ['Schule', 'Ort', 'Land', 'Personen', 'Luftlinie km', 'Band', 'Budget Green Travel €', 'Budget Non-Green Travel €', 'Budget Quelle', 'Budget Stand'];
 	for (const m of MODES) head.push(...['Dauer hin', 'Umstiege hin', 'Dauer rück', 'Umstiege rück', 'Preis gesamt €', 'Status', 'Quelle', 'Stand'].map((x) => `${MODE_NAME[m]} ${x}`), `${MODE_NAME[m]} Hinweis`);
 	head.push('Günstigste Option', 'Differenz Budget − günstigste €', 'Ampel', 'Warnung');
 	const rows: XCell[][] = [head];

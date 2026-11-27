@@ -132,7 +132,7 @@
   table.list th button:hover{ color:var(--text); }
   table.list th button:focus-visible{ outline:2px solid var(--text); outline-offset:2px; }
   table.list th[aria-sort] button::after{ content:" ↑"; } table.list th[aria-sort=descending] button::after{ content:" ↓"; }
-  .num{ text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  table.list th.num, .num{ text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .tag{ display:inline-flex; align-items:center; gap:4px; padding:1px 7px; border-radius:9px; font-size:11px; font-weight:600; border:1px solid var(--line); white-space:nowrap; }
   .tag.schaetzung{ border-style:dashed; color:var(--muted); }
   .tag.ki{ border-style:dotted; }
@@ -203,7 +203,29 @@
   .pick{ display:flex; gap:8px; align-items:flex-start; font-size:13px; padding:3px 0; }
   .pick input{ margin-top:3px; }
   pre.draft{ margin:0; white-space:pre-wrap; font:12px/1.5 ui-monospace, Menlo, monospace; border:1px solid var(--line); border-radius:12px; padding:12px; max-height:60vh; overflow:auto; user-select:text; }
-  #map{ height:calc(100dvh - 220px); min-height:360px; border-radius:14px; z-index:0; }
+  .week-dates{ white-space:nowrap; }
+  .map-head{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; }
+  .map-week{ display:flex; align-items:center; gap:10px; }
+  .map-week .btn{ font-size:21px; flex:none; }
+  #map{ height:calc(100dvh - 220px); min-height:360px; border-radius:14px; z-index:0; background:var(--stage); --map-other:#2d2d2d; }
+  #map .leaflet-tile-pane{ filter:grayscale(1); }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]) #map{ --map-other:#ddd; }
+    :root:not([data-theme="light"]) #map .leaflet-tile-pane{ filter:grayscale(1) invert(1) brightness(.78); }
+  }
+  :root[data-theme="dark"] #map{ --map-other:#ddd; }
+  :root[data-theme="dark"] #map .leaflet-tile-pane{ filter:grayscale(1) invert(1) brightness(.78); }
+  #map .leaflet-tooltip.map-target{ padding:4px 8px; border-radius:6px; background:var(--panel); color:var(--text);
+    border-color:var(--accent); font:600 13px/1.4 Inter, sans-serif; box-shadow:none; }
+  #map .map-target.leaflet-tooltip-top::before{ border-top-color:var(--accent); }
+  #map .leaflet-tooltip.map-other-target{ padding:1px 4px; border:0; border-radius:4px;
+    background:var(--stage); color:var(--map-other); font:500 10px/1.4 Inter, sans-serif; box-shadow:none; }
+  #map .map-other-target::before{ display:none; }
+  .map-schools, .map-legend{ display:grid; gap:4px; list-style:none; padding:0; margin:0; }
+  .map-school{ display:grid; grid-template-columns:auto minmax(0,1fr) auto; align-items:center; gap:8px; width:100%;
+    border:0; border-radius:8px; padding:6px; background:transparent; color:inherit; font:inherit; text-align:left; cursor:pointer; }
+  .map-school:hover, .map-school:focus-visible{ background:var(--active); }
+  .map-school strong, .map-school .src{ display:block; overflow-wrap:anywhere; }
   .foot{ font-size:11px; color:var(--muted); padding:0 4px 4px; }
   .foot a, a.lnk{ color:inherit; text-decoration:underline; }
   .back-link{ align-self:flex-start; border:0; padding:0; background:none; color:inherit; font-family:inherit; text-decoration:underline; cursor:pointer; }
@@ -325,10 +347,10 @@ const SideUI = (() => {
 <div id="app">
   <nav id="rail" aria-label="Bereiche">
     <span class="brand">RR</span>
-    <button class="railbtn" data-go="wochen" aria-label="Schulwochen" title="Schulwochen">
+    <button class="railbtn" data-go="wochen" aria-label="Projektwochen" title="Projektwochen">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
     </button>
-    <button class="railbtn" data-go="woche" aria-label="Vergleich der Schulwoche" title="Vergleich der Schulwoche">
+    <button class="railbtn" data-go="woche" aria-label="Vergleich der Projektwoche" title="Vergleich der Projektwoche">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18M9 3v18"/></svg>
     </button>
     <button class="railbtn" data-go="karte" aria-label="Karte" title="Karte">
@@ -395,13 +417,47 @@ const priceMark = p => mark(priceLabel(p), provenance(p), p.status);
 const priceMeta = p => `${priceMark(p)} <span class="src">Quelle: ${esc(provenance(p))}</span>`;
 const budgetMeta = b => `Leitfaden ${b.programYear} · ${provenance(b)}`;
 const budgetMark = (b, green, compact) => {
-  const label = green ? "grün" : "nicht grün";
-  return mark(compact ? (green ? "G" : "NG") : label, `Berechnetes Budget ${label} · ${budgetMeta(b)}`, green ? "compact covered" : "compact");
+  const label = green ? "Green Travel" : "Non-Green Travel";
+  return mark(compact ? (green ? "GT" : "NGT") : label, `Berechnetes Budget ${label} · ${budgetMeta(b)}`, green ? "compact covered" : "compact");
 };
+
+/* REIN-START */
+function eventOrder(events){
+  return events.slice().sort((a, b) => a.arrivalDate.localeCompare(b.arrivalDate) || a.name.localeCompare(b.name, "de"));
+}
+function neighborEvent(events, id, step){
+  const ordered = eventOrder(events);
+  const length = ordered.length;
+  if (!length) return null;
+  const index = ordered.findIndex(event => event.id === id);
+  return index < 0 ? ordered[0].id : ordered[((index + step) % length + length) % length].id;
+}
+function eventBudget(groups, eventId){
+  let green = null, nonGreen = null, counted = 0, total = 0, latest = null;
+  for (const group of groups){
+    if (group.event !== eventId) continue;
+    total++;
+    const budget = group.budget;
+    if (!budget) continue;
+    counted++;
+    green = (green ?? 0) + budget.green;
+    nonGreen = (nonGreen ?? 0) + budget.nonGreen;
+    if (!latest || Date.parse(budget.at) > Date.parse(latest.at)) latest = budget;
+  }
+  return { green, nonGreen, counted, total, programYear: latest?.programYear ?? null, at: latest?.at ?? null };
+}
+/* REIN-END */
+
+function budgetSum(budget, green, large = false){
+  const amount = green ? budget.green : budget.nonGreen;
+  if (!budget.counted) return large ? "<b>–</b>" : "–";
+  const title = `Summe der berechneten Budgets · Leitfaden ${budget.programYear} · Stand ${stamp(budget.at)}`;
+  return large ? `<b>${esc(eur(amount))}</b>${mark("Berechnet", title, "compact")}` : mark(eur(amount), title);
+}
 
 /* ---------- Daten ---------- */
 let D = { events: [], schools: [], groups: [], options: [] };
-const ui = { view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false, progress: null, importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(), kiAgain: null };
+const ui = { view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false, progress: null, importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(), kiAgain: null, mapAll: false };
 const canEdit = () => !!HOST && HOST.canEdit();
 const ev = id => D.events.find(e => e.id === id);
 const lastEvent = () => { try { return localStorage.getItem("reiserouten-toolkit-event"); } catch(e){ return null; } };
@@ -421,7 +477,13 @@ function loadCompare(now){
   clearTimeout(cmpTimer);
   cmpTimer = setTimeout(async () => {
     if (!["woche", "karte"].includes(ui.view) || !ev(ui.id)) return;
-    try { ui.cmp = await HOST.run("compare_event", { event: ui.id }); ui.cmpFor = ui.id; if (!ui.busy || ui.progress) render(); } catch (e){ toast(e.message); }
+    const id = ui.id;
+    try {
+      const comparison = await HOST.run("compare_event", { event: id });
+      if (ui.id !== id || !["woche", "karte"].includes(ui.view)) return;
+      ui.cmp = comparison; ui.cmpFor = id;
+      if (!ui.busy || ui.progress) render();
+    } catch (e){ if (ui.id === id) toast(e.message); }
   }, now ? 0 : 500);
 }
 function applyRemote(changes){
@@ -454,11 +516,16 @@ function render(){
     if (b.dataset.go === ui.view || (ui.view === "schule" && b.dataset.go === "woche")) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   }
   const v = qs("#view");
+  const mapAction = document.activeElement?.dataset.act;
+  const restoreMapFocus = ui.view === "karte" && ["mapPrev", "mapNext", "mapAll"].includes(mapAction);
   qs("#sideBody").innerHTML = sideHtml();
   if (!HOST || HOST.status() !== "in"){ v.innerHTML = `<section class="panel"><div class="empty"><strong>Das Reiserouten-Toolkit braucht die Toolkits-Shell mit Anmeldung.</strong><span>Verbindungen, Zwischenspeicher und Protokoll liegen auf dem Server. Öffne es in der Shell unter <code>/reise</code> und melde dich an.</span></div></section>`; return; }
   if (map){ map.remove(); map = null; } // vor dem Ersetzen der Ansicht, sonst laufen Leaflet-Animationen ins Leere
   v.innerHTML = ({ wochen: viewWochen, woche: viewWoche, schule: viewSchule, karte: viewKarte, quellen: viewQuellen })[ui.view]();
-  if (ui.view === "karte") mountMap();
+  if (ui.view === "karte"){
+    if (restoreMapFocus) qs(`[data-act="${mapAction}"]`, v)?.focus({ preventScroll: true });
+    mountMap();
+  }
 }
 const dis = () => canEdit() ? "" : " disabled title=\"Nur mit Schreibrecht\"";
 
@@ -471,7 +538,7 @@ const VORLAGEN = [
 ];
 function eventForm(e){
   const v = (k, d = "") => esc(e[k] ?? d);
-  return `<section class="panel stack"><h2>${e.id ? "Schulwoche bearbeiten" : "Neue Schulwoche"}</h2>
+  return `<section class="panel stack"><h2>${e.id ? "Projektwoche bearbeiten" : "Neue Projektwoche"}</h2>
     <div class="grid2">
       <label class="field"><span class="lbl">Name</span><input type="text" data-f="name" value="${v("name")}" maxlength="120"></label>
       <label class="field"><span class="lbl">Zielort</span><span class="row" style="flex-wrap:nowrap"><input type="text" data-f="place" value="${v("place")}" maxlength="120"><button class="btn small" data-act="evResolve"${dis()}>Ort suchen</button></span></label>
@@ -492,19 +559,31 @@ function eventForm(e){
       <label class="field"><span class="lbl">Zielbahnhof (Name, optional)</span><input type="text" data-f="stationName" value="${esc(e.station ? e.station.name : "")}"></label>
     </div></details>
     <div class="row"><button class="btn primary" data-act="evSave"${dis()}>Speichern</button><button class="btn" data-act="evCancel">Abbrechen</button>
-      ${e.id ? `<span class="grow"></span><button class="btn danger" data-act="evDelete" data-id="${esc(e.id)}"${dis()}>${ui.confirmDel === e.id ? "Wirklich löschen?" : "Schulwoche löschen"}</button>` : `<select id="evTpl" aria-label="Vorlage einsetzen" title="Planungsstand; Termine und Orte bitte prüfen"><option value="">Vorlage: SchulBrücken 2027 …</option>${VORLAGEN.map((t, i) => `<option value="${i}">${esc(t[0])} · ${dmy(t[2])} – ${dmy(t[3])}</option>`).join("")}</select>`}</div>
+      ${e.id ? `<span class="grow"></span><button class="btn danger" data-act="evDelete" data-id="${esc(e.id)}"${dis()}>${ui.confirmDel === e.id ? "Wirklich löschen?" : "Projektwoche löschen"}</button>` : `<select id="evTpl" aria-label="Vorlage einsetzen" title="Planungsstand; Termine und Orte bitte prüfen"><option value="">Vorlage: SchulBrücken 2027 …</option>${VORLAGEN.map((t, i) => `<option value="${i}">${esc(t[0])} · ${dmy(t[2])} – ${dmy(t[3])}</option>`).join("")}</select>`}</div>
   </section>`;
 }
 function viewWochen(){
-  const rows = [...D.events].sort((a, b) => a.arrivalDate.localeCompare(b.arrivalDate)).map(e => {
-    const g = D.groups.filter(x => x.event === e.id);
-    return `<tr class="click" data-act="open" data-id="${esc(e.id)}"><td><strong>${esc(e.name)}</strong></td><td>${esc(e.place)}</td><td>${dmy(e.arrivalDate)} – ${dmy(e.departureDate)}</td><td class="num">${g.length}</td><td class="num">${g.reduce((s, x) => s + x.students + x.adults, 0)}</td>
-      <td class="num"><button class="btn small" data-act="evEdit" data-id="${esc(e.id)}"${dis()}>Bearbeiten</button></td></tr>`;
+  const rows = eventOrder(D.events).map(e => {
+    const groups = D.groups.filter(group => group.event === e.id);
+    const budget = eventBudget(D.groups, e.id);
+    const persons = groups.reduce((sum, group) => sum + group.students + group.adults, 0);
+    const partial = budget.counted < budget.total;
+    return `<tr class="click" data-act="open" data-id="${esc(e.id)}">
+      <td><strong>${esc(e.name)}</strong></td><td>${esc(e.place)}</td><td class="week-dates">${dmy(e.arrivalDate)} – ${dmy(e.departureDate)}</td>
+      <td class="num">${groups.length}</td><td class="num">${persons}</td>
+      <td class="num">${budgetSum(budget, true)}</td><td class="num">${budgetSum(budget, false)}</td>
+      <td class="num"${partial ? ' rowspan="2"' : ""}>
+        <button class="btn small" data-act="evEdit" data-id="${esc(e.id)}"${dis()}>Bearbeiten</button></td></tr>
+      ${partial ? `<tr><td colspan="5"></td><td colspan="2" class="num src">
+        ${budget.counted} von ${budget.total} Schulen berechnet</td></tr>` : ""}`;
   }).join("");
-  return `<section class="panel"><div class="vhead"><div><h1>Schulwochen</h1><p class="muted">Anreise aller Schulen durchrechnen: Verbindungen, Vergleichspreise, Erasmus-Budget.</p></div>
-      <button class="btn primary" data-act="evNew"${dis()}>Neue Schulwoche</button></div>
-    ${rows ? `<div class="scroll"><table class="list"><thead><tr><th>Name</th><th>Zielort</th><th>Zeitraum</th><th class="num">Schulen</th><th class="num">Personen</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-      : `<div class="empty"><strong>Noch keine Schulwoche</strong><span>Lege eine Schulwoche an, importiere die Schulen und lass alles berechnen.</span></div>`}
+  return `<section class="panel"><div class="vhead">
+    <div><h1>Projektwochen</h1><p class="muted">Anreise aller Schulen durchrechnen: Verbindungen, Vergleichspreise, Erasmus-Budget.</p></div>
+    <button class="btn primary" data-act="evNew"${dis()}>Neue Projektwoche</button></div>
+    ${rows ? `<div class="scroll"><table class="list"><thead><tr>
+      <th>Name</th><th>Zielort</th><th>Zeitraum</th><th class="num">Schulen</th><th class="num">Personen</th>
+      <th class="num">Green Travel</th><th class="num">Non-Green Travel</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : `<div class="empty"><strong>Noch keine Projektwoche</strong><span>Lege eine Projektwoche an, importiere die Schulen und lass alles berechnen.</span></div>`}
   </section>${ui.editEvent ? eventForm(ui.editEvent) : ""}`;
 }
 
@@ -533,7 +612,7 @@ function viewWoche(){
   if (c){
     const f = SORT[ui.sort.key], rows = c.rows.filter(r => !ui.land || r.school.country === ui.land).sort((a, b) => (f(a) < f(b) ? -1 : f(a) > f(b) ? 1 : 0) * ui.sort.dir);
     table = !c.rows.length ? `<div class="empty"><strong>Noch keine Schulen</strong><span>Importiere eine CSV- oder Excel-Datei mit den Spalten <code>schule; ort; land; schueler; begleitungen; altersgruppen; zusatztag</code> (optional <code>lat; lon</code>). Bitte keine Namen von Personen.</span></div>` :
-    `<div class="scroll" tabindex="0" role="region" aria-label="Schulwochenvergleich"><table class="list compare"><colgroup>
+    `<div class="scroll" tabindex="0" role="region" aria-label="Projektwochenvergleich"><table class="list compare"><colgroup>
       <col style="width:13%"><col style="width:5.5%"><col style="width:10.5%"><col style="width:18%">
       <col style="width:12.5%" span="3"><col style="width:9%"><col style="width:6.5%">
     </colgroup><thead><tr>${th("school", "Schule")}${th("persons", "Gruppe", "num")}${th("km", "Entfernung", "num")}${th("budget", "Erasmus-Budget", "num")}${th("bahn", "Bahn")}${th("fernbus", "Fernbus")}${th("flug", "Flug")}${th("diff", "Differenz", "num")}${th("light", "Ampel")}</tr></thead><tbody>
@@ -551,7 +630,7 @@ function viewWoche(){
       <td><span class="light ${esc(r.light)}" title="${esc(r.lightText)}"><i></i>${esc(lightLabel)}</span></td></tr>`;
     }).join("")}
     </tbody></table>
-    <p class="src compare-legend">S Schätzung · A Abgefragt · H Hochgerechnet · K KI-Recherche · M Von Hand · G/NG Budget grün/nicht grün · Δ Differenz. Quelle und Stand beim Überfahren und in der Schulansicht.</p></div>`;
+    <p class="src compare-legend">S Schätzung · A Abgefragt · H Hochgerechnet · K KI-Recherche · M Von Hand · GT Green Travel · NGT Non-Green Travel · Δ Differenz. Quelle und Stand beim Überfahren und in der Schulansicht.</p></div>`;
   }
   return `<section class="panel"><h1>${esc(e.name)}</h1></section><section class="panel compare-panel">${table}</section>`;
 }
@@ -567,8 +646,8 @@ function sideWoche(){
   return `<section class="panel stack">
     <p class="muted small">${esc(e.place)} · ${esc(dmy(e.arrivalDate))} bis ${esc(dmy(e.departureDate))} · Ankunft bis ${esc(e.latestArrival)}, Abfahrt ab ${esc(e.earliestDeparture)}</p>
     ${s ? `<div class="kpis"><div class="kpi"><span class="lbl">Schulen</span><b>${esc(s.schools)}</b></div><div class="kpi"><span class="lbl">Personen</span><b>${esc(s.persons)}</b></div>
-      <div class="kpi wide"><span class="lbl">Erasmus-Budget</span><b class="with-price">${esc(eur(s.budgetGreen))} ${mark("Summe grün", budgets.join("\n") || "Keine Budgetberechnungen")}</b>
-        <div>${esc(eur(s.budgetNonGreen))} ${mark("Summe nicht grün", budgets.join("\n") || "Keine Budgetberechnungen")}</div>
+      <div class="kpi wide"><span class="lbl">Erasmus-Budget</span><b class="with-price">${esc(eur(s.budgetGreen))} ${mark("Summe Green Travel", budgets.join("\n") || "Keine Budgetberechnungen")}</b>
+        <div>${esc(eur(s.budgetNonGreen))} ${mark("Summe Non-Green Travel", budgets.join("\n") || "Keine Budgetberechnungen")}</div>
         ${s.budgetMissing ? `<p class="src">${esc(s.budgetMissing)} ohne Budget</p>` : ""}
         ${sumDetails("Quellen und Stände der Budgets", budgets)}</div>
       <div class="kpi wide"><span class="lbl">Summe günstigste Optionen</span><b class="with-price">${esc(eur(s.cheapest))} ${mark("Summe", cheapest.join("\n") || "Keine Preise")}</b>
@@ -590,7 +669,7 @@ function progressPanel(){
 function progressMessage(step, budget){
   if (step.step !== "budget" || !step.ok) return esc(step.message);
   if (!budget) return "Budget berechnet · Quelle und Stand noch nicht geladen";
-  const amounts = /^(.* km, )([\d.,]+ €) grün \/ ([\d.,]+ €) nicht grün(.*)$/u.exec(step.message);
+  const amounts = /^(.* km, )([\d.,]+ €) Green Travel \/ ([\d.,]+ €) Non-Green Travel(.*)$/u.exec(step.message);
   if (!amounts) return esc(step.message);
   return `${esc(amounts[1])}${esc(amounts[2])} ${budgetMark(budget, true, false)} / ${esc(amounts[3])} ${budgetMark(budget, false, false)}${esc(amounts[4])}
     <span class="src">Quelle: ${esc(budgetMeta(budget))}</span>`;
@@ -723,7 +802,7 @@ function sideSchule(){
         <span><strong>${esc(eur(b.nonGreen))}</strong> ${budgetMark(b, false, false)}</span></p><p class="src">Quelle: ${esc(budgetMeta(b))}</p>` : `<p class="src">noch nicht berechnet</p>`}</div>
     </div>
     ${b?.warning ? `<p class="note warn">${esc(b.warning)}</p>` : ""}
-    ${comparison ? `<details class="src"><summary>Angaben aus dem Schulwochenvergleich</summary><p>${esc(comparison.lightText)}</p>
+    ${comparison ? `<details class="src"><summary>Angaben aus dem Projektwochenvergleich</summary><p>${esc(comparison.lightText)}</p>
       ${MODES.map(m => comparison.modes[m].note ? `<p>${esc(MODE[m])} · ${esc(comparison.modes[m].note)}</p>` : "").join("")}
       ${comparison.diff == null ? "" : `<p><strong>${esc(diffAmount(comparison))}</strong> ${mark("Differenz", diffSources(comparison))} gegen ${esc(MODE[comparison.cheapest.mode])}</p><p>${esc(diffSources(comparison))}</p>`}</details>` : ""}
   </section>
@@ -747,38 +826,161 @@ function sideHtml(){
   if (HOST && HOST.status() === "in"){
     if (ui.view === "woche") return sideWoche();
     if (ui.view === "schule") return sideSchule();
+    if (ui.view === "karte") return sideKarte();
   }
-  return `<p class="panel small muted">Hier erscheinen Kennzahlen und Aktionen, sobald eine Schulwoche oder Schule geöffnet ist.</p>`;
+  return `<p class="panel small muted">Hier erscheinen Kennzahlen und Aktionen, sobald eine Projektwoche oder Schule geöffnet ist.</p>`;
+}
+
+const MAP_COLOR = { gruen: "#2f9e5b", gelb: "#d9a400", rot: "#d0433a", offen: "#8a8a8a" };
+const MAP_LEGEND = {
+  gruen: "Budget deckt die Bahn",
+  gelb: "Budget deckt nur Fernbus oder Flug",
+  rot: "Budget deckt keine Option",
+  offen: "Budget oder Preise fehlen noch"
+};
+
+function mapDistance(event, school){
+  if (school.lat == null || school.lon == null) return null;
+  const rad = Math.PI / 180;
+  const halfLat = Math.sin((event.lat - school.lat) * rad / 2);
+  const halfLon = Math.sin((event.lon - school.lon) * rad / 2);
+  const a = halfLat ** 2 + Math.cos(event.lat * rad) * Math.cos(school.lat * rad) * halfLon ** 2;
+  return Math.round(6371.0088 * 2 * Math.asin(Math.min(1, Math.sqrt(a))) * 10) / 10;
+}
+const mapKm = km => km == null ? "–" : `${km.toLocaleString("de-DE")} km`;
+
+function mapSchoolRows(event){
+  const comparison = ui.cmpFor === event.id ? ui.cmp : null;
+  const byGroup = new Map((comparison?.rows ?? []).map(row => [row.group, row]));
+  return D.groups.filter(group => group.event === event.id).flatMap(group => {
+    const school = D.schools.find(item => item.id === group.school);
+    if (!school) return [];
+    const row = byGroup.get(group.id);
+    return [{
+      group: group.id, school, km: row?.km ?? group.budget?.km ?? mapDistance(event, school),
+      light: row?.light ?? "offen", lightText: row?.lightText ?? MAP_LEGEND.offen
+    }];
+  }).sort((a, b) => a.school.name.localeCompare(b.school.name, "de"));
+}
+
+function sideKarte(){
+  const event = ev(ui.id);
+  const budget = eventBudget(D.groups, event.id);
+  const persons = D.groups.filter(group => group.event === event.id).reduce((sum, group) => sum + group.students + group.adults, 0);
+  const schools = mapSchoolRows(event);
+  return `<section class="panel stack"><h2>Kennzahlen der Projektwoche</h2>
+    <div class="kpis">
+      <div class="kpi"><span class="lbl">Schulen</span><b>${budget.total}</b></div>
+      <div class="kpi"><span class="lbl">Personen</span><b>${persons}</b></div>
+      <div class="kpi"><span class="lbl">Green Travel</span>${budgetSum(budget, true, true)}</div>
+      <div class="kpi"><span class="lbl">Non-Green Travel</span>${budgetSum(budget, false, true)}</div>
+    </div></section>
+    <section class="panel stack"><h2>Schulen</h2>
+    ${schools.length ? `<ul class="map-schools">${schools.map(({ group, school, km, light, lightText }) => `<li>
+      <button class="map-school" data-act="school" data-id="${esc(group)}">
+        <span class="light ${esc(light)}"><i aria-hidden="true"></i><span class="sr">${esc(lightText)}</span></span>
+        <span><strong>${esc(school.name)}</strong><span class="src">${esc(school.place)}</span></span>
+        <span class="muted small num">${esc(mapKm(km))}</span>
+      </button></li>`).join("")}</ul>` : `<p class="muted small">Noch keine Schulen.</p>`}</section>
+    <section class="panel stack"><h2>Ampel</h2><ul class="map-legend">
+      ${Object.entries(MAP_LEGEND).map(([light, label]) => `<li class="light ${light}"><i aria-hidden="true"></i>${esc(label)}</li>`).join("")}
+    </ul></section>`;
 }
 
 function viewKarte(){
-  const e = ev(ui.id);
-  return `<section class="panel stack"><div class="vhead"><div><h1>Karte · ${esc(e.name)}</h1><p class="muted">Ein Punkt je Schule, Linie zum Zielort, Farbe nach Ampel. Klick auf einen Punkt öffnet die Schule.</p></div><button class="btn" data-act="open" data-id="${esc(e.id)}">Zum Vergleich</button></div><div id="map"></div></section>`;
+  const event = ev(ui.id);
+  return `<section class="panel stack"><div class="map-head">
+    <div class="map-week">
+      <button class="btn small" data-act="mapPrev" aria-label="Vorherige Projektwoche">‹</button>
+      <div><h1>${esc(event.name)}</h1>
+        <p class="muted">${esc(event.place)} · ${dmy(event.arrivalDate)} – ${dmy(event.departureDate)}</p></div>
+      <button class="btn small" data-act="mapNext" aria-label="Nächste Projektwoche">›</button>
+    </div>
+    <div class="row">
+      <button class="btn small" data-act="mapAll" aria-pressed="${ui.mapAll}">Alle Projektwochen</button>
+      <button class="btn small" data-act="open" data-id="${esc(event.id)}">Zum Vergleich</button>
+    </div>
+  </div><div id="map" aria-label="Karte der Projektwochen"></div></section>`;
 }
-let map = null;
+
+let map = null, leaflet = null;
 function loadLeaflet(){
-  return window.L ? Promise.resolve() : new Promise((ok, no) => {
+  if (window.L) return Promise.resolve();
+  return leaflet ??= new Promise((ok, no) => {
     const c = document.createElement("link"); c.rel = "stylesheet"; c.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"; document.head.appendChild(c);
-    const s = document.createElement("script"); s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; s.onload = ok; s.onerror = () => no(new Error("Karte konnte nicht geladen werden")); document.head.appendChild(s);
+    const s = document.createElement("script"); s.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"; s.onload = ok;
+    s.onerror = () => { leaflet = null; s.remove(); c.remove(); no(new Error("Karte konnte nicht geladen werden")); };
+    document.head.appendChild(s);
   });
 }
-async function mountMap(){
-  const el = qs("#map"), e = ev(ui.id), c = ui.cmp; if (!el || !c) return;
-  try { await loadLeaflet(); } catch (err){ el.innerHTML = `<div class="empty"><span>${esc(err.message)} (kein Netz?).</span></div>`; return; }
-  if (!qs("#map") || qs("#map") !== el) return;
-  if (map){ map.remove(); map = null; }
-  map = L.map(el, { zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false }).setView([e.lat, e.lon], 5); // ohne Animationen: sie laufen ins Leere, wenn die Ansicht wechselt
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>-Mitwirkende' }).addTo(map);
-  const COLOR = { gruen:"#2f9e5b", gelb:"#d9a400", rot:"#d0433a", offen:"#8a8a8a" }, pts = [[e.lat, e.lon]];
-  L.circleMarker([e.lat, e.lon], { radius: 9, color:"#141414", fillColor:"#e8b54a", fillOpacity: 1, weight: 2 }).addTo(map).bindTooltip(esc(e.place), { permanent: true, direction:"top" });
-  for (const r of c.rows){
-    if (r.school.lat == null) continue;
-    const p = [r.school.lat, r.school.lon]; pts.push(p);
-    L.polyline([p, [e.lat, e.lon]], { color: COLOR[r.light], weight: 3, opacity: .8 }).addTo(map);
-    L.circleMarker(p, { radius: 7, color:"#141414", weight: 1, fillColor: COLOR[r.light], fillOpacity: 1 }).addTo(map)
-      .bindTooltip(esc(`${r.school.name} · ${r.school.place} · ${r.lightText}`)).on("click", () => go("schule", r.group));
+
+function backgroundWeek(map, event, bounds){
+  const target = [event.lat, event.lon];
+  const select = () => go("karte", event.id);
+  const pane = "otherWeeks", color = "var(--map-other)";
+  bounds.push(target);
+  for (const group of D.groups.filter(group => group.event === event.id)){
+    const school = D.schools.find(item => item.id === group.school);
+    if (school?.lat == null || school.lon == null) continue;
+    const point = [school.lat, school.lon];
+    bounds.push(point);
+    L.polyline([point, target], { pane, color, weight: 1.5, opacity: .5 }).addTo(map).on("click", select);
+    L.circleMarker(point, { pane, radius: 4, color, opacity: .5, fillOpacity: .5, weight: 1 }).addTo(map).on("click", select);
   }
-  if (pts.length > 1) map.fitBounds(pts, { padding: [30, 30], animate: false });
+  L.circleMarker(target, { pane, radius: 8, color, opacity: .5, fillOpacity: .5, weight: 2 }).addTo(map)
+    .bindTooltip(esc(event.place), {
+      pane: "otherWeekLabels", permanent: true, direction: "top", offset: [0, -8], className: "map-other-target"
+    }).on("click", select);
+}
+
+function drawMapSchool(map, target, row, bounds){
+  if (row.school.lat == null || row.school.lon == null) return;
+  const point = [row.school.lat, row.school.lon], color = MAP_COLOR[row.light] ?? MAP_COLOR.offen;
+  bounds.push(point);
+  const line = L.polyline([point, target], { color, weight: 2, opacity: .7 }).addTo(map);
+  const marker = L.circleMarker(point, { radius: 6, color: "#f7f7f7", weight: 1.5, fillColor: color, fillOpacity: 1 }).addTo(map)
+    .bindTooltip(esc(`${row.school.name} · ${row.school.place} · Luftlinie ${mapKm(row.km)} · ${row.lightText}`))
+    .on("click", () => go("schule", row.group));
+  const button = Array.from(document.querySelectorAll(".map-school")).find(item => item.dataset.id === row.group);
+  if (!button) return;
+  const highlight = active => {
+    line.setStyle({ weight: active ? 4 : 2, opacity: active ? 1 : .7 });
+    marker.setRadius(active ? 9 : 6);
+    if (active) marker.openTooltip(); else marker.closeTooltip();
+  };
+  const syncHighlight = () => highlight(button.matches(":hover, :focus-visible"));
+  for (const event of ["pointerenter", "pointerleave", "focus", "blur"]) button.addEventListener(event, syncHighlight);
+  syncHighlight();
+}
+
+async function mountMap(){
+  const el = qs("#map"), event = ev(ui.id);
+  if (!el || !event) return;
+  try { await loadLeaflet(); } catch (err){ el.innerHTML = `<div class="empty"><span>${esc(err.message)} (kein Netz?).</span></div>`; return; }
+  if (qs("#map") !== el) return;
+  if (map){ map.remove(); map = null; }
+  const target = [event.lat, event.lon], bounds = [target];
+  // Animationen vermeiden, da die Karte beim Ansichtswechsel entfernt wird.
+  map = L.map(el, { zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false }).setView(target, 5);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>-Mitwirkende'
+  }).addTo(map);
+  if (ui.mapAll){
+    map.createPane("otherWeeks").style.zIndex = "390";
+    const labels = map.createPane("otherWeekLabels");
+    labels.style.zIndex = "395";
+    labels.style.pointerEvents = "none";
+    for (const other of eventOrder(D.events)) if (other.id !== event.id) backgroundWeek(map, other, bounds);
+  }
+  for (const row of mapSchoolRows(event)) drawMapSchool(map, target, row, bounds);
+  L.circleMarker(target, { radius: 12, color: "#f7f7f7", fillColor: "#e8b54a", fillOpacity: 1, weight: 2 }).addTo(map)
+    .bindTooltip(esc(event.place), { permanent: true, direction: "top", offset: [0, -14], className: "map-target" });
+  if (bounds.length > 1) map.fitBounds(bounds, { padding: [36, 36], maxZoom: 12, animate: false });
+}
+
+function moveMap(step){
+  const id = neighborEvent(D.events, ui.id, step);
+  if (id && id !== ui.id) go("karte", id);
 }
 
 async function loadStatus(){
@@ -811,9 +1013,9 @@ function proposalHtml(text){
   return text.split("\n").map(line => {
     const price = /^(Preis: [\d.,]+ € gesamt \([\d.,]+ € pro Person\), )([^·]+?)( · Quelle: .+?)$/u.exec(line);
     if (price) return esc(price[1]) + mark(price[2], price[3].slice(3)) + esc(price[3]);
-    const budget = /^(Erasmus-Budget .*?: [\d.,]+ € )(bei grünem Reisen)(, [\d.,]+ € )(sonst)( \((.+)\)\.)$/u.exec(line);
-    if (budget) return esc(budget[1]) + mark(budget[2], "Berechnetes Budget grün · " + budget[6]) +
-      esc(budget[3]) + mark(budget[4], "Berechnetes Budget nicht grün · " + budget[6]) + esc(budget[5]);
+    const budget = /^(Erasmus-Budget .*?: [\d.,]+ € )(Green Travel)(, [\d.,]+ € )(Non-Green Travel)( \((.+)\)\.)$/u.exec(line);
+    if (budget) return esc(budget[1]) + mark(budget[2], "Berechnetes Budget Green Travel · " + budget[6]) +
+      esc(budget[3]) + mark(budget[4], "Berechnetes Budget Non-Green Travel · " + budget[6]) + esc(budget[5]);
     return esc(line);
   }).join("\n");
 }
@@ -845,6 +1047,9 @@ async function onClick(ev_){
     return;
   }
   if (a === "map") return go("karte", ui.id);
+  if (a === "mapPrev") return moveMap(-1);
+  if (a === "mapNext") return moveMap(1);
+  if (a === "mapAll"){ ui.mapAll = !ui.mapAll; return render(); }
   if (a === "sort"){ ui.sort = { key: t.dataset.key, dir: ui.sort.key === t.dataset.key ? -ui.sort.dir : 1 }; return render(); }
   if (a === "progressClose"){ ui.progress = null; return render(); }
   if (a === "importClose"){ ui.importResult = null; return render(); }
@@ -857,8 +1062,8 @@ async function onClick(ev_){
   if (a === "evEdit"){ ev_.stopPropagation(); ui.editEvent = JSON.parse(JSON.stringify(ev(id))); ui.resolve = null; return render(); }
   if (a === "evCancel"){ ui.editEvent = null; ui.resolve = null; ui.confirmDel = null; return render(); }
   if (a === "evDelete"){
-    if (ui.confirmDel !== id){ keepForm(); ui.confirmDel = id; render(); return toast("Löscht die Schulwoche samt Gruppen und Verbindungen. Die Schulen bleiben. Zum Bestätigen noch einmal klicken.", 8000); }
-    return busy(async () => { await run("delete_event", { event: id }); ui.confirmDel = null; ui.editEvent = null; await refresh(); render(); toast("Schulwoche gelöscht."); });
+    if (ui.confirmDel !== id){ keepForm(); ui.confirmDel = id; render(); return toast("Löscht die Projektwoche samt Gruppen und Verbindungen. Die Schulen bleiben. Zum Bestätigen noch einmal klicken.", 8000); }
+    return busy(async () => { await run("delete_event", { event: id }); ui.confirmDel = null; ui.editEvent = null; await refresh(); render(); toast("Projektwoche gelöscht."); });
   }
   if (a === "evResolve") return busy(async () => { keepForm(); ui.resolve = await run("resolve_place", { text: ui.editEvent.place }); render(); });
   if (a === "evUse"){ keepForm(); const r = ui.resolve, c = r.coordinates[picked("co")], s = r.stations[picked("st")];
@@ -962,6 +1167,14 @@ async function init(){
   setTheme(theme || (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   bindSideControls();
   document.addEventListener("click", e => { onClick(e).catch(() => {}); });
+  document.addEventListener("keydown", e => {
+    if (ui.view !== "karte" || !["ArrowLeft", "ArrowRight"].includes(e.key) || e.defaultPrevented
+        || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || qs("#dlg").open
+        || e.target.closest?.("input, textarea, select") || e.target.isContentEditable) return;
+    e.preventDefault();
+    e.stopPropagation();
+    moveMap(e.key === "ArrowLeft" ? -1 : 1);
+  }, true);
   document.addEventListener("change", e => { if (e.target.dataset && e.target.dataset.act === "land"){ ui.land = e.target.value; render(); } });
   document.addEventListener("change", e => {
     if (e.target.id === "evTpl" && e.target.value !== ""){ const t = VORLAGEN[+e.target.value]; ui.editEvent = { name: `SchulBrücke ${t[0]} 2027`, place: t[1], arrivalDate: t[2], departureDate: t[3] }; ui.resolve = null; render(); }

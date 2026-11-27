@@ -47,7 +47,7 @@ async function call(action, params = {}) {
 
 // ---------- Werkzeuge ----------
 const str = (description) => ({ type: 'string', description });
-const EVENT = str('ID der Schulwoche (aus list_events), z. B. ev-schulbruecke-luebeck-2027');
+const EVENT = str('ID der Projektwoche (aus list_events), z. B. ev-schulbruecke-luebeck-2027');
 const GROUP = str('ID der Gruppe (aus list_groups oder compare_event)');
 const OPTION = str('ID der Reiseoption (aus search_connections oder compare_event → parts[].option)');
 const OFFLINE = { type: 'boolean', description: 'true = nichts im Netz anfragen, nur den Zwischenspeicher verwenden' };
@@ -55,12 +55,12 @@ const PRICE_RULE = 'Jeder Preis in der Antwort trägt source (Quelle), at (Abfra
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 const TOOLS = [
-	{ name: 'list_events', writes: false, description: 'Listet alle Schulwochen mit Zielort, Zeitraum, Anzahl Schulen und Personen. Erster Schritt, um die ID einer Schulwoche zu finden. Ändert nichts.', inputSchema: obj({}) },
+	{ name: 'list_events', writes: false, description: 'Listet alle Projektwochen mit Zielort, Zeitraum, Anzahl Schulen und Personen. Erster Schritt, um die ID einer Projektwoche zu finden. Ändert nichts.', inputSchema: obj({}) },
 	{
 		name: 'upsert_event', writes: true,
-		description: 'Legt eine Schulwoche an oder ändert sie. Neu: name, place, arrivalDate, departureDate angeben. Ohne lat/lon sucht das Werkzeug den Zielort selbst und übernimmt den ersten Treffer samt Bahnhof und Flughäfen (zur Auswahl vorher resolve_place aufrufen). Ändern: id und nur die geänderten Felder. Gibt die gespeicherte Schulwoche zurück.',
+		description: 'Legt eine Projektwoche an oder ändert sie. Neu: name, place, arrivalDate, departureDate angeben. Ohne lat/lon sucht das Werkzeug den Zielort selbst und übernimmt den ersten Treffer samt Bahnhof und Flughäfen (zur Auswahl vorher resolve_place aufrufen). Ändern: id und nur die geänderten Felder. Gibt die gespeicherte Projektwoche zurück.',
 		inputSchema: obj({
-			id: str('nur beim Ändern: ID der Schulwoche'), name: str('Name, z. B. „SchulBrücke Lübeck 2027“'), place: str('Zielort'),
+			id: str('nur beim Ändern: ID der Projektwoche'), name: str('Name, z. B. „SchulBrücke Lübeck 2027“'), place: str('Zielort'),
 			lat: { type: 'number' }, lon: { type: 'number' },
 			station: { type: ['object', 'null'], description: 'Zielbahnhof {name, id, lat, lon} aus resolve_place, oder null', properties: { name: { type: 'string' }, id: { type: 'string' }, lat: { type: 'number' }, lon: { type: 'number' } } },
 			airports: { type: 'array', items: { type: 'string' }, description: 'Zielflughäfen als IATA-Kürzel, z. B. ["HAM"]' },
@@ -70,10 +70,10 @@ const TOOLS = [
 	},
 	{
 		name: 'import_groups', writes: true,
-		description: 'Liest Schulen und Gruppen einer Schulwoche aus einer CSV- oder Excel-Datei (path) oder aus CSV-Text (csv). Feste Spalten: schule; ort; land (zweistellig); schueler; begleitungen; altersgruppen; zusatztag (0/1); optional lat; lon. Keine Namen von Personen. Fehlerhafte Zeilen brechen den Import nicht ab: Die Antwort nennt imported, created, updated und errors[{line, message}]. Erneuter Import derselben Schule aktualisiert die Gruppe.',
+		description: 'Liest Schulen und Gruppen einer Projektwoche aus einer CSV- oder Excel-Datei (path) oder aus CSV-Text (csv). Feste Spalten: schule; ort; land (zweistellig); schueler; begleitungen; altersgruppen; zusatztag (0/1); optional lat; lon. Keine Namen von Personen. Fehlerhafte Zeilen brechen den Import nicht ab: Die Antwort nennt imported, created, updated und errors[{line, message}]. Erneuter Import derselben Schule aktualisiert die Gruppe.',
 		inputSchema: obj({ event: EVENT, path: str('Pfad zu einer .csv- oder .xlsx-Datei auf diesem Rechner'), csv: str('CSV-Text statt einer Datei') }, ['event'])
 	},
-	{ name: 'list_groups', writes: false, description: 'Listet die Gruppen einer Schulwoche mit Schule, Personenzahl, Budget, Anzahl gespeicherter Optionen je Richtung und Verkehrsmittel, Hinweisen (notes) und den noch offenen Schritten (open). Benutzen, um zu sehen, was für welche Schule noch fehlt. Ändert nichts.', inputSchema: obj({ event: EVENT }, ['event']) },
+	{ name: 'list_groups', writes: false, description: 'Listet die Gruppen einer Projektwoche mit Schule, Personenzahl, Budget, Anzahl gespeicherter Optionen je Richtung und Verkehrsmittel, Hinweisen (notes) und den noch offenen Schritten (open). Benutzen, um zu sehen, was für welche Schule noch fehlt. Ändert nichts.', inputSchema: obj({ event: EVENT }, ['event']) },
 	{
 		name: 'resolve_place', writes: false,
 		description: 'Löst einen Ort auf: Vorschläge für Koordinaten, Bahnhöfe (mit id) und die nächsten Flughäfen. Entweder school (ID der Schule) oder text (+ country) angeben. Speichert nichts an der Schule; das Ergebnis dient als Vorlage für confirm_place oder upsert_event. notes nennt Gründe, wenn die Ortssuche nichts liefert (z. B. Quelle aus).',
@@ -88,7 +88,7 @@ const TOOLS = [
 			airports: { type: 'array', items: { type: 'string' }, description: 'IATA-Kürzel; ohne Angabe die drei nächsten' }
 		}, ['school', 'lat', 'lon'])
 	},
-	{ name: 'compute_budget', writes: true, description: 'Berechnet das Erasmus-Budget (Luftlinie, Entfernungsband, Pauschale × Personen, grün und nicht grün) für eine Gruppe (group) oder alle Gruppen einer Schulwoche (event). Meldet eine Warnung, wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt. Braucht aufgelöste Koordinaten der Schule.', inputSchema: obj({ event: EVENT, group: GROUP }) },
+	{ name: 'compute_budget', writes: true, description: 'Berechnet das Erasmus-Budget (Luftlinie, Entfernungsband, Pauschale × Personen, Green Travel und Non-Green Travel) für eine Gruppe (group) oder alle Gruppen einer Projektwoche (event). Meldet eine Warnung, wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt. Braucht aufgelöste Koordinaten der Schule.', inputSchema: obj({ event: EVENT, group: GROUP }) },
 	{
 		name: 'search_connections', writes: true,
 		description: 'Sucht Verbindungen für eine Gruppe und speichert je Richtung und Verkehrsmittel die besten drei (nach Dauer und Umstiegen), jede mit Preisschätzung und Buchungslink. Ohne dir/mode: beide Richtungen und alle Verkehrsmittel. Bahn und Fernbus kommen aus Transitous; Flug ist in Stufe 1 eine Abschätzung und wird nur geprüft, wenn die Bahn länger braucht als die Schwelle. Liegt der Reisetag außerhalb des Fahrplans, wird mit einem Ersatztag gerechnet (substitute: true). Fällt die Quelle aus, bleibt Bestehendes erhalten und results[].message nennt den Grund. ' + PRICE_RULE,
@@ -104,14 +104,14 @@ const TOOLS = [
 		description: 'Trägt einen Preis von Hand an einer Option ein oder überschreibt ihn (Status manuell, Quelle „Handeingabe“, Zeit jetzt). Entweder total (für die ganze Gruppe) oder perPerson angeben; remove: true löscht den Handpreis. Ein Handpreis hat im Vergleich Vorrang vor Schätzung und Anbieterpreis.',
 		inputSchema: obj({ option: OPTION, total: { type: 'number', description: 'Betrag gesamt in Euro' }, perPerson: { type: 'number', description: 'Betrag pro Person in Euro' }, note: str('woher der Preis stammt (keine Namen von Personen)'), link: str('Buchungslink (https)'), remove: { type: 'boolean' } }, ['option'])
 	},
-	{ name: 'compare_event', writes: false, description: 'Liefert die Vergleichsliste einer Schulwoche: eine Zeile je Schule mit Bahn, Fernbus und Flug nebeneinander (Dauer, Umstiege, Preis für Hin- und Rückreise zusammen), Erasmus-Budget, Differenz Budget minus günstigste Option und Ampel (gruen = Budget deckt Bahn, gelb = deckt nur eine Alternative, rot = deckt nichts, offen = Daten fehlen), dazu die Summen. Ändert nichts. ' + PRICE_RULE, inputSchema: obj({ event: EVENT }, ['event']) },
+	{ name: 'compare_event', writes: false, description: 'Liefert die Vergleichsliste einer Projektwoche: eine Zeile je Schule mit Bahn, Fernbus und Flug nebeneinander (Dauer, Umstiege, Preis für Hin- und Rückreise zusammen), Erasmus-Budget, Differenz Budget minus günstigste Option und Ampel (gruen = Budget deckt Bahn, gelb = deckt nur eine Alternative, rot = deckt nichts, offen = Daten fehlen), dazu die Summen. Ändert nichts. ' + PRICE_RULE, inputSchema: obj({ event: EVENT }, ['event']) },
 	{ name: 'select_option', writes: true, description: 'Markiert eine Option als Vorschlag für ihre Gruppe und Richtung (je Richtung genau eine; die bisherige Auswahl wird aufgehoben). selected: false hebt die Auswahl auf. Der Vorschlag wird im Vergleich und im Reisevorschlag verwendet.', inputSchema: obj({ option: OPTION, selected: { type: 'boolean' } }, ['option']) },
 	{ name: 'render_proposal', writes: false, description: 'Erzeugt aus der Textvorlage den Entwurf eines Reisevorschlags für eine Gruppe: Verbindung, Umstiege, Preis mit Stand und Status, Buchungslink, Budget. Nur Text zum Weiterbearbeiten – nichts wird gespeichert oder versendet. Ändert nichts.', inputSchema: obj({ group: GROUP }, ['group']) },
-	{ name: 'export_event', writes: false, description: 'Schreibt die Vergleichsliste einer Schulwoche als Excel-Datei auf diesen Rechner und gibt Pfad und Zeilenzahl zurück. Ohne path landet die Datei im aktuellen Ordner. Ändert keine Daten des Toolkits.', inputSchema: obj({ event: EVENT, path: str('Zielpfad der .xlsx-Datei') }, ['event']) },
+	{ name: 'export_event', writes: false, description: 'Schreibt die Vergleichsliste einer Projektwoche als Excel-Datei auf diesen Rechner und gibt Pfad und Zeilenzahl zurück. Ohne path landet die Datei im aktuellen Ordner. Ändert keine Daten des Toolkits.', inputSchema: obj({ event: EVENT, path: str('Zielpfad der .xlsx-Datei') }, ['event']) },
 	{ name: 'provider_status', writes: false, description: 'Zeigt alle Quellen: an oder aus (mit Grund), Abfragelimit und Verbrauch heute, letzter Fehler, ob eine Quelle blockiert hat, dazu die Einstellungen (Gültigkeit des Zwischenspeichers, Flugschwelle). Benutzen, wenn Verbindungen oder Preise fehlen. Ändert nichts.', inputSchema: obj({}) },
 	{
 		name: 'run_event', writes: true,
-		description: 'Sammelauftrag für eine Schulwoche: Budget, Verbindungen (Bahn, Fernbus, Flug-Abschätzung, beide Richtungen) und Preisschätzung für alle Gruppen. Meldet den Fortschritt je Gruppe, bricht bei Ausfall einer Quelle nicht ab (Grund steht im jeweiligen Schritt) und lässt sich fortsetzen: Bei Abbruch nennt die Antwort after; mit diesem Wert erneut aufrufen. Wiederholte Läufe nutzen den Zwischenspeicher. ' + PRICE_RULE,
+		description: 'Sammelauftrag für eine Projektwoche: Budget, Verbindungen (Bahn, Fernbus, Flug-Abschätzung, beide Richtungen) und Preisschätzung für alle Gruppen. Meldet den Fortschritt je Gruppe, bricht bei Ausfall einer Quelle nicht ab (Grund steht im jeweiligen Schritt) und lässt sich fortsetzen: Bei Abbruch nennt die Antwort after; mit diesem Wert erneut aufrufen. Wiederholte Läufe nutzen den Zwischenspeicher. ' + PRICE_RULE,
 		inputSchema: obj({ event: EVENT, after: str('Fortsetzen hinter dieser Gruppe (Wert aus einer früheren Antwort)'), offline: OFFLINE }, ['event'])
 	}
 ];

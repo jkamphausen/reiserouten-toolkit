@@ -57,14 +57,14 @@ const persons = (g: Group) => g.students + g.adults;
 
 // ---------- Budget (F2–F5) ----------
 async function budgetFor(db: Db, env: Env, g: Group): Promise<{ group: string; ok: boolean; message: string }> {
-	const s = await db.get<School>('school', g.school, 'Schule'), e = await db.get<Event>('event', g.event, 'Schulwoche');
+	const s = await db.get<School>('school', g.school, 'Schule'), e = await db.get<Event>('event', g.event, 'Projektwoche');
 	if (s.lat == null || s.lon == null) return { group: g.id, ok: false, message: `${s.name}: Ort ist noch nicht in Koordinaten aufgelöst.` };
 	const b = budget(haversine({ lat: s.lat, lon: s.lon }, e), persons(g), e.programYear, env.now().toISOString());
 	// gleiche Werte → alter Stand bleibt (Wiederholbarkeit)
 	if (g.budget && JSON.stringify({ ...g.budget, at: '' }) === JSON.stringify({ ...b, at: '' })) b.at = g.budget.at;
 	g.budget = b;
 	await db.save('group', g);
-	return { group: g.id, ok: true, message: `${s.name}: ${b.km.toLocaleString('de-DE')} km, ${b.green} € grün / ${b.nonGreen} € nicht grün${b.warning ? '. ' + b.warning : ''}` };
+	return { group: g.id, ok: true, message: `${s.name}: ${b.km.toLocaleString('de-DE')} km, ${b.green.toLocaleString('de-DE')} € Green Travel / ${b.nonGreen.toLocaleString('de-DE')} € Non-Green Travel${b.warning ? '. ' + b.warning : ''}` };
 }
 
 // ---------- Ortssuche: Vorschläge für Koordinaten, Bahnhöfe und Flughäfen ----------
@@ -106,7 +106,7 @@ async function autoPlace(db: Db, env: Env, s: School): Promise<{ ok: boolean; me
 const localDay = (iso: string, tz?: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz || EINST.zeitzone_ziel }).format(new Date(iso));
 
 async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise<{ dir: Dir; mode: Mode; ok: boolean; options: number; message: string }> {
-	const s = await db.get<School>('school', g.school, 'Schule'), e = await db.get<Event>('event', g.event, 'Schulwoche');
+	const s = await db.get<School>('school', g.school, 'Schule'), e = await db.get<Event>('event', g.event, 'Projektwoche');
 	const noteKey = `${dir}.${mode}`, n = persons(g), now = env.now().toISOString();
 	const done = async (ok: boolean, options: number, message: string, note: string | null) => {
 		if (note) g.notes[noteKey] = note; else delete g.notes[noteKey];
@@ -232,7 +232,7 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 
 // ---------- Werkzeuge ----------
 export interface Tool { min: Role; writes: boolean; run: (env: Env, p: P) => Promise<unknown> }
-const eventOf = (db: Db, p: P) => db.get<Event>('event', p.event, 'Schulwoche');
+const eventOf = (db: Db, p: P) => db.get<Event>('event', p.event, 'Projektwoche');
 const groupsOf = async (db: Db, e: Event) => (await db.all<Group>('group')).filter((g) => g.event === e.id).sort((a, b) => a.id.localeCompare(b.id));
 
 export const TOOLS: Record<string, Tool> = {
@@ -374,7 +374,7 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), o = await db.get<Option>('option', p.option, 'Option');
 			const src = p.source == null ? 'schaetzung' : S(p.source, 'source', 40);
 			if (src === 'manuell') throw new Fail('Handpreise trägt set_manual_price ein.');
-			const g = await db.get<Group>('group', o.group, 'Gruppe'), s = await db.get<School>('school', o.school, 'Schule'), e = await db.get<Event>('event', o.event, 'Schulwoche');
+			const g = await db.get<Group>('group', o.group, 'Gruppe'), s = await db.get<School>('school', o.school, 'Schule'), e = await db.get<Event>('event', o.event, 'Projektwoche');
 			let price: Price;
 			if (src === 'schaetzung') {
 				price = estimatePrice(o.mode, haversine({ lat: s.lat!, lon: s.lon! }, e), s.country, persons(g), env.now().toISOString(), o.links[0]?.url);
@@ -433,7 +433,7 @@ export const TOOLS: Record<string, Tool> = {
 		min: 'viewer', writes: false,
 		run: async (env, p) => {
 			const db = await open(env), g = await db.get<Group>('group', p.group, 'Gruppe');
-			return { group: g.id, draft: true, text: proposal(await db.get<Event>('event', g.event, 'Schulwoche'), await db.get<School>('school', g.school, 'Schule'), g, await db.all<Option>('option')) };
+			return { group: g.id, draft: true, text: proposal(await db.get<Event>('event', g.event, 'Projektwoche'), await db.get<School>('school', g.school, 'Schule'), g, await db.all<Option>('option')) };
 		}
 	},
 

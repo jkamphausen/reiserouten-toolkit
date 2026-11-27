@@ -4,7 +4,7 @@
 	"private": true,
 	"type": "module",
 	"license": "MIT",
-	"description": "Anreise aller Schulen einer SchulBrücke-Schulwoche durchrechnen: Verbindungen, Vergleichspreise, Erasmus-Budget.",
+	"description": "Anreise aller Schulen einer SchulBrücke-Projektwoche durchrechnen: Verbindungen, Vergleichspreise, Erasmus-Budget.",
 	"engines": { "node": ">=22.18" },
 	"scripts": {
 		"test": "node --test tests/*.test.mjs",
