@@ -455,7 +455,7 @@ function render(){
   const v = qs("#view");
   qs("#sideBody").innerHTML = sideHtml();
   if (!HOST || HOST.status() !== "in"){ v.innerHTML = `<section class="panel"><div class="empty"><strong>Das Reiserouten-Toolkit braucht die Toolkits-Shell mit Anmeldung.</strong><span>Verbindungen, Zwischenspeicher und Protokoll liegen auf dem Server. Öffne es in der Shell unter <code>/reise</code> und melde dich an.</span></div></section>`; return; }
-  if (map && ui.view !== "karte"){ map.remove(); map = null; }
+  if (map){ map.remove(); map = null; } // vor dem Ersetzen der Ansicht, sonst laufen Leaflet-Animationen ins Leere
   v.innerHTML = ({ wochen: viewWochen, woche: viewWoche, schule: viewSchule, karte: viewKarte, quellen: viewQuellen })[ui.view]();
   if (ui.view === "karte") mountMap();
 }
@@ -766,7 +766,7 @@ async function mountMap(){
   try { await loadLeaflet(); } catch (err){ el.innerHTML = `<div class="empty"><span>${esc(err.message)} (kein Netz?).</span></div>`; return; }
   if (!qs("#map") || qs("#map") !== el) return;
   if (map){ map.remove(); map = null; }
-  map = L.map(el).setView([e.lat, e.lon], 5);
+  map = L.map(el, { zoomAnimation: false, fadeAnimation: false, markerZoomAnimation: false }).setView([e.lat, e.lon], 5); // ohne Animationen: sie laufen ins Leere, wenn die Ansicht wechselt
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 18, attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a>-Mitwirkende' }).addTo(map);
   const COLOR = { gruen:"#2f9e5b", gelb:"#d9a400", rot:"#d0433a", offen:"#8a8a8a" }, pts = [[e.lat, e.lon]];
   L.circleMarker([e.lat, e.lon], { radius: 9, color:"#141414", fillColor:"#e8b54a", fillOpacity: 1, weight: 2 }).addTo(map).bindTooltip(esc(e.place), { permanent: true, direction:"top" });
@@ -777,7 +777,7 @@ async function mountMap(){
     L.circleMarker(p, { radius: 7, color:"#141414", weight: 1, fillColor: COLOR[r.light], fillOpacity: 1 }).addTo(map)
       .bindTooltip(esc(`${r.school.name} · ${r.school.place} · ${r.lightText}`)).on("click", () => go("schule", r.group));
   }
-  if (pts.length > 1) map.fitBounds(pts, { padding: [30, 30] });
+  if (pts.length > 1) map.fitBounds(pts, { padding: [30, 30], animate: false });
 }
 
 async function loadStatus(){
