@@ -52,3 +52,10 @@ test('Wochenliste hat eine Zeile pro Woche, Budgetaktion und Hinweis zur KI', ()
  assert.match(html, /table\.list\.weeks td\s*\{[^}]*vertical-align\s*:\s*middle/);
  assert.ok(html.includes('Die Berechnung nutzt keine KI'));
 });
+
+test('Quellenansicht nennt die KI-Recherche und den Schalter in der Shell', () => {
+ const start = html.indexOf('function viewQuellen');
+ const view = html.slice(start, html.indexOf('\nfunction ', start + 10));
+ assert.ok(view.includes('KI-Recherche (Shell)'));
+ assert.ok(view.includes('Schalter in der Shell'));
+});

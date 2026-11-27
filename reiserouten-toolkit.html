@@ -820,13 +820,17 @@ async function loadKiInfo(){
   catch { ui.kiInfo = null; }
 }
 
+const dollars = cents => (cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
+
+function kiModelName({ settings, providers }){
+  return providers?.flatMap(p => p.models).find(m => m.id === settings.model)?.name ?? settings.model;
+}
+
 function kiInfoLine(){
   if (!ui.kiInfo) return "";
-  const { settings, providers, usage } = ui.kiInfo;
+  const { settings, usage } = ui.kiInfo;
   if (!settings.enabled) return `<p class="src">KI-Recherche ist in der Shell ausgeschaltet (Startseite → KI-Anbindung).</p>`;
-  const model = providers?.flatMap(p => p.models).find(m => m.id === settings.model)?.name ?? settings.model;
-  const dollars = cents => (cents / 100).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " $";
-  return `<p class="src">KI-Recherche an · ${esc(model)} · diesen Monat ${esc(dollars(usage.monthCents))} von
+  return `<p class="src">KI-Recherche an · ${esc(kiModelName(ui.kiInfo))} · diesen Monat ${esc(dollars(usage.monthCents))} von
     ${esc(dollars(settings.monthLimitCents))}</p>`;
 }
 
@@ -1026,12 +1030,21 @@ function moveMap(step){
 }
 
 async function loadStatus(){
-  try { [ui.status, ui.log] = await Promise.all([HOST.run("provider_status"), HOST.run("log", { limit: 100 })]); if (ui.view === "quellen") render(); } catch (e){ toast(e.message); }
+  try {
+    [ui.status, ui.log] = await Promise.all([HOST.run("provider_status"), HOST.run("log", { limit: 100 }), loadKiInfo()]);
+    if (ui.view === "quellen") render();
+  } catch (e){ toast(e.message); }
 }
 function viewQuellen(){
   const s = ui.status;
   if (!s) return `<section class="panel"><div class="empty"><span>Lade Quellen …</span></div></section>`;
   const owner = HOST.who() && HOST.who().role === "owner";
+  const ki = ui.kiInfo;
+  const kiState = !ki ? mark("unbekannt", "KI-Status nicht verfügbar")
+    : ki.settings.enabled ? `<span class="tag abgefragt">an</span><div class="src">${esc(kiModelName(ki))}</div>`
+    : `<span class="tag warn">aus</span>`;
+  const kiLimits = ki ? `${esc(dollars(ki.usage.dayCents))} / ${esc(dollars(ki.settings.dayLimitCents))}
+    <div class="src">Monat ${esc(dollars(ki.usage.monthCents))} / ${esc(dollars(ki.settings.monthLimitCents))}</div>` : "–";
   return `<section class="panel stack"><div class="vhead"><div><h1>Quellen</h1><p class="muted">Jede Quelle ist ein eigenes Modul mit Ausschalter und Abfragelimit. Blockiert eine Quelle, schaltet sich ihr Modul ab.</p></div><button class="btn" data-act="reload">Aktualisieren</button></div>
     ${s.contactSet ? "" : `<p class="note warn">Die Kontaktadresse für den User-Agent fehlt (REISE_CONTACT in supabase/functions/.env). Ohne sie fragt Transitous-Modul nichts an.</p>`}
     <div class="scroll"><table class="list"><thead><tr><th>Quelle</th><th>Stufe</th><th>Liefert</th><th>Stand</th><th>Limit heute</th><th>Letzter Fehler</th><th></th></tr></thead><tbody>
@@ -1039,6 +1052,17 @@ function viewQuellen(){
       <td>${p.off ? `<span class="tag warn">aus</span><div class="src">${esc(p.off)}</div>` : `<span class="tag abgefragt">an</span>`}</td>
       <td class="num">${p.limit ? `${p.limit.usedToday} / ${p.limit.perDay}<div class="src">mind. ${p.limit.minIntervalMs} ms Abstand</div>` : "–"}</td><td class="small">${esc(p.lastError || "–")}</td>
       <td>${p.module && owner ? `<button class="btn small" data-act="provider" data-id="${esc(p.id)}" data-on="${p.enabled ? "0" : "1"}">${p.enabled ? "Ausschalten" : "Einschalten"}</button>` : ""}</td></tr>`).join("")}
+    ${typeof HOST.ki === "function" ? `<tr>
+      <td><strong>KI-Recherche (Shell)</strong>
+        <div class="src">Feste Abfrage je Schule über die KI-Anbindung der Shell.
+          Läuft nur auf Knopfdruck in der Schulansicht, nie bei „Alles berechnen“.</div></td>
+      <td>–</td>
+      <td class="small">Preisspanne je Verbindung aus einer Websuche (Status „KI-Recherche“)</td>
+      <td>${kiState}</td>
+      <td class="num">${kiLimits}</td>
+      <td>–</td>
+      <td class="src">Schalter in der Shell: Startseite → KI-Anbindung</td>
+    </tr>` : ""}
     </tbody></table></div>
     <p class="src">Einstellungen (config/quellen.json): Verbindungen gelten ${s.settings.verbindungen_gueltig_tage} Tage, Preise ${s.settings.preise_gueltig_stunden} Stunden · Flüge ab ${s.settings.flug_ab_bahn_stunden} h Bahnreisezeit · ${s.settings.optionen_je_richtung} Verbindungen je Richtung · Pauschalen für ${esc(s.programYears.join(", "))}</p>
   </section>
