@@ -4,7 +4,7 @@
  *
  * Keine KI: Auswahl, Sortierung, Schätzung und Texte folgen den Regeln in config/*.json.
  */
-import { bestPrice, Fail, validate, type AnyDoc, type Env, type Event, type Group, type Kind, type Leg, type Option, type Price, type School } from './modell.ts';
+import { bestPrice, Fail, validate, type AnyDoc, type Env, type Event, type Group, type Kind, type Leg, type Option, type Price, type School, type Station } from './modell.ts';
 import { ask, bookingLinks, estimatePrice, geocodeUrl, isRailStop, offReason, planUrl, Q, reduceGeocode, reducePlan, sourcePrice, SourceError, type Itinerary } from './quellen.ts';
 import { addDays, airport, budget, DIRS, EINST, ERASMUS, flightMinutes, hash, haversine, isDate, isTime, MODES, nearestAirports, slug, travelDate, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
@@ -67,6 +67,41 @@ async function budgetFor(db: Db, env: Env, g: Group): Promise<{ group: string; o
 	return { group: g.id, ok: true, message: `${s.name}: ${b.km.toLocaleString('de-DE')} km, ${b.green} € grün / ${b.nonGreen} € nicht grün${b.warning ? '. ' + b.warning : ''}` };
 }
 
+// ---------- Ortssuche: Vorschläge für Koordinaten, Bahnhöfe und Flughäfen ----------
+async function lookup(env: Env, text: string, country: string, sch: School | null) {
+	const notes: string[] = [], ttl = EINST.verbindungen_gueltig_tage * 86400000;
+	const q = async (type: 'STOP' | 'PLACE,ADDRESS') => {
+		try {
+			const r = await ask(env, 'transitous', `Ort ${text} (${type})`, geocodeUrl(text, type), ttl, reduceGeocode);
+			if (r.note) notes.push(r.note);
+			const inCountry = r.data.filter((x) => !country || x.country === country);
+			return inCountry.length ? inCountry : r.data;
+		} catch (err) { if (!(err instanceof SourceError)) throw err; notes.push(err.message); return []; }
+	};
+	const stops = await q('STOP'), places = await q('PLACE,ADDRESS');
+	const rail = stops.filter(isRailStop), stations = (rail.length ? rail : stops).slice(0, 6).map((x) => ({ name: x.name, id: x.id, lat: x.lat, lon: x.lon, area: x.area, country: x.country }));
+	const coordinates = [
+		...(sch?.lat != null ? [{ name: `${sch.place} (bisher gespeichert)`, lat: sch.lat, lon: sch.lon!, area: '', country: sch.country }] : []),
+		...places.slice(0, 4).map((x) => ({ name: x.name, lat: x.lat, lon: x.lon, area: x.area, country: x.country })),
+		...stations.slice(0, 1).map((x) => ({ name: `${x.name} (Bahnhof als Ortsmitte)`, lat: x.lat, lon: x.lon, area: x.area, country: x.country }))
+	];
+	const at = coordinates[0];
+	return {
+		query: { text, country }, coordinates, stations, airports: at ? nearestAirports(at, 3).map((a) => ({ iata: a.iata, name: a.name, km: a.km })) : [],
+		notes, source: Q.transitous.nachweis, at: env.now().toISOString(), confirmed: sch?.confirmed ?? null
+	};
+}
+/** Erster Treffer im angegebenen Land. Die Schule bleibt unbestätigt, damit die Oberfläche „Ort bestätigen“ zeigt. */
+async function autoPlace(db: Db, env: Env, s: School): Promise<{ ok: boolean; message: string }> {
+	const r = await lookup(env, s.place, s.country, null), c = r.coordinates.find((x) => x.country === s.country);
+	if (!c) return { ok: false, message: `${s.name}: „${s.place}“ (${s.country}) nicht gefunden${r.notes.length ? ' – ' + r.notes[0] : ''}. Bitte den Ort von Hand zuordnen.` };
+	const st = r.stations.find((x) => x.country === s.country && haversine(x, c) < 30);
+	s.lat = c.lat; s.lon = c.lon; s.station = st ? { name: st.name, id: st.id, lat: st.lat, lon: st.lon } : null;
+	s.airports = nearestAirports(c, 2).map((a) => a.iata);
+	await db.save('school', s);
+	return { ok: true, message: `${s.name}: automatisch zugeordnet – ${c.name}${st ? ', ' + st.name : ''}. Bitte prüfen.` };
+}
+
 // ---------- Verbindungen (F6–F8), Flug-Abschätzung, Schätzpreis (F12), Links, Gruppenhinweis (F15) ----------
 const localDay = (iso: string, tz?: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz || EINST.zeitzone_ziel }).format(new Date(iso));
 
@@ -78,7 +113,7 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 		await db.save('group', g);
 		return { dir, mode, ok, options, message };
 	};
-	if (!s.confirmed || s.lat == null || s.lon == null) return done(false, 0, `${s.name}: Ort und Startbahnhof sind noch nicht bestätigt.`, 'Ort nicht bestätigt');
+	if (s.lat == null || s.lon == null) return done(false, 0, `${s.name}: Der Ort ist noch nicht zugeordnet.`, 'Ort nicht zugeordnet');
 	const km = haversine({ lat: s.lat, lon: s.lon }, e);
 	const requested = dir === 'hin' ? e.arrivalDate : e.departureDate;
 	const old = (await db.all<Option>('option')).filter((o) => o.group === g.id && o.dir === dir && o.mode === mode);
@@ -208,11 +243,18 @@ export const TOOLS: Record<string, Tool> = {
 			const id = p.id == null ? `ev-${slug(S(p.name, 'name', 120))}` : S(p.id, 'id', 120);
 			const old = (await db.all<Event>('event')).find((e) => e.id === id);
 			const v = <K extends keyof Event>(k: K, dflt?: Event[K]): Event[K] => (p[k] !== undefined ? (p[k] as Event[K]) : old ? old[k] : (dflt as Event[K]));
-			const lat = v('lat'), lon = v('lon');
-			if (typeof lat !== 'number' || typeof lon !== 'number') throw new Fail('Zielkoordinaten fehlen. Erst resolve_place für den Zielort aufrufen und lat/lon übergeben.');
+			let lat = v('lat'), lon = v('lon'), found: Station | null | undefined;
+			// Ohne Koordinaten – oder wenn nur der Ort geändert wurde – sucht das Werkzeug den Ort selbst (erster Treffer).
+			if (p.lat === undefined && (typeof lat !== 'number' || (old && p.place !== undefined && p.place !== old.place))) {
+				const r = await lookup(env, S(v('place'), 'place', 120), '', null), c = r.coordinates[0];
+				if (!c) throw new Fail(`Zielort „${v('place')}“ nicht gefunden${r.notes.length ? ' – ' + r.notes[0] : ''}. Anderen Namen versuchen oder lat/lon angeben.`);
+				const st = r.stations.find((x) => haversine(x, c) < 30);
+				lat = c.lat; lon = c.lon; found = st ? { name: st.name, id: st.id, lat: st.lat, lon: st.lon } : null;
+			}
+			if (typeof lat !== 'number' || typeof lon !== 'number') throw new Fail('Zielkoordinaten fehlen.');
 			const arrivalDate = v('arrivalDate');
 			const e: Event = {
-				id, name: v('name'), place: v('place'), lat, lon, station: v('station', null), airports: v('airports', nearestAirports({ lat, lon }, 2).filter((a) => a.large).map((a) => a.iata)),
+				id, name: v('name'), place: v('place'), lat, lon, station: p.station == null && found !== undefined ? found : v('station', null), airports: found !== undefined && p.airports === undefined ? nearestAirports({ lat, lon }, 2).filter((a) => a.large).map((a) => a.iata) : v('airports', nearestAirports({ lat, lon }, 2).filter((a) => a.large).map((a) => a.iata)),
 				arrivalDate, departureDate: v('departureDate'), latestArrival: v('latestArrival', '18:00'), earliestDeparture: v('earliestDeparture', '09:00'),
 				programYear: v('programYear', isDate(arrivalDate) ? +arrivalDate.slice(0, 4) : 0), flightFromHours: v('flightFromHours', EINST.flug_ab_bahn_stunden), tz: v('tz', EINST.zeitzone_ziel)
 			};
@@ -271,28 +313,7 @@ export const TOOLS: Record<string, Tool> = {
 		run: async (env, p) => {
 			const db = await open(env);
 			const sch = p.school == null ? null : await db.get<School>('school', p.school, 'Schule');
-			const text = sch ? `${sch.place}` : S(p.text, 'text', 120), country = sch ? sch.country : p.country == null ? '' : S(p.country, 'country', 2).toUpperCase();
-			const notes: string[] = [], ttl = EINST.verbindungen_gueltig_tage * 86400000;
-			const q = async (type: 'STOP' | 'PLACE,ADDRESS') => {
-				try {
-					const r = await ask(env, 'transitous', `Ort ${text} (${type})`, geocodeUrl(text, type), ttl, reduceGeocode);
-					if (r.note) notes.push(r.note);
-					const inCountry = r.data.filter((x) => !country || x.country === country);
-					return inCountry.length ? inCountry : r.data;
-				} catch (err) { if (!(err instanceof SourceError)) throw err; notes.push(err.message); return []; }
-			};
-			const stops = await q('STOP'), places = await q('PLACE,ADDRESS');
-			const rail = stops.filter(isRailStop), stations = (rail.length ? rail : stops).slice(0, 6).map((x) => ({ name: x.name, id: x.id, lat: x.lat, lon: x.lon, area: x.area, country: x.country }));
-			const coordinates = [
-				...(sch?.lat != null ? [{ name: `${sch.place} (bisher gespeichert)`, lat: sch.lat, lon: sch.lon!, area: '', country: sch.country }] : []),
-				...places.slice(0, 4).map((x) => ({ name: x.name, lat: x.lat, lon: x.lon, area: x.area, country: x.country })),
-				...stations.slice(0, 1).map((x) => ({ name: `${x.name} (Bahnhof als Ortsmitte)`, lat: x.lat, lon: x.lon, area: x.area, country: x.country }))
-			];
-			const at = coordinates[0];
-			return {
-				query: { text, country }, coordinates, stations, airports: at ? nearestAirports(at, 3).map((a) => ({ iata: a.iata, name: a.name, km: a.km })) : [],
-				notes, source: Q.transitous.nachweis, at: env.now().toISOString(), confirmed: sch?.confirmed ?? null
-			};
+			return lookup(env, sch ? sch.place : S(p.text, 'text', 120), sch ? sch.country : p.country == null ? '' : S(p.country, 'country', 2).toUpperCase(), sch);
 		}
 	},
 
@@ -445,6 +466,8 @@ export const TOOLS: Record<string, Tool> = {
 				// lässt sich fortsetzen: Nach Ablauf der Zeit meldet der Auftrag, hinter welcher Gruppe es weitergeht.
 				if (Date.now() - t0 > limit) { next = groups[i - 1]?.id ?? ''; break; }
 				const g = groups[i], steps: { step: string; ok: boolean; message: string }[] = [];
+				const s = await db.get<School>('school', g.school, 'Schule');
+				if (s.lat == null) { const r = await autoPlace(db, env, s); steps.push({ step: 'ort', ...r }); }
 				const b = await budgetFor(db, env, g);
 				steps.push({ step: 'budget', ok: b.ok, message: b.message });
 				for (const d of DIRS) for (const m of MODES) { const r = await search(db, env, g, d, m); steps.push({ step: `${d}.${m}`, ok: r.ok, message: r.message }); }

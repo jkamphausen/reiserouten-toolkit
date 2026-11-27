@@ -146,11 +146,12 @@ test('Ablauf vom Import bis zum Excel-Export, zweiter Lauf ohne Netz, Ausfall ei
 	const groups = await run(env, 'list_groups', { event: EV });
 	assert.ok(groups[0].open.includes('Ort und Startbahnhof bestätigen'));
 
-	// ohne bestätigten Ort: begründeter Status statt Abbruch
+	// ohne auffindbaren Ort: begründeter Status statt Abbruch
 	let r = await run(env, 'run_event', { event: EV });
 	assert.equal(r.done, true);
-	assert.ok(r.progress.every((g) => !g.ok && /nicht/.test(g.steps[0].message)));
-	assert.equal(t.calls.length, 0);
+	// die Ortssuche läuft selbst los (je Schule Haltestellen und Orte), findet in den Aufzeichnungen aber nichts
+	assert.ok(r.progress.every((g) => !g.ok && g.steps[0].step === 'ort' && /nicht gefunden/.test(g.steps[0].message)));
+	assert.equal(t.calls.length, 14);
 
 	for (const g of groups) {
 		const key = Object.keys(WHERE).find((k) => g.school.id.includes(k));
@@ -247,4 +248,22 @@ test('run_event lässt sich fortsetzen', async () => {
 		assert.equal(seen.length, 7, 'keine Gruppe doppelt');
 		assert.ok(rounds > 2);
 	} finally { Date.now = real; }
+});
+
+test('Orte werden ohne Handeingabe zugeordnet: Schulwoche beim Speichern, Schulen beim Sammellauf', async () => {
+	const hits = { STOP: [{ type: 'STOP', name: 'Budapest-Keleti', id: 'hu_keleti', lat: 47.5, lon: 19.08, country: 'HU', modes: ['RAIL'] }], 'PLACE,ADDRESS': [{ type: 'PLACE', name: 'Budapest', lat: 47.4979, lon: 19.0402, country: 'HU' }] };
+	const fetch = async (url) => { const u = new URL(url); return new Response(JSON.stringify(u.pathname.endsWith('/geocode') ? (u.searchParams.get('text') === 'Budapest' ? hits[u.searchParams.get('type')] : []) : { itineraries: [] }), { status: 200, headers: { 'content-type': 'application/json' } }); };
+	const { env } = makeEnv({ fetch });
+	const e = await run(env, 'upsert_event', { name: 'Woche', place: 'Budapest', arrivalDate: '2027-01-21', departureDate: '2027-01-29' });
+	assert.deepEqual([e.lat, e.lon, e.station.name, e.airports[0]], [47.4979, 19.0402, 'Budapest-Keleti', 'BUD']);
+	await assert.rejects(run(env, 'upsert_event', { name: 'Nirgendwo', place: 'Xyz', arrivalDate: '2027-01-21', departureDate: '2027-01-29' }), /nicht gefunden/);
+	// Ort geändert, keine Koordinaten mitgegeben → neu suchen statt alte behalten
+	await assert.rejects(run(env, 'upsert_event', { id: e.id, place: 'Xyz' }), /nicht gefunden/);
+
+	await run(env, 'import_groups', { event: e.id, csv: 'schule;ort;land;schueler;begleitungen\nA;Budapest;HU;6;1\nB;Budapest;PL;6;1' });
+	const r = await run(env, 'run_event', { event: e.id });
+	const [a, b] = r.progress.map((g) => g.steps[0]);
+	assert.deepEqual([a.step, a.ok, b.step, b.ok], ['ort', true, 'ort', false], 'falsches Land wird nicht geraten');
+	const s = (await run(env, 'list_groups', { event: e.id })).find((g) => g.school.name === 'A').school;
+	assert.deepEqual([s.lat, s.station.name, s.confirmed], [47.4979, 'Budapest-Keleti', false], 'bleibt als ungeprüft markiert');
 });

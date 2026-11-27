@@ -58,7 +58,7 @@ const TOOLS = [
 	{ name: 'list_events', writes: false, description: 'Listet alle Schulwochen mit Zielort, Zeitraum, Anzahl Schulen und Personen. Erster Schritt, um die ID einer Schulwoche zu finden. Ändert nichts.', inputSchema: obj({}) },
 	{
 		name: 'upsert_event', writes: true,
-		description: 'Legt eine Schulwoche an oder ändert sie. Neu: name, place, lat, lon, arrivalDate, departureDate angeben (Koordinaten vorher mit resolve_place ermitteln). Ändern: id und nur die geänderten Felder. Gibt die gespeicherte Schulwoche zurück.',
+		description: 'Legt eine Schulwoche an oder ändert sie. Neu: name, place, arrivalDate, departureDate angeben. Ohne lat/lon sucht das Werkzeug den Zielort selbst und übernimmt den ersten Treffer samt Bahnhof und Flughäfen (zur Auswahl vorher resolve_place aufrufen). Ändern: id und nur die geänderten Felder. Gibt die gespeicherte Schulwoche zurück.',
 		inputSchema: obj({
 			id: str('nur beim Ändern: ID der Schulwoche'), name: str('Name, z. B. „SchulBrücke Lübeck 2027“'), place: str('Zielort'),
 			lat: { type: 'number' }, lon: { type: 'number' },
@@ -81,7 +81,7 @@ const TOOLS = [
 	},
 	{
 		name: 'confirm_place', writes: true,
-		description: 'Schreibt die Zuordnung einer Schule fest: Koordinaten, Startbahnhof und Flughäfen. Erst danach werden Verbindungen gesucht. Berechnet dabei das Budget der Gruppen dieser Schule neu. Werte aus resolve_place übernehmen und vorher vom Menschen bestätigen lassen.',
+		description: 'Schreibt die Zuordnung einer Schule fest: Koordinaten, Startbahnhof und Flughäfen. Berechnet dabei das Budget der Gruppen dieser Schule neu. Werte aus resolve_place übernehmen und vorher vom Menschen bestätigen lassen.',
 		inputSchema: obj({
 			school: str('ID der Schule'), lat: { type: 'number' }, lon: { type: 'number' },
 			station: { type: ['object', 'null'], description: 'Startbahnhof {name, id, lat, lon} aus resolve_place, oder null für „ab Ortsmitte“', properties: { name: { type: 'string' }, id: { type: 'string' }, lat: { type: 'number' }, lon: { type: 'number' } } },
