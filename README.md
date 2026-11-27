@@ -1,0 +1,210 @@
+# Reiserouten-Toolkit SchulBrücke (Prototyp)
+
+Rechnet für eine Schulwoche die Anreise aller Schulen durch: Verbindungen, Vergleichspreise für Bahn,
+Fernbus und Flug nebeneinander, daneben das Erasmus-Budget. Ein Probierwerkzeug, kein Produkt.
+
+## Grundsätze
+
+1. **Keine KI im Toolkit.** Auswahl, Sortierung, Schätzung und Texte entstehen aus festen Regeln und Vorlagen (`config/*.json`).
+2. **Jeder Arbeitsschritt ist ein MCP-Werkzeug** – und geht genauso über die Oberfläche. Beide rufen dieselbe Stelle auf.
+3. **Jeder Betrag trägt Quelle, Abfragezeit und Status.** Ein Preis ohne diese drei Angaben wird nicht gespeichert (`modell.ts`).
+4. **Nicht gebaut:** Buchen, Bezahlen, Reservieren, Versand von Nachrichten, Speicherung von Namen oder anderen personenbezogenen Daten.
+5. **Kein Umgehen von Bot-Schutz.** Weist eine Quelle Abfragen ab (403, 429, Sperrseite), schaltet sich ihr Modul ab und meldet das.
+
+## Aufbau
+
+Das Toolkit ist Teil der Toolkits-Shell (`unified-toolkits`) und nutzt deren Supabase.
+
+| Teil | Wo | Aufgabe |
+| --- | --- | --- |
+| Oberfläche | `reiserouten-toolkit.html` | eine Datei wie die anderen Toolkits; in der Shell unter `/reise` |
+| Edge Function | `supabase/functions/reise/` | prüft Login, Rolle und Eingaben; einziger Weg zu Daten und Quellen |
+| Logik | `supabase/functions/_shared/reise/` | `rechnen` (Luftlinie, Budget, Schätzung), `tabelle` (CSV, Excel), `modell` (Prüfregeln), `quellen` (Module), `werkzeuge` (Arbeitsschritte), `vergleich` (Ampel, Export, Vorschlag) |
+| Konfiguration | `supabase/functions/_shared/reise/config/` | Pauschalen je Programmjahr, Preisregeln, Quellen und Einstellungen, Textvorlage, Flughäfen |
+| Datenbank | `supabase/migrations/` | Zwischenspeicher, Quellenstatus, Protokoll |
+| MCP-Server | `mcp/server.mjs` | meldet sich als Nutzer an und ruft die Edge Function auf (stdio) |
+| Tests | `tests/` | ohne Netz und ohne Datenbank; Anbieter nur gegen Aufzeichnungen |
+
+Schulwochen, Schulen, Gruppen und Optionen sind Dokumente des Toolkits `reise` (Arten `event`, `school`,
+`group`, `option`; Preise liegen an der Option). Der Browser liest sie über den Reactor der Shell und
+bekommt Änderungen live. Geschrieben wird nie direkt: Jede Änderung ist ein Arbeitsschritt der Function,
+die jedes Objekt prüft. Anbieterabfragen laufen nur auf dem Server, weil sich User-Agent, Abfragelimit,
+Zwischenspeicher und Protokoll nur dort an einer Stelle durchsetzen lassen.
+
+## Installation und Start
+
+Voraussetzung: Die Toolkits-Shell liegt neben diesem Ordner (`../unified-toolkits`) und läuft mit Supabase
+(siehe deren README). Node ab 22.18.
+
+```sh
+# 1. Toolkit, Edge Function und Migration in die Shell übernehmen
+cd ../unified-toolkits
+npm run sync
+supabase migration up            # einmal je neuer Migration
+
+# 2. Kontaktadresse für Transitous eintragen (Pflicht laut https://transitous.org/api/)
+cp ../reiserouten-toolkit/supabase/functions/.env.example supabase/functions/.env
+#    REISE_CONTACT=… setzen, dann Supabase neu starten:
+supabase stop && npm run db:start
+
+# 3. Shell starten und /reise öffnen
+npm run start
+```
+
+Ohne `REISE_CONTACT` bleibt das Transitous-Modul aus: Budget, Schätzungen, Handpreise, Vergleich und Export
+gehen, Verbindungen und Ortssuche nicht. Die Oberfläche zeigt den Grund unter „Quellen“.
+
+Nach Änderungen an der Function genügt `npm run sync`; lädt die lokale Edge Runtime den neuen Stand nicht
+von selbst, hilft `docker restart supabase_edge_runtime_unified-toolkits`.
+
+### Ablauf in der Oberfläche
+
+1. Schulwoche anlegen (Zielort suchen oder Koordinaten eintragen).
+2. Schulen importieren (CSV oder Excel).
+3. Je Schule: „Ort auflösen und bestätigen“ – Koordinaten, Startbahnhof, Flughäfen. Danach ist die Zuordnung fest.
+4. „Alles berechnen“. Der Lauf zeigt je Gruppe, was gelang und was nicht.
+5. In der Schule: Vorschlag wählen, Preis von Hand eintragen, Reisevorschlag als Entwurf öffnen.
+6. Vergleich als Excel, Karte.
+
+### Importdatei
+
+Feste Spalten, Kopfzeile Pflicht, Trennzeichen `;` oder `,`:
+
+```
+schule;ort;land;schueler;begleitungen;altersgruppen;zusatztag;lat;lon
+```
+
+`land` zweistellig (PL, FR …), `zusatztag` 0 oder 1, `lat`/`lon` optional. Fehlerhafte Zeilen werden einzeln
+gemeldet, der Rest wird übernommen. Beispiel mit erfundenen Schulen aus sieben Ländern: `beispiel/schulen.csv`.
+Bitte keine Namen von Personen eintragen – dafür gibt es keine Felder.
+
+## MCP-Server in Claude einbinden
+
+```sh
+npm install
+cp mcp/.env.example mcp/.env     # Adresse, anon-Schlüssel, Nutzer und Passwort eintragen
+```
+
+Claude Code:
+
+```sh
+claude mcp add reiserouten -- node /voller/pfad/reiserouten-toolkit/mcp/server.mjs
+```
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "reiserouten": { "command": "node", "args": ["/voller/pfad/reiserouten-toolkit/mcp/server.mjs"] } } }
+```
+
+Der Server braucht einen Nutzer der Toolkits mit Schreibrecht. Er hat keine eigenen Rechte: Alles, was er
+tut, prüft die Edge Function wie bei jedem anderen Nutzer.
+
+| Werkzeug | Zweck | Ändert Daten |
+| --- | --- | --- |
+| `list_events` | Schulwochen auflisten | nein |
+| `upsert_event` | Schulwoche anlegen oder ändern | ja |
+| `import_groups` | Schulen und Gruppen aus CSV oder Excel einlesen | ja |
+| `list_groups` | Gruppen einer Schulwoche mit Stand der Berechnung | nein |
+| `resolve_place` | Ort in Koordinaten, Bahnhöfe und Flughäfen auflösen | nein |
+| `confirm_place` | Zuordnung für eine Schule festschreiben | ja |
+| `compute_budget` | Erasmus-Budget für eine Gruppe oder die ganze Schulwoche | ja |
+| `search_connections` | Verbindungen für Gruppe, Richtung und Verkehrsmittel suchen | ja |
+| `fetch_prices` | Preise für eine Option bei einer Quelle abrufen | ja |
+| `set_manual_price` | Preis von Hand eintragen | ja |
+| `compare_event` | Vergleichsliste einer Schulwoche liefern | nein |
+| `select_option` | Option als Vorschlag markieren | ja |
+| `render_proposal` | Reisevorschlag für eine Schule als Text erzeugen | nein |
+| `export_event` | Vergleichsliste als Excel schreiben | nein |
+| `provider_status` | Quellen, Limits, letzter Fehler, an oder aus | nein |
+| `run_event` | Sammelauftrag: Budget, Verbindungen und Preise für alle Gruppen | ja |
+
+Antworten sind JSON. Der Fehler einer Quelle bricht nichts ab: Der Grund steht im jeweiligen Schritt und an
+der Gruppe. `run_event` meldet den Fortschritt je Gruppe und lässt sich mit `after` fortsetzen.
+
+## Datenquellen
+
+| Quelle | Stufe | Liefert | Stand |
+| --- | --- | --- | --- |
+| Transitous (MOTIS, `/api/v6/plan`, `/api/v1/geocode`) | 1 | Bahn- und Fernbusverbindungen, Ortssuche | an, sobald `REISE_CONTACT` gesetzt ist |
+| Eigene Berechnung | 1 | Luftlinie, Budget, Preisschätzung, Flug-Abschätzung | an |
+| Buchungslinks | 1 | Sprung in die Suche von bahn.de, Flix, Google Flights | an |
+| Handeingabe | 1 | Preise von Hand | an |
+| RegioJet, SNCF Open Data, Google Flights über SerpApi, Flix-Websuche | 2 | – | nur vorbereitet, aus |
+| DB-Einzelpreise (db-vendo-client), MÁV, ÖBB | 3 | – | nur vorbereitet, aus, inoffiziell |
+
+**Transitous:** User-Agent `reiserouten-toolkit/<Version> (<Kontakt>)`, höchstens eine Anfrage je 1,1 s,
+höchstens 400 Anfragen am Tag (Grenze von Transitous für Routenanfragen: 720), Hinweis auf
+[transitous.org/sources](https://transitous.org/sources/) und OpenStreetMap in der Oberfläche. Transitous
+verlangt quelloffenen, nicht kommerziellen Einsatz – deshalb liegt dieses Toolkit in einem eigenen,
+veröffentlichbaren Repository. Transitous liefert keine Preise.
+
+**Zwischenspeicher:** Jede Antwort wird mit Zeitstempel abgelegt (gekürzt um Geometrien und Zwischenhalte).
+Verbindungen gelten 7 Tage, Preise 24 Stunden (`config/quellen.json`). Ohne Netz oder bei abgeschalteter
+Quelle gilt der gespeicherte Stand, auch abgelaufen; das steht dann an der Option. Gleiche Eingaben und
+gleicher Zwischenspeicher ergeben dieselbe Vergleichsliste.
+
+**Protokoll:** Jede Anbieterabfrage steht mit Zeit, Quelle, Auftrag und Ergebnis oder Fehler unter „Quellen“.
+
+Neue Quellen (Stufe 2 und 3) bekommen einen Eintrag in `config/quellen.json` und ihr Modul in `quellen.ts`.
+Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
+
+## Regeln
+
+- **Luftlinie:** Haversine zwischen Ort der Schule und Zielort.
+- **Erasmus-Budget:** Personen × Pauschale des Entfernungsbands, grün und nicht grün getrennt, Begleitungen
+  zählen mit. Werte in `config/erasmus_2027.json`, geprüft am 27.11.2026 gegen den Programme Guide 2027
+  (Version 1 vom 18.11.2026, Abschnitt Youth exchanges). Ein neues Jahr ist eine neue Datei.
+- **Bandwarnung:** wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt.
+- **Verbindungen:** Hinreise mit Ankunft bis zur spätesten Ankunft, Rückreise mit Abfahrt ab der frühesten
+  Abfahrt. Gespeichert werden je Richtung und Verkehrsmittel die besten drei nach Dauer plus 30 Minuten je Umstieg.
+- **Ersatztag:** Liegt der Reisetag mehr als 21 Tage voraus, wird mit dem nächsten gleichen Wochentag ab
+  heute in 7 Tagen gerechnet und die Option gekennzeichnet. Buchungslinks zeigen auf den echten Reisetag.
+- **Zusatztag:** Ohne Zusatztag stehen Verbindungen hinten, die vor dem Anreisetag abfahren oder nach dem
+  Abreisetag ankommen; mit Zusatztag zählen sie gleich.
+- **Flug:** wird geprüft, wenn die beste Bahnverbindung mindestens 12 Stunden braucht (je Schulwoche
+  einstellbar) oder die Bahnsuche nichts fand. In Stufe 1 ist der Flug eine Abschätzung ohne Flugplandaten
+  (`config/preisregeln.json` → `flugdauer`) und so gekennzeichnet.
+- **Preisschätzung:** je Option immer vorhanden, nach `config/preisregeln.json` (Entfernung, Land, Verkehrsmittel).
+- **Welcher Preis gilt:** Handeingabe vor Anbieterpreis vor Schätzung.
+- **Vergleich:** je Verkehrsmittel Hin- und Rückreise zusammen. Budget grün gilt für Bahn und Fernbus, nicht
+  grün für den Flug. Differenz = Budget minus günstigste Option.
+- **Ampel:** grün = Budget deckt die Bahn, gelb = deckt nur Fernbus oder Flug, rot = deckt nichts, grau = Daten fehlen.
+- **DB-Gruppentarif:** ab 6 Personen Hinweis mit Link zur Gruppenseite von bahn.de, kein Live-Preis.
+
+## Annahmen
+
+- Läuft lokal, in der Toolkits-Shell mit lokalem Supabase.
+- Daten kommen per CSV oder Excel, keine Anbindung an andere Systeme.
+- Probelauf: SchulBrücke Lübeck, 19.–25.09.2027, Zielort Travemünde-Priwall (Knopf „Probelauf einsetzen“; Koordinaten prüfen).
+- Erasmus-Pauschalen nach Programmleitfaden 2027.
+- Flüge ab 12 Stunden Bahnreisezeit, je Schulwoche einstellbar.
+- Zusätzlicher Reisetag je Gruppe einstellbar.
+
+## Abweichungen vom Auftrag
+
+- TypeScript und Supabase statt Python und SQLite, weil das Toolkit in den bestehenden Stack gehört.
+- Fernbus erscheint schon in Stufe 1 mit echten Verbindungen (Transitous enthält FlixBus-Fahrpläne).
+- Keine eigene Tabelle für Läufe: `run_event` setzt über `after` und den Zwischenspeicher fort.
+- Orte werden über die Ortssuche von Transitous aufgelöst; Flughäfen kommen aus einer beigelegten Liste
+  (OurAirports, gemeinfrei) und werden per Luftlinie zugeordnet.
+
+## Bekannte Grenzen
+
+- September 2027 liegt außerhalb der Fahrpläne: Der Probelauf rechnet mit Ersatztagen.
+- Die Flix-Suche lässt sich nur mit Datum und Personenzahl vorbelegen; Start und Ziel sind dort zu wählen
+  (Flix verlangt eigene Stadt-Kennungen). bahn.de nimmt online höchstens 5 Reisende an.
+- Wer in der Shell Schreibrecht hat, kann Reise-Dokumente über die allgemeine Function löschen, aber nicht
+  ändern oder anlegen.
+
+## Tests
+
+```sh
+npm test                                 # hier: Rechnen, Import, Zwischenspeicher, Sperre, ganzer Ablauf – ohne Netz
+cd ../unified-toolkits && npm run test:api   # Server: Anmeldung, Rechte, Prüfungen
+```
+
+## Lizenz
+
+MIT, siehe `LICENSE`. Flughafenliste: OurAirports (gemeinfrei). Fahrplandaten zur Laufzeit: Transitous und
+seine Quellen; Karten- und Ortsdaten © OpenStreetMap-Mitwirkende.

@@ -42,9 +42,9 @@ Abfragelimit (1/s, Tageszähler), Zwischenspeicher und Protokoll an einer Stelle
 ```
 reiserouten-toolkit/            (eigenes Repo, veröffentlichbar)
   reiserouten-toolkit.html      Oberfläche
-  supabase/functions/reise/     index.ts (Aktionen), providers/ (base, transitous, links, manual)
-  supabase/functions/_shared/reise/   geo, budget, estimate, compare, proposal, importer, export, config/*.json
-  supabase/migrations/          Tabellen cache, provider_log, provider_state, runs
+  supabase/functions/reise/     index.ts (Login, Rolle, Speicher)
+  supabase/functions/_shared/reise/   rechnen, tabelle, modell, quellen, werkzeuge, vergleich, config/*.json
+  supabase/migrations/          Tabellen cache, provider_log, provider_state
   mcp/                          MCP-Server (Node), .env.example
   beispiel/schulen.csv          erfundene Schulen aus mindestens vier Ländern
   tests/                        Haversine, Bänder, Budget, Schätzung, Zwischenspeicher; Anbieter nur gegen Aufzeichnungen
@@ -59,7 +59,8 @@ unified-toolkits/               übernimmt per `npm run sync` HTML, Function und
 - `group`: Schule, Schulwoche, Schüler:innen, Begleitungen, Altersgruppen, Zusatztag, Luftlinie, Band, Budget grün / nicht grün, Grenzwarnung
 - `option`: Gruppe, Richtung, Verkehrsmittel, Abfahrt, Ankunft, Dauer, Umstiege, Teilstrecken, Anbieter, gewählt, Ersatztag,
   `prices[]`: gesamt, pro Person, Quelle, Abfragezeit, Status, Buchungslink
-- Tabellen: `reise_cache` (Quelle, Schlüssel, Antwort, Zeit), `reise_provider_log`, `reise_provider_state`, `reise_runs`
+- Tabellen: `reise_cache` (Quelle, Schlüssel, Antwort, Zeit), `reise_provider_log`, `reise_provider_state`
+  (`reise_runs` entfällt: `run_event` setzt über `after` und den Zwischenspeicher fort)
 
 Preisstatus: `schaetzung`, `abgefragt`, `hochgerechnet`, `manuell`, `nicht_veroeffentlicht`, `nicht_verfuegbar`.
 
