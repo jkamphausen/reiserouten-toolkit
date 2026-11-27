@@ -143,7 +143,7 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 			const id = `op-${hash([g.id, dir, mode, from.iata, to.iata].join('|'))}`;
 			fresh.push({
 				...base, id, dep: null, arr: null, minutes: m.total, transfers: 0, legs, agencies: [], rank: 1, date: requested, substitute: false, needsExtraDay: false, estimated: true,
-				source: { name: 'Eigene Berechnung (Abschätzung ohne Flugplandaten)', at: now }, prices: [], links: bookingLinks({ mode, dir, legs, dep: null, requestedDate: requested, date: requested }, n, null, { from: from.iata, to: to.iata })
+				source: { name: 'Eigene Berechnung (Abschätzung ohne Flugplandaten)', at: now }, prices: [], links: bookingLinks({ mode, dir, legs, dep: null, requestedDate: requested, date: requested }, g, null, { from: from.iata, to: to.iata })
 			});
 		}
 		message = fresh.length ? `Flug ${fresh[0].legs[1].line} abgeschätzt` : `Flug: ${note}`;
@@ -191,7 +191,7 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 				source: { name: Q.transitous.name, at, ...(stale ? { note: stale } : {}) }, prices: [], links: []
 			};
 			const home = { name: s.station?.name || s.place, lat: sp.lat, lon: sp.lon }, venue = { name: e.place, lat: e.lat, lon: e.lon };
-			o.links = bookingLinks(o, n, dir === 'hin' ? { from: home, to: venue } : { from: venue, to: home }, null);
+			o.links = bookingLinks(o, g, dir === 'hin' ? { from: home, to: venue } : { from: venue, to: home }, null);
 			if (mode === 'bahn' && n >= EINST.gruppentarif_ab_personen) o.hints = [{ text: `DB-Gruppentarif möglich (ab ${EINST.gruppentarif_ab_personen} Personen, kein Live-Preis)`, url: EINST.gruppentarif_link }];
 			fresh.push(o);
 		});

@@ -151,12 +151,15 @@ export interface End { name: string; lat: number; lon: number }
  *  - Flix übernimmt aus dem Link Datum und Personenzahl, Orte nur über eigene Stadt-Kennungen, die das
  *    Toolkit nicht hat. Start und Ziel sind dort von Hand zu wählen.
  */
-export function bookingLinks(o: Pick<Option, 'mode' | 'dir' | 'legs' | 'dep' | 'requestedDate' | 'date'>, persons: number, ends: { from: End; to: End } | null, airports: { from: string; to: string } | null): { label: string; url: string }[] {
+export function bookingLinks(o: Pick<Option, 'mode' | 'dir' | 'legs' | 'dep' | 'requestedDate' | 'date'>, party: { students: number; adults: number }, ends: { from: End; to: End } | null, airports: { from: string; to: string } | null): { label: string; url: string }[] {
+	const persons = party.students + party.adults;
 	const first = o.legs[0], t = local(o.dep, first?.fromTz, o.date);
 	const day = o.requestedDate, [y, m, d] = day.split('-');
 	if (o.mode === 'bahn' && ends) {
+		// Reisende in der Schreibweise von bahn.de: 13 = Erwachsene (27–64), 9 = Jugendliche (15–26), 16 = keine Ermäßigung
+		const r = [party.adults && `13:16:KLASSENLOS:${party.adults}`, party.students && `9:16:KLASSENLOS:${party.students}`].filter(Boolean).join(',');
 		const lid = (e: End) => encodeURIComponent(`A=2@O=${e.name}@X=${Math.round(e.lon * 1e6)}@Y=${Math.round(e.lat * 1e6)}@`);
-		return [{ label: 'bahn.de', url: `https://www.bahn.de/buchung/fahrplan/suche#sts=true&so=${encodeURIComponent(ends.from.name)}&zo=${encodeURIComponent(ends.to.name)}&soid=${lid(ends.from)}&zoid=${lid(ends.to)}&kl=2&r=13:16:KLASSENLOS:${Math.min(persons, 5)}&hd=${day}T${t.time}:00&hza=D&ar=false&s=true&d=false&hz=%5B%5D&fm=false&bp=false` }];
+		return [{ label: 'bahn.de', url: `https://www.bahn.de/buchung/fahrplan/suche#sts=true&so=${encodeURIComponent(ends.from.name)}&zo=${encodeURIComponent(ends.to.name)}&soid=${lid(ends.from)}&zoid=${lid(ends.to)}&kl=2&r=${r}&hd=${day}T${t.time}:00&hza=D&ar=false&s=true&d=false&hz=%5B%5D&fm=false&bp=false` }];
 	}
 	if (o.mode === 'fernbus') return [{ label: 'Flix (Orte dort wählen)', url: `https://shop.flixbus.de/search?${new URLSearchParams({ rideDate: `${d}.${m}.${y}`, adult: String(persons), _locale: 'de' })}` }];
 	if (!airports) return [];

@@ -189,7 +189,7 @@ test('Ablauf vom Import bis zum Excel-Export, zweiter Lauf ohne Netz, Ausfall ei
 	// F15
 	const bahn = opts.find((o) => o.group.includes('budapest') && o.mode === 'bahn' && o.rank === 1);
 	assert.match(bahn.hints[0].text, /DB-Gruppentarif möglich/);
-	assert.match(bahn.links[0].url, /^https:\/\/www\.bahn\.de\/buchung\/fahrplan\/suche#sts=true&so=Budapest%20Hbf&zo=Travem%C3%BCnde-Priwall&soid=A%3D2%40O%3DBudapest%20Hbf%40X%3D19040200%40Y%3D47497900%40&zoid=.*&r=13:16:KLASSENLOS:5&hd=2027-09-19T\d\d:\d\d:00&/);
+	assert.match(bahn.links[0].url, /^https:\/\/www\.bahn\.de\/buchung\/fahrplan\/suche#sts=true&so=Budapest%20Hbf&zo=Travem%C3%BCnde-Priwall&soid=A%3D2%40O%3DBudapest%20Hbf%40X%3D19040200%40Y%3D47497900%40&zoid=.*&r=13:16:KLASSENLOS:2,9:16:KLASSENLOS:7&hd=2027-09-19T\d\d:\d\d:00&/);
 	assert.match(opts.find((o) => o.mode === 'fernbus').links[0].url, /^https:\/\/shop\.flixbus\.de\/search\?rideDate=19\.09\.2027&adult=\d+/);
 	// Flug nur, wenn die Bahn länger als 12 h braucht
 	const flug = opts.filter((o) => o.mode === 'flug' && o.dir === 'hin');
