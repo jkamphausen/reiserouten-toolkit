@@ -20,7 +20,7 @@ import {
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
 import { compare, exportTable, fmtDate, MODE_NAME, proposal } from './vergleich.ts';
 
-import { belegAuswertung, belegDateiMedia, belegStatistik, dublette, loeschfrist, pruefeBelegpreis, rechneBelegpreis } from './belege.ts';
+import { belegAuswertung, belegDateiMedia, belegpreisVollstaendig, belegStatistik, dublette, findeSchule, findeZiel, loeschfrist, pruefeBelegpreis, rechneBelegpreis } from './belege.ts';
 
 import type { TarifPreis } from './tarif.ts';
 
@@ -398,10 +398,10 @@ async function tariffsForDirection(db: Db, env: Env, g: Group, school: School, e
 // ---------- Belege ----------
 const BELEG_LIMIT = 1000;
 const PREIS_LIMIT = 2000;
-const BELEG_FELDER = ['bezeichnung', 'typ', 'seiten', 'summe', 'waehrung', 'status'] as const;
+const BELEG_FELDER = ['bezeichnung', 'typ', 'seiten', 'summe', 'waehrung', 'status', 'abzug'] as const;
 const PREIS_FELDER = ('id beleg seite school event ziel dir mode von nach betrag waehrung kurs jugendliche erwachsene '
 	+ 'tarif gruppentarif buchungsdatum reisedatum herkunft felder geprueft notiz').split(' ');
-const BELEG_SPALTEN = ('schule ziel richtung verkehrsmittel von nach betrag waehrung jugendliche erwachsene tarif '
+const BELEG_SPALTEN = ('schule ort land ziel richtung verkehrsmittel von nach betrag waehrung jugendliche erwachsene tarif '
 	+ 'gruppentarif buchungsdatum reisedatum buchungsnummer seite').split(' ');
 const belegOf = (db: Db, id: unknown) => db.get<Beleg>('beleg', id, 'Beleg');
 const DATEI_ARTEN = ['pdf', 'bild', 'email', 'excel'] as const;
@@ -438,11 +438,83 @@ async function buchungHash(raw: unknown): Promise<string | null> {
 	return belegDateiHash(new TextEncoder().encode(nummer));
 }
 
+const SCHULE_OFFEN = 'Schule nicht zugeordnet';
+const ZIEL_OFFEN = 'Zielort nicht zugeordnet';
+
+function mitAktuellemZielhinweis(fare: Belegpreis): Belegpreis {
+	const alt = 'Projektwoche nicht zugeordnet';
+	if (!fare.hinweise.includes(alt)) return fare;
+	const hinweise = fare.hinweise.filter(hinweis => hinweis !== alt);
+	if (!fare.ziel && !hinweise.includes(ZIEL_OFFEN)) hinweise.push(ZIEL_OFFEN);
+	return { ...fare, hinweise };
+}
 function belegHinweise(fare: Belegpreis, beleg: Beleg, preise: readonly Belegpreis[]): string[] {
 	const hinweise = pruefeBelegpreis(fare, { beleg, alleDesBelegs: preise });
-	if (fare.herkunft === 'tabelle' && !fare.school) hinweise.push('Schule nicht zugeordnet');
-	if (fare.herkunft === 'tabelle' && !fare.event) hinweise.push('Projektwoche nicht zugeordnet');
+	if (!fare.school) hinweise.push(fare.hinweise.find(text => text.startsWith(`${SCHULE_OFFEN} (`)) ?? SCHULE_OFFEN);
+	if (!fare.ziel) hinweise.push(ZIEL_OFFEN);
 	return hinweise;
+}
+
+type Zuordnung = { schule?: string; ort?: string; land?: string; projekt?: string; anreisetag?: string };
+function zuordnungVon(p: P): Zuordnung | null {
+	if (p.zuordnung === undefined) return null;
+	const z = p.zuordnung as P;
+	const keys = ['schule', 'ort', 'land', 'projekt', 'anreisetag'] as const;
+	if (!z || typeof z !== 'object' || Array.isArray(z) || Object.keys(z).some(key => !keys.some(k => k === key))) {
+		throw new Fail('Zuordnungsmerkmale ungültig.');
+	}
+	const werte = (k: typeof keys[number]) => z[k] == null || z[k] === '' ? undefined : S(z[k], k, 120);
+	const land = werte('land')?.toUpperCase(), anreisetag = werte('anreisetag');
+	if (land && !/^[A-Z]{2}$/.test(land)) throw new Fail('Land braucht einen zweistelligen Ländercode.');
+	if (anreisetag && !belegDatum(anreisetag)) throw new Fail('Anreisetag ungültig.');
+	return { schule: werte('schule'), ort: werte('ort'), land, projekt: werte('projekt'), anreisetag };
+}
+
+async function weiseBelegpreisZu(db: Db, fare: Belegpreis, input: Partial<Belegpreis>, p: P, tabellenZiel?: string) {
+	const z = zuordnungVon(p);
+	if (p.personenOffen !== undefined && typeof p.personenOffen !== 'boolean') throw new Fail('personenOffen muss ein Schalter sein.');
+	const abzug = p.abzug == null ? null : N(p.abzug, 'Abzug der Teilnahmebeiträge', 0, 1e6);
+	const feld = (key: string, fundstelle: string, konfidenz: number) => {
+		if (fare.felder && typeof fare.felder === 'object' && !Array.isArray(fare.felder)) {
+			fare.felder = { ...fare.felder, [key]: { fundstelle: fundstelle.slice(0, 200), konfidenz } };
+		}
+	};
+	if (z && input.school === undefined && !fare.school) {
+		const match = findeSchule(await db.all<School>('school'), { id: z.schule, name: z.schule, ort: z.ort, land: z.land });
+		if (match.school) {
+			fare.school = match.school.id;
+			feld('school', match.grund, match.konfidenz);
+		} else {
+			fare.hinweise = [`${SCHULE_OFFEN} (${match.grund})`];
+		}
+	}
+	if (z && input.event === undefined && input.ziel === undefined && !fare.event && !fare.ziel) {
+		const match = findeZiel(await db.all<Event>('event'), {
+			projekt: z.projekt, ziel: tabellenZiel ?? fare.nach, anreisetag: z.anreisetag
+		});
+		if (match) {
+			fare.event = match.event;
+			fare.ziel = match.ziel;
+			feld('event', match.grund, match.konfidenz);
+		}
+	}
+	if (p.personenOffen !== true) return;
+	const gruppe = fare.school && fare.event
+		? (await db.all<Group>('group')).find(g => g.school === fare.school && g.event === fare.event) : null;
+	const beitrag = EINST.teilnahmebeitrag_eur;
+	const anzahl = abzug === null ? 0 : Math.round(abzug / beitrag);
+	if (gruppe) {
+		fare.jugendliche = gruppe.students;
+		fare.erwachsene = gruppe.adults;
+		feld('jugendliche', 'aus der Gruppe der Projektwoche', 0.6);
+		feld('erwachsene', 'aus der Gruppe der Projektwoche', 0.6);
+	} else if (abzug !== null && anzahl >= 1 && anzahl <= 60) {
+		fare.jugendliche = anzahl;
+		fare.erwachsene = 0;
+		const quelle = `aus Teilnahmebeiträgen (${abzug.toLocaleString('de-DE')} € ÷ ${beitrag.toLocaleString('de-DE')} €), Begleitungen nicht enthalten`;
+		feld('jugendliche', quelle, 0.5);
+		feld('erwachsene', quelle, 0.5);
+	}
 }
 
 async function aktualisiereBeleg(db: Db, beleg: Beleg, statusNeu = true) {
@@ -459,7 +531,7 @@ async function aktualisiereBeleg(db: Db, beleg: Beleg, statusNeu = true) {
 	}
 }
 
-async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf) {
+async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf, tabellenZiel?: string) {
 	const log = stufe(env, lauf, beleg);
 	let start = Date.now();
 	const input = p.fare as Partial<Belegpreis>;
@@ -481,14 +553,20 @@ async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: L
 		const manuellerKurs = input.kurs === undefined && gleicherKurs && old?.kursQuelle === 'von Hand' ? old.kurs : input.kurs;
 		const booking = p.bookingNumber === undefined ? old?.buchungHash ?? null : await buchungHash(p.bookingNumber);
 		fare = {
-			...defaults, ...old, ...input, beleg: beleg.id, kurs: manuellerKurs === undefined ? null : manuellerKurs,
+			...defaults, ...old, ...input, beleg: beleg.id,
+			school: input.school === undefined ? old?.school ?? null : input.school,
+			event: input.event === undefined ? old?.event ?? null : input.event,
+			ziel: input.ziel === undefined ? old?.ziel ?? null : input.ziel,
+			kurs: manuellerKurs === undefined ? null : manuellerKurs,
 			kursDatum: null, kursQuelle: null, buchungHash: booking, betragEur: null, proPersonEur: null,
-			km: null, vorlaufTage: null, hinweise: [], at: env.now().toISOString()
+			km: null, vorlaufTage: null, hinweise: input.school === undefined ? old?.hinweise ?? [] : [],
+			at: env.now().toISOString()
 		} as Belegpreis;
 		geprueft = fare.geprueft;
 		if (typeof geprueft !== 'boolean') throw new Fail('geprueft muss ein Schalter sein.');
 		if (geprueft && beleg.status === 'verworfen') throw new Fail('Der Beleg ist verworfen.');
 		fare.geprueft = false;
+		await weiseBelegpreisZu(db, fare, input, p, tabellenZiel);
 		const why = validate('belegpreis', fare);
 		if (why) throw new Fail(why);
 	} catch (err) {
@@ -591,7 +669,6 @@ async function importiereBelege(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf
 		throw new Fail('Höchstens 2000 Belegpreise je Arbeitsbereich.');
 	}
 	await log('Tabelle lesen', 'ok', `${table.length - 1} Tabellenzeilen`, start);
-	const schools = await db.all<School>('school'), events = await db.all<Event>('event');
 	const errors: { line: number; message: string }[] = [];
 	let created = 0;
 	for (let i = 1; i < table.length; i++) {
@@ -600,12 +677,10 @@ async function importiereBelege(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf
 		const v = (col: string) => (cells[cols.get(col)!] ?? '').trim();
 		let fare: Partial<Belegpreis>;
 		try {
-			const school = schools.find((s) => norm(s.name) === norm(v('schule')));
-			const event = events.find((e) => [norm(e.name), norm(e.place)].includes(norm(v('ziel'))));
 			const gruppentarif = norm(v('gruppentarif'));
 			if (!['', '1', '0', 'ja', 'nein', 'true', 'false'].includes(gruppentarif)) throw new Fail('Gruppentarif ungültig.');
 			fare = {
-				beleg: beleg.id, school: school?.id ?? null, event: event?.id ?? null,
+				beleg: beleg.id,
 				dir: oneOf(norm(v('richtung')), 'Richtung', [...DIRS, 'beide'] as const),
 				mode: oneOf(norm(v('verkehrsmittel')), 'Verkehrsmittel', BELEG_MODES),
 				von: v('von'), nach: v('nach'), betrag: tabellenZahl(v('betrag'), 'Betrag'),
@@ -624,7 +699,8 @@ async function importiereBelege(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf
 			continue;
 		}
 		try {
-			await speichereBelegpreis(db, env, beleg, { fare, bookingNumber: v('buchungsnummer') }, { ...lauf });
+			const zuordnung = { schule: v('schule'), ort: v('ort'), land: v('land') };
+			await speichereBelegpreis(db, env, beleg, { fare, bookingNumber: v('buchungsnummer'), zuordnung }, { ...lauf }, v('ziel'));
 			created++;
 		} catch (err) {
 			if (!(err instanceof Fail)) throw err;
@@ -758,8 +834,8 @@ export const TOOLS: Record<string, Tool> = {
 			}
 			if (!duplicate && belege.length >= BELEG_LIMIT) throw new Fail('Höchstens 1000 Belege je Arbeitsbereich.');
 			const datei = { media, bytes: bytes.length };
-			const beleg = duplicate ? { ...duplicate, art, datei } : {
-				id: `blg-${sha256}`, sha256, art, datei, typ: p.typ ?? 'unbekannt',
+			const beleg = duplicate ? { ...duplicate, art, datei, abzug: duplicate.abzug ?? null } : {
+				id: `blg-${sha256}`, sha256, art, datei, abzug: null, typ: p.typ ?? 'unbekannt',
 				bezeichnung: p.bezeichnung ?? `Beleg ${sha256.slice(0, 8)}`, seiten: p.seiten ?? null,
 				eingang: env.now().toISOString(), summe: p.summe ?? null, waehrung: p.waehrung ?? null, status: 'neu'
 			} as Beleg;
@@ -792,7 +868,7 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), old = await belegOf(db, p.beleg), run = await startRun(env, p.run);
 			const start = Date.now();
 			const changes = Object.fromEntries(BELEG_FELDER.filter((key) => p[key] !== undefined).map((key) => [key, p[key]]));
-			const beleg = { ...old, datei: old.datei ?? null, ...changes };
+			const beleg = { ...old, datei: old.datei ?? null, abzug: old.abzug ?? null, ...changes };
 			try {
 				await db.save('beleg', beleg);
 			} catch (err) {
@@ -864,30 +940,76 @@ export const TOOLS: Record<string, Tool> = {
 		min: 'viewer', writes: false,
 		run: async () => ({
 			csv: BELEG_SPALTEN.join(';') + '\n'
-				+ 'Beispielschule;Projektwoche;hin;bahn;Startort;Zielort;84,50;EUR;3;1;Sparpreis;nein;2026-11-20;2026-12-08;;1\n'
+				+ 'Beispielschule;Startort;DE;Zielort;hin;bahn;Startort;Zielort;84,50;EUR;3;1;Sparpreis;nein;2026-11-20;2026-12-08;;1\n'
 		})
 	},
 
 	receipts: {
 		min: 'viewer', writes: false,
 		run: async (env) => {
-			const db = await open(env), belege = await db.all<Beleg>('beleg'), preise = await db.all<Belegpreis>('belegpreis');
+			const db = await open(env), belege = await db.all<Beleg>('beleg');
+			const preise = (await db.all<Belegpreis>('belegpreis')).map(mitAktuellemZielhinweis);
 			const konfidenz = (f: Belegpreis) => Math.min(1, ...Object.values(f.felder).map((v) => v.konfidenz));
 			const pruefliste = preise.filter((f) => !f.geprueft).sort((a, b) =>
 				Number(b.hinweise.length > 0) - Number(a.hinweise.length > 0) || konfidenz(a) - konfidenz(b));
 			return {
-				belege: belege.map(beleg => ({ ...beleg, datei: beleg.datei ?? null })),
+				belege: belege.map(beleg => ({ ...beleg, datei: beleg.datei ?? null, abzug: beleg.abzug ?? null })),
 				preise, pruefliste: pruefliste.map((f) => f.id), limits: { bytes: BELEG_DATEIBYTES }
 			};
 		}
 	},
 
+	fares_accept: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const ids = p.fares;
+			if (ids !== undefined && (!Array.isArray(ids) || ids.length > PREIS_LIMIT
+				|| !ids.every(id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(id)))) {
+				throw new Fail('Ungültige Liste von Belegpreisen.');
+			}
+			const db = await open(env), run = await startRun(env);
+			const preise = (await db.all<Belegpreis>('belegpreis')).map(mitAktuellemZielhinweis);
+			const preisMap = new Map(preise.map(f => [f.id, f]));
+			const belegMap = new Map((await db.all<Beleg>('beleg')).map(b => [b.id, b]));
+			const skipped: { id: string; grund: string }[] = [];
+			const jeBeleg = new Map<Beleg, number>();
+			let accepted = 0;
+			for (const id of new Set<string>(ids ?? preise.filter(f => !f.geprueft).map(f => f.id))) {
+				const fare = preisMap.get(id), beleg = fare && belegMap.get(fare.beleg);
+				if (!fare || !beleg) {
+					skipped.push({ id, grund: 'Belegpreis nicht gefunden' });
+					continue;
+				}
+				if (!jeBeleg.has(beleg)) jeBeleg.set(beleg, 0);
+				const grund = fare.geprueft ? 'Bereits geprüft' : beleg.status === 'verworfen' ? 'Beleg verworfen'
+					: !belegpreisVollstaendig(fare) ? 'Pflichtangaben fehlen' : fare.hinweise.length ? 'Hinweise offen' : null;
+				if (grund) {
+					skipped.push({ id, grund });
+					continue;
+				}
+				await db.save('belegpreis', { ...fare, geprueft: true, at: env.now().toISOString() });
+				jeBeleg.set(beleg, jeBeleg.get(beleg)! + 1);
+				accepted++;
+			}
+			for (const [beleg, count] of jeBeleg) {
+				const start = Date.now();
+				if (count) await aktualisiereBeleg(db, beleg);
+				await stufe(env, { run }, beleg)('Sammelübernahme', count ? 'ok' : 'leer', `${count} Preise übernommen`, start);
+			}
+			return { accepted, skipped };
+		}
+	},
+
 	receipt_stats: {
 		min: 'viewer', writes: false,
-		run: async (env) => {
-			const db = await open(env), preise = await db.all<Belegpreis>('belegpreis');
-			return { ...belegAuswertung(preise, await db.all<School>('school')), anzahl: preise.length,
-				geprueft: preise.filter((f) => f.geprueft).length, stand: env.now().toISOString() };
+		run: async (env, p) => {
+			if (p.vorlaeufig !== undefined && typeof p.vorlaeufig !== 'boolean') throw new Fail('vorlaeufig muss ein Schalter sein.');
+			const vorlaeufig = p.vorlaeufig === true, db = await open(env);
+			const preise = await db.all<Belegpreis>('belegpreis');
+			const verworfen = new Set((await db.all<Beleg>('beleg')).filter(b => b.status === 'verworfen').map(b => b.id));
+			const aktiv = preise.filter(f => !verworfen.has(f.beleg));
+			return { ...belegAuswertung(aktiv, await db.all<School>('school'), vorlaeufig), anzahl: preise.length,
+				geprueft: aktiv.filter(f => f.geprueft).length, vorlaeufig, stand: env.now().toISOString() };
 		}
 	},
 

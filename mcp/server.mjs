@@ -108,7 +108,7 @@ const TOOLS = [
 		inputSchema: obj({ sha256: SHA256, art: BELEG_ART,
 			...BELEG_DATEN, run: RUN }, ['sha256', 'art']) },
 	{ name: 'receipt_update', writes: true, description: 'Ändert die Metadaten eines Belegs.',
-		inputSchema: obj({ beleg: BELEG, ...BELEG_DATEN, status: enumOf('neu', 'pruefen', 'fertig', 'verworfen'), run: RUN }, ['beleg']) },
+		inputSchema: obj({ beleg: BELEG, ...BELEG_DATEN, abzug: nullable('number'), status: enumOf('neu', 'pruefen', 'fertig', 'verworfen'), run: RUN }, ['beleg']) },
 	{ name: 'receipt_delete', writes: true, description: 'Löscht den Beleg, seine Originaldatei und Belegpreise.',
 		inputSchema: obj({ beleg: BELEG, run: RUN }, ['beleg']) },
 	{ name: 'fare_put', writes: true, description: 'Erfasst oder ändert die Preisfelder eines Belegs. Keine Personennamen übergeben. '
@@ -129,6 +129,11 @@ const TOOLS = [
 				}, ['fundstelle', 'konfidenz']) },
 				geprueft: { type: 'boolean' }, notiz: str('Kurze Notiz ohne Personennamen')
 			}),
+			zuordnung: obj({ schule: str('Schulkennung oder Schulname'), ort: str('Ort der Gruppe'),
+				land: str('Zweistelliger Ländercode'), projekt: str('Projektnummer oder Zielort'),
+				anreisetag: str('JJJJ-MM-TT') }),
+			personenOffen: { type: 'boolean', description: 'Personenzahlen aus der Gruppe oder dem Teilnahmebeitrag ermitteln' },
+			abzug: { type: 'number', description: 'Teilnahmebeiträge. Ändert den Reisepreis nicht.' },
 			bookingNumber: nullable('string'), allowDuplicate: { type: 'boolean' }, run: RUN
 		}, ['fare']) },
 	{ name: 'fare_delete', writes: true, description: 'Löscht einen Belegpreis.',
@@ -137,7 +142,10 @@ const TOOLS = [
 		inputSchema: obj({ beleg: BELEG, csv: str('CSV-Text'), xlsx: str('Excel-Tabelle als Base64'), run: RUN }, ['beleg']) },
 	{ name: 'receipt_template', writes: false, description: 'Liefert die CSV-Vorlage für den Belegpreis-Import.', inputSchema: obj({}) },
 	{ name: 'receipts', writes: false, description: 'Listet Belege, Belegpreise und die Prüfliste.', inputSchema: obj({}) },
-	{ name: 'receipt_stats', writes: false, description: 'Liefert die Auswertung geprüfter Belegpreise und den Stand.', inputSchema: obj({}) },
+	{ name: 'fares_accept', writes: true, description: 'Übernimmt vollständige ungeprüfte Belegpreise ohne Hinweise.',
+		inputSchema: obj({ fares: { type: 'array', items: FARE } }) },
+	{ name: 'receipt_stats', writes: false, description: 'Liefert die Belegpreisauswertung und den Stand.',
+		inputSchema: obj({ vorlaeufig: { type: 'boolean', description: 'Auch ungeprüfte vollständige Preise auswerten' } }) },
 	{ name: 'provider_status', writes: false, description: 'Listet Werkzeuge, ihren Status, Schalter, Verbrauch und Beispiele.',
 		inputSchema: obj({ event: EVENT }) },
 	{ name: 'set_provider', writes: true, description: 'Setzt den Schalter des Arbeitsbereichs oder der Projektwoche. null löscht den Schalter.',

@@ -180,7 +180,8 @@ test('Tabellenimport übernimmt gültige Zeilen, ordnet zu und verwirft die fehl
 	assert.equal(preise[0].felder.betrag.konfidenz, 1);
 	assert.equal(preise[1].school, null);
 	assert.match(preise[1].hinweise.join(' '), /Schule/);
-	assert.equal(pruefliste[0], preise[1].id);
+	// Beide Zeilen haben Hinweise. Die Namenszuordnung der ersten Zeile hat die niedrigere Konfidenz.
+	assert.deepEqual(pruefliste, preise.map(p => p.id));
 	assert.ok(!JSON.stringify(t.store.entries).includes('TAB-11'));
 	const { csv: vorlage } = await run(t.env, 'receipt_template');
 	assert.match(vorlage, /buchungsnummer/);
@@ -337,4 +338,150 @@ test('Belegimport kann CSV direkt aus dem privaten Speicher einlesen', async () 
 	assert.deepEqual(await run(env, 'receipt_import', { beleg:neu.id }), { created:1, errors:[] });
 	assert.equal((await run(env, 'receipts')).preise[0].betrag, 44);
 	assert.ok(!JSON.stringify(env.store.entries).includes(text));
+});
+
+test('Storage-Downloadfehler unterscheidet fehlende Datei anhand der exakten Suche', async () => {
+	const { stripTypeScriptTypes } = await import('node:module');
+	const { Fail, belegHash, BELEG_BUCKET } = await import('../supabase/functions/_shared/reise/modell.ts');
+	const edge = readFileSync(new URL('../supabase/functions/reise/index.ts', import.meta.url), 'utf8');
+	const source = edge.slice(edge.indexOf('function makeFiles('), edge.indexOf('Deno.serve('));
+	const ws = '00000000-0000-4000-8000-000000000001';
+	let result = { data: [] };
+	const db = { storage: { from: () => ({
+		download: async path => {
+			assert.equal(path, ws + '/' + hash);
+			return { error: { status:400, message:'Object not found' } };
+		},
+		list: async (prefix, options) => {
+			assert.equal(prefix, ws);
+			assert.deepEqual(options, { search:hash, limit:1 });
+			return result;
+		}
+	}) } };
+	const makeFiles = new Function('db', 'Fail', 'belegHash', 'BELEG_BUCKET',
+		stripTypeScriptTypes(source) + '\nreturn makeFiles;')(db, Fail, belegHash, BELEG_BUCKET);
+	const files = makeFiles(ws);
+	assert.equal(await files.read(hash), null);
+	result = { data: [{ name:hash }] };
+	await assert.rejects(files.read(hash), e => e.status === 502);
+	result = { error: { status:503 } };
+	await assert.rejects(files.read(hash), e => e.status === 502);
+});
+
+test('Schulzuordnung priorisiert Kennung und Ort, löst Mehrdeutigkeit nur bei eindeutigem Namen', async () => {
+	const { findeSchule, normOrt } = await logic();
+	const schools = [
+		{ id:'sc-1', name:'Schule A', place:'Łódź', country:'PL' },
+		{ id:'sc-2', name:'Schule A', place:'Kraków', country:'PL' }
+	];
+	assert.equal(normOrt('  ŁÓDŹ / Śródmieście  '), 'lodz srodmiescie');
+	assert.equal(findeSchule(schools, { ort:'Lodz', name:'Schule A' }).school.id, 'sc-1');
+	assert.equal(findeSchule(schools, { id:'sc-2', ort:'Lodz' }).konfidenz, 1);
+	assert.match(findeSchule(schools, { name:'Schule A' }).grund, /mehrdeutig/);
+	schools.push({ id:'sc-3', name:'Schule B', place:'Łódź', country:'PL' });
+	assert.equal(findeSchule(schools, { ort:'Lodz', land:'pl' }).school, null);
+	assert.equal(findeSchule(schools, { ort:'Lodz', name:'Schule B – PL' }).school.id, 'sc-3');
+	assert.equal(findeSchule(schools, { ort:'Krakow', land:'DE' }).school, null);
+	assert.equal(findeSchule(schools, { name:'Schule B' }).konfidenz, 0.7);
+});
+
+test('Zielzuordnung verknüpft eine Projektwoche nur bei passendem Datum', async () => {
+	const { findeZiel } = await logic();
+	const events = [
+		{ id:'ev-1', name:'SchulBrücke West', place:'Mönchengladbach', lat:51.2, lon:6.4, arrivalDate:'2026-10-10' },
+		{ id:'ev-2', name:'SchulBrücke Nord', place:'Berlin', lat:52.5, lon:13.4, arrivalDate:'2026-10-11' }
+	];
+	assert.equal(findeZiel(events, { projekt:'SB 06-2026 Monchengladbach', anreisetag:'2026-10-17' }).event, 'ev-1');
+	const alt = findeZiel(events, { ziel:'Mönchengladbach', anreisetag:'2025-10-10' });
+	assert.equal(alt.event, null);
+	assert.equal(alt.konfidenz, 0.8);
+	assert.deepEqual(alt.ziel, { name:'Mönchengladbach', lat:51.2, lon:6.4 });
+	assert.equal(findeZiel(events, { projekt:'SchulBrücke 06-2026', anreisetag:'2026-10-10' }), null);
+	assert.equal(findeZiel(events, { projekt:'Berliner Ort' }), null);
+});
+
+test('Preiszuordnung übernimmt Ortsmerkmale und Personen der Gruppe, der Abzug verändert den Preis nicht', async () => {
+	const t = await setup(), { beleg: neu } = await t.add();
+	const fare = payload({ beleg:neu.id, school:undefined, event:undefined, jugendliche:0, erwachsene:1, betrag:300 });
+	const zuordnung = { ort:'Start', land:'DE', projekt:'SB 03 Ziel', anreisetag:'2027-03-10' };
+	const params = { fare, zuordnung, personenOffen:true, abzug:600 };
+	const gr = (await run(t.env, 'fare_put', params)).fare;
+	assert.deepEqual([gr.school, gr.event, gr.ziel.name, gr.jugendliche, gr.erwachsene], [t.school, t.event, 'Ziel', 3, 1]);
+	assert.deepEqual([gr.felder.school.konfidenz, gr.felder.event.konfidenz, gr.felder.jugendliche.konfidenz], [0.9, 0.9, 0.6]);
+
+	const alt = (await run(t.env, 'fare_put', { ...params, zuordnung:{ ...zuordnung, anreisetag:'2026-03-10' } })).fare;
+	assert.deepEqual([alt.event, alt.jugendliche, alt.erwachsene, alt.betrag, alt.betragEur], [null, 6, 0, 300, 300]);
+	assert.match(alt.felder.erwachsene.fundstelle, /600 € ÷ 100 €/);
+	assert.equal(alt.ziel.name, 'Ziel');
+	assert.ok(!alt.hinweise.includes('Projektwoche nicht zugeordnet'));
+	assert.ok(!alt.hinweise.includes('Zielort nicht zugeordnet'));
+	const offen = (await run(t.env, 'fare_put', { ...params, fare:{ ...fare, school:null }, zuordnung })).fare;
+	assert.equal(offen.school, null);
+	const ohneOrt = (await run(t.env, 'fare_put', { fare:{ ...fare, nach:'Anderer Ort' }, zuordnung:{ ort:'Unbekannt' } })).fare;
+	assert.ok(ohneOrt.hinweise.includes('Schule nicht zugeordnet (keine Schule in Unbekannt)'));
+	assert.ok(ohneOrt.hinweise.includes('Zielort nicht zugeordnet'));
+	assert.ok(!ohneOrt.hinweise.includes('Projektwoche nicht zugeordnet'));
+	assert.ok((await run(t.env, 'receipts')).preise.find(f => f.id === ohneOrt.id).hinweise.includes(
+		'Schule nicht zugeordnet (keine Schule in Unbekannt)'));
+	const update = await run(t.env, 'receipt_update', { beleg:neu.id, abzug:600 });
+	assert.equal(update.beleg.abzug, 600);
+	await assert.rejects(run(t.env, 'receipt_update', { beleg:neu.id, abzug:-1 }), e => e.status === 422);
+});
+
+test('Vorläufige Statistik und Sammelübernahme berücksichtigen Vollständigkeit, Hinweise und Belegstatus', async () => {
+	const t = await setup(), { beleg: neu } = await t.add();
+	const { beleg: verworfen } = await run(t.env, 'receipt_add', {
+		sha256:await t.files.hochladen('%PDF-1.7 verworfen'), art:'pdf'
+	});
+	const fare = payload({ beleg:neu.id, school:t.school });
+	const gut = (await run(t.env, 'fare_put', { fare })).fare;
+	const warn = (await run(t.env, 'fare_put', { fare:{ ...fare, felder:{ betrag:{ fundstelle:'Seite 1', konfidenz:0 } } } })).fare;
+	const offen = (await run(t.env, 'fare_put', { fare:{ ...fare, school:null } })).fare;
+	await run(t.env, 'fare_put', { fare:{ ...fare, beleg:verworfen.id } });
+	await run(t.env, 'receipt_update', { beleg:verworfen.id, status:'verworfen' });
+	const normal = await run(t.env, 'receipt_stats');
+	assert.deepEqual([normal.vorlaeufig, normal.ungeprueftEnthalten, normal.relationen.length], [false, 0, 0]);
+	const provisional = await run(t.env, 'receipt_stats', { vorlaeufig:true });
+	assert.deepEqual([provisional.vorlaeufig, provisional.ungeprueftEnthalten, provisional.relationen[0].anzahl], [true, 2, 2]);
+	const historic = await run(t.env, 'provider_run', { provider:'belege_historie' });
+	assert.equal(historic.result.status, 'leer');
+	const limited = await run(t.env, 'fares_accept', { fares:[warn.id, offen.id] });
+	assert.equal(limited.accepted, 0);
+	assert.equal(limited.skipped.length, 2);
+	const result = await run(t.env, 'fares_accept');
+	assert.equal(result.accepted, 1);
+	assert.equal(result.skipped.length, 3);
+	assert.equal((await run(t.env, 'receipts')).preise.find(p => p.id === gut.id).geprueft, true);
+	assert.equal((await run(t.env, 'receipt_stats')).geprueft, 1);
+	assert.equal(t.store.entries.filter(e => e.job.endsWith(': Sammelübernahme') && e.state === 'ok').length, 1);
+});
+
+test('Tabellenimport löst gleiche Schulnamen mit Ort und Land auf und setzt das Ziel', async () => {
+	const t = await setup(), { beleg: neu } = await t.add();
+	const [first] = await t.store.list('school');
+	await t.store.put('school', { ...first, id:'sc-anderer-ort', place:'Anderer Ort' });
+	const csv = 'schule;ort;land;ziel;richtung;verkehrsmittel;betrag;jugendliche;erwachsene;reisedatum\n'
+		+ 'Schule;Start;DE;Ziel;hin;bahn;84;3;1;2027-03-10';
+	assert.equal((await run(t.env, 'receipt_import', { beleg:neu.id, csv })).created, 1);
+	const [preis] = (await run(t.env, 'receipts')).preise;
+	assert.equal(preis.school, t.school);
+	assert.equal(preis.event, null);
+	assert.equal(preis.ziel.name, 'Ziel');
+	assert.match((await run(t.env, 'receipt_template')).csv, /^schule;ort;land;/);
+});
+
+test('Alte Projektwochenhinweise werden beim Anzeigen und bei der Sammelübernahme richtig bewertet', async () => {
+	const t = await setup(), { beleg: neu } = await t.add();
+	const payloadMitZiel = payload({ beleg:neu.id, school:t.school, event:null, ziel, betrag:300 });
+	const { fare } = await run(t.env, 'fare_put', { fare:payloadMitZiel });
+	const { fare: ohne } = await run(t.env, 'fare_put', { fare:{ ...payloadMitZiel, ziel:null } });
+	for (const preis of [fare, ohne]) {
+		await t.store.put('belegpreis', { ...preis, hinweise:['Projektwoche nicht zugeordnet'] });
+	}
+	const { preise } = await run(t.env, 'receipts');
+	assert.deepEqual(preise.find(p => p.id === fare.id).hinweise, []);
+	assert.deepEqual(preise.find(p => p.id === ohne.id).hinweise, ['Zielort nicht zugeordnet']);
+	const { accepted, skipped } = await run(t.env, 'fares_accept', { fares:[fare.id, ohne.id] });
+	assert.equal(accepted, 1);
+	assert.deepEqual(skipped.map(p => p.id), [ohne.id]);
 });

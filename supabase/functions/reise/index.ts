@@ -148,17 +148,19 @@ function makeFiles(workspace: string): Files {
 			throw failure('Abruf-Token');
 		},
 		async read(sha256) {
-			const { data, error } = await bucket.download(pathFor(sha256));
-			if (error) {
-				const { status, statusCode, code } = error as { status?: number; statusCode?: string; code?: string };
-				if (code === 'NoSuchKey' || (!code && (status === 404 || Number(statusCode) === 404))) return null;
-				throw failure('Lesen', error);
-			}
+			const path = pathFor(sha256);
+			let downloadError: unknown;
 			try {
-				return new Uint8Array(await data.arrayBuffer());
-			} catch {
-				throw failure('Lesen');
+				const { data, error } = await bucket.download(path);
+				if (!error && data) return new Uint8Array(await data.arrayBuffer());
+				downloadError = error;
+			} catch (error) {
+				downloadError = error;
 			}
+			// Ältere Clients reichen den Fehlercode des Storage-Dienstes nicht zuverlässig weiter.
+			const { data, error } = await bucket.list(ws, { search: sha256, limit: 1 }).catch(() => ({ data: null, error: true }));
+			if (!error && data && !data.some(row => row.name === sha256)) return null;
+			throw failure('Lesen', downloadError);
 		},
 		async remove(sha256s) {
 			const paths = sha256s.map(pathFor);

@@ -29,6 +29,73 @@ const cents = (value: number) => Math.round(value * 100) / 100;
 const number = (value: number) => value.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 const days = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / DAY;
 
+export function normOrt(text: string): string {
+	// Ł hat in Unicode keine zerlegte Form.
+	return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l')
+		.replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+type SchulMerkmale = { id?: string; name?: string; ort?: string; land?: string };
+type SchulTreffer<T> = { school: T; grund: string; konfidenz: number } | { school: null; grund: string };
+const enthaeltOrt = (text: string, teil: string) => !!teil && ` ${text} `.includes(` ${teil} `);
+
+export function findeSchule<T extends Pick<School, 'id' | 'name' | 'place' | 'country'>>(
+	schools: readonly T[], { id, name, ort, land }: SchulMerkmale
+): SchulTreffer<T> {
+	const ortNorm = normOrt(ort ?? ''), nameNorm = normOrt(name ?? '');
+	const stufen: (() => SchulTreffer<T> | undefined)[] = [
+		() => {
+			const school = id && schools.find(s => s.id === id);
+			if (school) return { school, grund: 'Schulkennung', konfidenz: 1 };
+		},
+		() => {
+			if (!ortNorm) return;
+			const amOrt = schools.filter(s => normOrt(s.place) === ortNorm && (!land || s.country === land.toUpperCase()));
+			if (!amOrt.length) return;
+			const passende = amOrt.length === 1 || !nameNorm ? amOrt : amOrt.filter(s => {
+				const n = normOrt(s.name);
+				return enthaeltOrt(n, nameNorm) || enthaeltOrt(nameNorm, n);
+			});
+			if (passende.length !== 1) return { school: null, grund: `mehrere Schulen in ${ort}` };
+			const school = passende[0];
+			return { school, grund: `Ort der Gruppe: ${school.place}, ${school.country}`, konfidenz: 0.9 };
+		},
+		() => {
+			if (!nameNorm) return;
+			const matches = schools.filter(s => normOrt(s.name) === nameNorm);
+			if (matches.length > 1) return { school: null, grund: 'Schulname mehrdeutig' };
+			if (matches[0]) return { school: matches[0], grund: 'Schulname', konfidenz: 0.7 };
+		}
+	];
+	for (const stufe of stufen) {
+		const result = stufe();
+		if (result) return result;
+	}
+	return { school: null, grund: ortNorm ? `keine Schule in ${ort}` : 'keine passende Schule' };
+}
+
+const PROJEKTWOERTER = new Set(['schulbrucke', 'schulbruecke', 'schulbrucken', 'schulbruecken', 'projektwoche',
+	'projekt', 'woche', 'begegnung', 'schulgruppe', 'gruppe', 'international']);
+
+export function findeZiel(events: readonly Pick<Event, 'id' | 'name' | 'place' | 'lat' | 'lon' | 'arrivalDate'>[],
+	{ projekt, ziel, anreisetag }: { projekt?: string; ziel?: string; anreisetag?: string }) {
+	const text = normOrt(`${projekt ?? ''} ${ziel ?? ''}`);
+	if (!text) return null;
+	const matches = events.filter(e => enthaeltOrt(text, normOrt(e.place))
+		|| normOrt(e.name).split(' ').some(wort => /^\p{L}{4,}$/u.test(wort) && !PROJEKTWOERTER.has(wort) && enthaeltOrt(text, wort)));
+	if (!matches.length) return null;
+	const datum = belegDatum(anreisetag) ? anreisetag : null;
+	const zeitnah = datum ? matches.map(e => ({ e, abstand: Math.abs(days(datum, e.arrivalDate)) }))
+		.filter(item => item.abstand <= 7).sort((a, b) => a.abstand - b.abstand)[0]?.e : undefined;
+	const e = zeitnah ?? matches[0];
+	return { event: zeitnah?.id ?? null, ziel: { name: e.place, lat: e.lat, lon: e.lon },
+		grund: zeitnah ? `Projektwoche: ${e.name}` : `Ort wie Projektwoche ${e.name}, anderes Jahr`, konfidenz: zeitnah ? 0.9 : 0.8 };
+}
+
+export function belegpreisVollstaendig(fare: Pick<Belegpreis, 'school' | 'ziel' | 'betragEur' | 'proPersonEur' | 'km'>): boolean {
+	return !!fare.school && !!fare.ziel && fare.betragEur != null && fare.proPersonEur != null && fare.km != null;
+}
+
 export function rechneBelegpreis(fare: Belegpreis, ctx: {
 	school: { lat: number | null; lon: number | null } | null; ziel: Belegpreis['ziel']; kurs: number | null
 }): Belegpreis {
@@ -121,17 +188,17 @@ export function belegStatistik(fares: readonly StatistikPreis[], request: Statis
 	return { ebene: 'land' as const, ...stats, ...rounded(stats, request.km ?? haversine(request.von, request.nach)), satzJeKm: stats.median };
 }
 
-export function mitSchulen(fares: readonly Belegpreis[], schools: readonly School[]): StatistikPreis[] {
+export function mitSchulen(fares: readonly Belegpreis[], schools: readonly School[], vorlaeufig = false): StatistikPreis[] {
 	const map = new Map(schools.map((s) => [s.id, s]));
 	return fares.flatMap((fare) => {
 		const school = fare.school ? map.get(fare.school) : undefined;
-		if (!fare.geprueft || school?.lat == null || school.lon == null) return [];
+		if ((!fare.geprueft && !vorlaeufig) || school?.lat == null || school.lon == null) return [];
 		return [{ ...fare, schule: { lat: school.lat, lon: school.lon, land: school.country } }];
 	});
 }
 
-export function belegAuswertung(fares: readonly Belegpreis[], schools: readonly School[]) {
-	const checked = mitSchulen(fares, schools).filter(eligible).sort((a, b) => a.id.localeCompare(b.id));
+export function belegAuswertung(fares: readonly Belegpreis[], schools: readonly School[], vorlaeufig = false) {
+	const checked = mitSchulen(fares, schools, vorlaeufig).filter(belegpreisVollstaendig).sort((a, b) => a.id.localeCompare(b.id));
 	const ausreisser = new Set<string>();
 	const relations: { first: StatistikPreis; items: StatistikPreis[] }[] = [];
 	const lands = new Map<string, StatistikPreis[]>();
@@ -173,7 +240,8 @@ export function belegAuswertung(fares: readonly Belegpreis[], schools: readonly 
 		stats?.ausreisser.forEach((id) => ausreisser.add(id));
 		return { klasse, anzahl: stats?.anzahl ?? 0, medianJeKm: stats?.median ?? null };
 	});
-	return { relationen, laender, vorlauf, ausreisser: [...ausreisser].sort() };
+	return { relationen, laender, vorlauf, ausreisser: [...ausreisser].sort(),
+		ungeprueftEnthalten: checked.filter(f => !f.geprueft).length };
 }
 
 export function dublette(fares: readonly Belegpreis[], neu: Belegpreis): Belegpreis | null {

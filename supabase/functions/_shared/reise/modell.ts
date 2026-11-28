@@ -59,6 +59,7 @@ export type BelegMedia = (typeof BELEG_MEDIEN)[number];
 export interface Beleg {
 	id: string; sha256: string; art: (typeof BELEG_ARTEN)[number]; typ: (typeof BELEG_TYPEN)[number];
 	datei: { media: BelegMedia; bytes: number } | null;
+	abzug: number | null;
 	bezeichnung: string; // Keine Personennamen.
 	seiten: number | null; eingang: string; summe: number | null; waehrung: string | null; status: (typeof BELEG_STATUS)[number];
 }
@@ -115,7 +116,7 @@ const page = (v: unknown) => int(v, 1, 100000);
 const amount = (v: unknown) => num(v, 0, 1e6);
 const money = (v: unknown) => num(v, 0, Number.MAX_SAFE_INTEGER);
 
-const BELEG_KEYS = 'id sha256 art typ bezeichnung seiten eingang summe waehrung status datei';
+const BELEG_KEYS = 'id sha256 art typ bezeichnung seiten eingang summe waehrung status datei abzug';
 const FARE_KEYS = 'id beleg seite school event ziel dir mode von nach betrag waehrung kurs kursDatum kursQuelle betragEur '
 	+ 'jugendliche erwachsene proPersonEur km tarif gruppentarif buchungsdatum reisedatum vorlaufTage buchungHash herkunft felder hinweise geprueft notiz at';
 
@@ -125,6 +126,7 @@ function belegError(b: Beleg, source: Record<string, unknown>): string | null {
 	if (!BELEG_ARTEN.includes(b.art) || !BELEG_TYPEN.includes(b.typ) || !BELEG_STATUS.includes(b.status)) return 'Belegart, Typ oder Status ungültig.';
 	if (!str(b.bezeichnung, 120, 1) || !nullable(b.seiten, page) || !belegIso(b.eingang)) return 'Bezeichnung, Seiten oder Eingangsdatum ungültig.';
 	if (!nullable(b.summe, amount) || !nullable(b.waehrung, isCurrency)) return 'Summe oder Währung des Belegs ungültig.';
+	if (b.abzug !== undefined && !nullable(b.abzug, amount)) return 'Abzug der Teilnahmebeiträge ungültig.';
 	// Vor der Einführung des Dateispeichers gespeicherte Belege haben noch kein Feld datei.
 	if (b.datei !== undefined && b.datei !== null && (!object(b.datei) || !fields(b.datei, 'media bytes')
 		|| !BELEG_MEDIEN.includes(b.datei.media) || !int(b.datei.bytes, 1, BELEG_DATEIBYTES))) return 'Belegdatei ungültig.';
