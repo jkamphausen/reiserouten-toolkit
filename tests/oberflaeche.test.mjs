@@ -114,3 +114,13 @@ test('Trotzdem wählen hat keine Hervorhebung', () => {
  assert.ok(template);
  assert.doesNotMatch(template, /o\.selected\s*\?\s*""\s*:\s*" primary"/);
 });
+
+test('Preisangaben führen Werkzeug, Status und Stand nur einmal auf', () => {
+ const priceText = vm.runInNewContext(`(() => { ${rein?.[1] ?? ''}; return priceText; })()`);
+ const tools = [{ id: 'formel', name: 'Eigene Berechnung', legal: 'intern' }];
+ const price = { tool: 'formel', status: 'schaetzung', at: '2027-03-11T10:02:00Z' };
+ const label = 'Eigene Berechnung · Schätzung · Stand 11.03.27 11:02';
+ assert.equal(priceText({ ...price, source: 'Eigene Berechnung' }, tools), label);
+ assert.equal(priceText({ ...price, source: 'Preisregel' }, tools), label + ' · Quelle: Preisregel');
+ assert.equal(priceText({ ...price, tool: undefined, source: 'Alte Quelle' }, tools), 'Alte Quelle · Schätzung · Stand 11.03.27 11:02');
+});

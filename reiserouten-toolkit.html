@@ -426,9 +426,9 @@ const best = o => { for (const s of PRIO){ const p = o.prices.find(x => x.status
 const provenance = p => p ? `${p.source} · Stand ${stamp(p.at)}` : "Quelle und Stand fehlen";
 const mark = (label, title, cls = "") => `<span class="tag ${esc(cls)}" title="${esc(title)}">${esc(label)}</span>`;
 const priceStatus = p => STATUS[p.status] || p.status;
-const priceTitle = p => `${provenance(p)} · ${priceLabel(p, registeredTools()).text}`;
+const priceTitle = p => priceText(p, registeredTools());
 const priceMark = p => mark(priceStatus(p), priceTitle(p), p.status);
-const priceMeta = p => `${priceMark(p)} <span class="src">Quelle: ${esc(provenance(p))} · ${esc(priceLabel(p, registeredTools()).kind)}</span>`;
+const priceMeta = p => `${priceMark(p)} <span class="src">${esc(priceTitle(p))}</span>`;
 const budgetMeta = b => `Leitfaden ${b.programYear} · ${provenance(b)}`;
 const budgetMark = (b, green, compact) => {
   const label = green ? "Green Travel" : "Non-Green Travel";
@@ -480,6 +480,10 @@ function priceLabel(price, tools){
     if (["offiziell", "partnervertrag", "intern"].includes(entry?.legal)) kind = "offiziell";
   }
   return { tool, kind, text: `${tool} · ${kind} · Stand ${stamp(price.at)}` };
+}
+function priceText(price, tools){
+  const label = priceLabel(price, tools);
+  return price.source && price.source !== label.tool ? `${label.text} · Quelle: ${price.source}` : label.text;
 }
 function runView(events, groups, tools){
   const ordered = tools.slice().sort((a, b) => a.order - b.order);
@@ -694,7 +698,7 @@ function viewWochen(){
 }
 
 function partSources(c){
-  return c.parts.filter(p => p.price).map(p => `${DIR[p.dir]}: ${priceStatus(p.price)} · ${priceTitle(p.price)}`).join(" · ");
+  return c.parts.filter(p => p.price).map(p => `${DIR[p.dir]}: ${priceTitle(p.price)}`).join(" · ");
 }
 function comparisonDate(date, requested){
   const weekday = new Intl.DateTimeFormat("de-DE", { weekday:"short", timeZone:"UTC" }).format(new Date(date)).replace(/\.$/, "");
@@ -718,7 +722,7 @@ function modeCell(c, mode){
   const status = STATUS[c.status] || c.status;
   const duration = mode === "flug" ? `${esc(dur(c.minutes))} Tür zu Tür` : `${esc(dur(c.minutes))} · ${esc(c.transfers)} Umst.`;
   return `<td><div>${duration} ${flags}</div>
-    ${c.total == null ? (note || "–") : `<div class="mode-price"><strong>${esc(eur(c.total))}</strong> ${mark(SHORT_STATUS[c.status] || status, `${status} · ${partSources(c)}`, "compact " + c.status)}
+    ${c.total == null ? (note || "–") : `<div class="mode-price"><strong>${esc(eur(c.total))}</strong> ${mark(SHORT_STATUS[c.status] || status, partSources(c), "compact " + c.status)}
     ${c.covered === true ? `<span class="covered" title="Budget deckt diese Option" aria-label="Budget deckt diese Option">✓</span>` : ""}</div>`}</td>`;
 }
 const SORT = { school: r => r.school.name.toLowerCase(), persons: r => r.persons, km: r => r.km ?? -1, budget: r => r.budget ? r.budget.green : -1, bahn: r => r.modes.bahn.total ?? 1e9, fernbus: r => r.modes.fernbus.total ?? 1e9, flug: r => r.modes.flug.total ?? 1e9, diff: r => r.diff ?? -1e9, light: r => ["gruen", "gelb", "rot", "offen"].indexOf(r.light) };
@@ -1367,16 +1371,26 @@ async function loadStatus(){
     if (ui.view === "quellen") render();
   } catch (e){ toast(e.message); }
 }
+const TOOL_CATEGORY = new Map([
+  ["fahrplan", "Fahrplan"], ["preis", "Preis"], ["strasse", "Straße"], ["flugplan", "Flugplan"],
+  ["historie", "Historie"], ["ki", "KI"], ["intern", "Intern"]
+]);
+const TOOL_LEGAL = new Map([
+  ["offiziell", "Offiziell"], ["inoffiziell", "Inoffiziell"], ["grauzone", "Grauzone"],
+  ["partnervertrag", "Partnervertrag"], ["intern", "Intern"]
+]);
+const toolCategory = category => TOOL_CATEGORY.get(category) ?? category;
+
 function toolState(on){
   return on ? mark("an", "Werkzeug verfügbar", "abgefragt") : mark("aus", "Werkzeug nicht verfügbar", "warn");
 }
 function toolLegal(tool){
   const warn = ["inoffiziell", "grauzone"].includes(tool.legal);
-  return tool.legal ? mark(tool.legal, tool.legal, warn ? "warn" : "") : "–";
+  const label = TOOL_LEGAL.get(tool.legal) ?? tool.legal;
+  return label ? mark(label, label, warn ? "warn" : "") : "–";
 }
 function toolSwitches(tool){
-  if (!tool.module) return `<span class="src">noch kein Modul</span>`;
-  if (!isOwner()) return "";
+  if (!tool.module || !isOwner()) return "";
   const on = tool.enabled && !tool.blockedAt;
   const reset = tool.switch != null && tool.switch !== tool.default;
   return `<button class="btn small" data-act="toolSwitch" data-id="${esc(tool.id)}" data-value="${on ? "off" : "on"}">
@@ -1385,11 +1399,19 @@ function toolSwitches(tool){
 }
 function toolDetails(tool){
   const { limit, cost, key } = tool;
-  const count = (used, max) => `${used ?? 0} / ${max ?? "ohne Limit"}`;
+  const keyLine = key.required ? `<div class="src">Schlüssel ${key.set ? "hinterlegt" : "fehlt"}</div>` : "";
+  if (!tool.module) return `${mark("geplant", "noch kein Modul")}<div class="src">noch kein Modul</div>${keyLine}`;
+  const limits = [];
+  if (limit.perDay != null) limits.push(`Heute ${limit.usedToday ?? 0} / ${limit.perDay}`);
+  if (limit.perMonth != null) limits.push(`Monat ${limit.usedMonth ?? 0} / ${limit.perMonth}`);
+  if (limit.minIntervalMs > 0) limits.push(`Mindestabstand ${limit.minIntervalMs} ms`);
   const month = euroCents(cost.monthCents) + (cost.monthCapCents == null ? " · ohne Deckel" : " / " + euroCents(cost.monthCapCents));
-  return `<div class="src">Heute ${esc(count(limit.usedToday, limit.perDay))} · Monat ${esc(count(limit.usedMonth, limit.perMonth))}</div>
-    <div class="src">Cache ${esc(tool.cacheHours)} h · je Aufruf ${esc(euroCents(cost.perCallCents))} · Monat ${esc(month)}</div>
-    ${key.required ? `<div class="src">Schlüssel ${key.set ? "hinterlegt" : "fehlt"}</div>` : ""}
+  return `${toolState(tool.enabled && !tool.off)}${tool.off ? `<p class="src">${esc(tool.off)}</p>` : ""}
+    ${limits.length ? `<div class="src">${esc(limits.join(" · "))}</div>` : ""}
+    ${tool.cacheHours > 0 ? `<div class="src">Cache ${esc(tool.cacheHours)} h</div>` : ""}
+    ${cost.perCallCents > 0 || cost.monthCapCents != null
+      ? `<div class="src">Je Aufruf ${esc(euroCents(cost.perCallCents))} · Monat ${esc(month)}</div>` : ""}
+    ${keyLine}
     ${tool.pausedUntil ? `<div class="src">Pause bis ${esc(stamp(tool.pausedUntil))}</div>` : ""}
     ${tool.blockedAt ? `<div class="src">Gesperrt seit ${esc(stamp(tool.blockedAt))}</div>` : ""}
     ${tool.lastError ? `<div class="src">Letzter Fehler: ${esc(tool.lastError)}</div>` : ""}
@@ -1413,16 +1435,16 @@ function viewQuellen(){
     ${sortedTools(s.providers).map(tool => tool.id === "ki_recherche" ? `<tr class="tool-row">
       <td><strong>KI-Recherche (Shell)</strong><div class="src">${esc(tool.delivers)}</div>
         <div class="src">Feste Abfrage je Schule. Läuft nur auf Knopfdruck in der Schulansicht.</div></td>
-      <td>${esc(tool.category)} <div>${toolLegal(tool)}</div></td>
+      <td>${esc(toolCategory(tool.category))} <div>${toolLegal(tool)}</div></td>
       <td>${kiState}${kiLimits}</td>
       <td class="src">Schalter in der Shell: Startseite → KI-Anbindung</td>
     </tr>` : `<tr class="tool-row">
       <td><strong>${esc(tool.name)}</strong><div class="src">${esc(tool.delivers)}</div></td>
-      <td>${esc(tool.category)} <div>${toolLegal(tool)}</div>
+      <td>${esc(toolCategory(tool.category))} <div>${toolLegal(tool)}</div>
         ${tool.legal === "inoffiziell" ? `<div class="src">inoffiziell – standardmäßig aus</div>` : ""}</td>
-      <td>${toolState(tool.enabled && !tool.off)}${tool.off ? `<p class="src">${esc(tool.off)}</p>` : ""}${toolDetails(tool)}</td>
+      <td>${toolDetails(tool)}</td>
       <td><div class="row">${toolSwitches(tool)}
-        ${canEdit() && tool.runnable ? `<button class="btn small" data-act="toolTest" data-id="${esc(tool.id)}">Testen</button>` : ""}
+        ${canEdit() && tool.module && tool.runnable ? `<button class="btn small" data-act="toolTest" data-id="${esc(tool.id)}">Testen</button>` : ""}
       </div></td>
     </tr>`).join("")}
     </tbody></table></div>
@@ -1612,7 +1634,7 @@ async function onClick(ev_){
   if (a === "manualDel") return busy(async () => { await run("set_manual_price", { option: id, remove: true }); await refresh(); render(); });
   if (a === "fetch"){
     const s = ui.status || (ui.status = await run("provider_status"));
-    return dialog(`<div class="stack"><h2>Preis bei einem Werkzeug abrufen</h2><label class="field"><span class="lbl">Werkzeug</span><select id="fSrc">${s.providers.filter(p => p.id !== "manuell").map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)}${p.off ? ", aus" : ""})</option>`).join("")}</select></label>
+    return dialog(`<div class="stack"><h2>Preis bei einem Werkzeug abrufen</h2><label class="field"><span class="lbl">Werkzeug</span><select id="fSrc">${s.providers.filter(p => p.id !== "manuell").map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(toolCategory(p.category))}${p.off ? ", aus" : ""})</option>`).join("")}</select></label>
       <p class="src">Die eigene Berechnung liefert einen Schätzpreis. Andere Werkzeuge melden, ob ein Preis verfügbar ist.</p>
       <div class="row"><button class="btn primary" data-act="fetchGo" data-id="${esc(id)}">Abrufen</button><button class="btn" data-act="dlgClose">Abbrechen</button></div></div>`);
   }
