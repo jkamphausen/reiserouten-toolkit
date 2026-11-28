@@ -474,6 +474,8 @@ async function weiseBelegpreisZu(db: Db, fare: Belegpreis, input: Partial<Belegp
 	const z = zuordnungVon(p);
 	if (p.personenOffen !== undefined && typeof p.personenOffen !== 'boolean') throw new Fail('personenOffen muss ein Schalter sein.');
 	const abzug = p.abzug == null ? null : N(p.abzug, 'Abzug der Teilnahmebeiträge', 0, 1e6);
+	const gesamt = p.personenGesamt == null ? null : N(p.personenGesamt, 'Gesamtzahl der Reisenden', 1, 80);
+	if (gesamt !== null && !Number.isInteger(gesamt)) throw new Fail('Gesamtzahl der Reisenden muss eine ganze Zahl sein.');
 	const feld = (key: string, fundstelle: string, konfidenz: number) => {
 		if (fare.felder && typeof fare.felder === 'object' && !Array.isArray(fare.felder)) {
 			fare.felder = { ...fare.felder, [key]: { fundstelle: fundstelle.slice(0, 200), konfidenz } };
@@ -503,7 +505,16 @@ async function weiseBelegpreisZu(db: Db, fare: Belegpreis, input: Partial<Belegp
 		? (await db.all<Group>('group')).find(g => g.school === fare.school && g.event === fare.event) : null;
 	const beitrag = EINST.teilnahmebeitrag_eur;
 	const anzahl = abzug === null ? 0 : Math.round(abzug / beitrag);
-	if (gruppe) {
+	if (gesamt !== null) {
+		// Die Zahl im Beleg bestimmt den Preis je Person; offen ist höchstens die Aufteilung.
+		const zahlende = abzug === null ? null : Math.min(gesamt, anzahl);
+		fare.jugendliche = Math.min(60, zahlende ?? gesamt);
+		fare.erwachsene = Math.min(20, gesamt - fare.jugendliche);
+		const quelle = zahlende === null ? `${gesamt} Reisende laut Beleg, Aufteilung in Jugendliche und Begleitungen offen`
+			: `${gesamt} Reisende laut Beleg, Aufteilung aus Teilnahmebeiträgen (${abzug!.toLocaleString('de-DE')} € ÷ ${beitrag.toLocaleString('de-DE')} €)`;
+		feld('jugendliche', quelle, 0.85);
+		feld('erwachsene', quelle, 0.85);
+	} else if (gruppe) {
 		fare.jugendliche = gruppe.students;
 		fare.erwachsene = gruppe.adults;
 		feld('jugendliche', 'aus der Gruppe der Projektwoche', 0.6);

@@ -138,7 +138,8 @@ const TOOLS = [
 			zuordnung: obj({ schule: str('Schulkennung oder Schulname'), ort: str('Ort der Gruppe'),
 				land: str('Zweistelliger Ländercode'), projekt: str('Projektnummer oder Zielort'),
 				anreisetag: str('JJJJ-MM-TT') }),
-			personenOffen: { type: 'boolean', description: 'Personenzahlen aus der Gruppe oder dem Teilnahmebeitrag ermitteln' },
+			personenOffen: { type: 'boolean', description: 'Personenzahlen aus dem Beleg, der Gruppe oder dem Teilnahmebeitrag ermitteln' },
+			personenGesamt: { type: 'integer', minimum: 1, maximum: 80, description: 'Gesamtzahl der Reisenden laut Beleg, wenn die Aufteilung fehlt' },
 			abzug: { type: 'number', description: 'Teilnahmebeiträge. Ändert den Reisepreis nicht.' },
 			bookingNumber: nullable('string'), allowDuplicate: { type: 'boolean' }, run: RUN
 		}, ['fare']) },

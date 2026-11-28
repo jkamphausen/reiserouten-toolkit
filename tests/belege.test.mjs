@@ -622,3 +622,24 @@ test('Belege zeigen alle fünf Zustände und das Löschen der Datei erhält Bele
 	assert.equal((await run(t.env, 'receipts')).preise.length, 1);
 	assert.equal(await t.files.read(neu.sha256), null);
 });
+
+test('Gesamtzahl der Reisenden aus dem Beleg geht vor Gruppe und Teilnahmebeiträgen', async () => {
+	const t = await setup(), { beleg: neu } = await t.add();
+	const fare = payload({ beleg:neu.id, school:undefined, event:undefined, jugendliche:0, erwachsene:1, betrag:800 });
+	const zuordnung = { ort:'Start', land:'DE', projekt:'SB 03 Ziel', anreisetag:'2027-03-10' };
+	// Beleg nennt 8 Reisende, Teilnahmebeiträge für 7: sieben Jugendliche und eine Begleitung
+	const mit = (await run(t.env, 'fare_put', { fare, zuordnung, personenOffen:true, personenGesamt:8, abzug:700 })).fare;
+	assert.deepEqual([mit.jugendliche, mit.erwachsene, mit.proPersonEur], [7, 1, 100]);
+	assert.equal(mit.felder.jugendliche.konfidenz, 0.85);
+	assert.match(mit.felder.erwachsene.fundstelle, /8 Reisende laut Beleg/);
+	assert.ok(!mit.hinweise.some(h => /Konfidenzschwelle/.test(h)));
+	// ohne Teilnahmebeiträge ist nur die Aufteilung offen, der Preis je Person stimmt trotzdem
+	const ohne = (await run(t.env, 'fare_put', { fare:{ ...fare, betrag:801 }, zuordnung, personenOffen:true, personenGesamt:8 })).fare;
+	assert.deepEqual([ohne.jugendliche + ohne.erwachsene, ohne.proPersonEur], [8, 100.13]);
+	assert.match(ohne.felder.jugendliche.fundstelle, /Aufteilung/);
+	// mehr Beiträge als Reisende: alle zählen als Jugendliche
+	const viele = (await run(t.env, 'fare_put', { fare:{ ...fare, betrag:802 }, zuordnung, personenOffen:true, personenGesamt:5, abzug:700 })).fare;
+	assert.deepEqual([viele.jugendliche, viele.erwachsene], [5, 0]);
+	await assert.rejects(run(t.env, 'fare_put', { fare:{ ...fare, betrag:803 }, personenOffen:true, personenGesamt:0 }), e => e.status === 422);
+	await assert.rejects(run(t.env, 'fare_put', { fare:{ ...fare, betrag:804 }, personenOffen:true, personenGesamt:81 }), e => e.status === 422);
+});
