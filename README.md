@@ -151,7 +151,7 @@ der Gruppe. `run_event` meldet den Fortschritt je Gruppe und lässt sich mit `af
 Das Register steht in `supabase/functions/_shared/reise/config/quellen.json`. Es enthält Kategorie,
 Rechtsstatus, Schalter und Limits. Transitous liefert Fahrpläne und Ortsvorschläge, `formel` berechnet
 Schätzpreise. `tarifregel` berechnet Nahverkehrspauschalen aus der Preistabelle. `links` und `manuell` sind Helfer.
-Duffel, SerpApi Flights und inoffizielle Werkzeuge sind in der Voreinstellung aus. Die KI-Recherche wird separat
+Duffel, SerpApi Flights, RegioJet und inoffizielle Werkzeuge sind in der Voreinstellung aus. Die KI-Recherche wird separat
 in der Shell aufgerufen.
 
 | Werkzeug | Liefert | Schlüssel | Limit im Toolkit |
@@ -160,6 +160,10 @@ in der Shell aufgerufen.
 | Duffel | Flugangebote und Preise für bis zu neun Personen je Anfrage | [Duffel-Dashboard](https://dashboard.duffel.com) | 1.400 Anfragen pro Monat |
 | SerpApi Flights | Preise aus Google Flights für eine Person je Anfrage | [SerpApi-Konto](https://serpapi.com/manage-api-key) | 240 Anfragen pro Monat |
 | AeroDataBox | Ziele und tägliche Flugzahlen der vergangenen sieben Tage je Abflughafen | [RapidAPI, Tarif Basic](https://rapid.aerodatabox.com/pricing) | 60 Anfragen pro Monat |
+| RegioJet | Verbindungen und Ab-Preise für Bahn und Fernbus | Kein Schlüssel | 100 Anfragen pro Tag |
+
+Für DB Vendo gibt es kein Modul, weil die Nutzungsbedingungen der DB automatisierte Abfragen untersagen und
+der DB API Marketplace keine Preise anbietet.
 
 ## Werkzeuge einzeln aufrufen
 

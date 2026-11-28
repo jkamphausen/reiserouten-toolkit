@@ -663,3 +663,11 @@ test('Leere Preisfelder überschreiben beim Speichern keine gerade ergänzte Zuo
  assert.equal(geleert.event, null);
  assert.equal(geleert.ziel, null);
 });
+
+test('Werkzeugdetails zeigen Bedingungen nur mit Hinweistext und maskieren ihn', () => {
+ const source = html.slice(html.indexOf('function toolMore('), html.indexOf('function toolRow('));
+ const esc = text => String(text).replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+ const render = vm.runInNewContext(`${source}; toolMore`, { esc, toolKey:() => '' });
+ assert.match(render({ usageNote:'Nur <persönlich>' }), /<dt>Bedingungen<\/dt><dd>Nur &lt;persönlich&gt;<\/dd>/);
+ assert.doesNotMatch(render({ usageNote:null }), /Bedingungen/);
+});

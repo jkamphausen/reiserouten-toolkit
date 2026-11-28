@@ -34,11 +34,15 @@ test('Register führt alle Werkzeuge mit vollständig beschriebenen Regeln', () 
 		if (c.kategorie === 'fahrplan') assert.equal(c.cache_stunden, 168);
 		if (['strasse', 'flugplan'].includes(c.kategorie)) assert.equal(c.cache_stunden, 720);
 	}
-	for (const id of ['ors_strasse', 'duffel', 'serpapi_flights', 'aerodatabox']) {
+	for (const id of ['ors_strasse', 'duffel', 'serpapi_flights', 'aerodatabox', 'regiojet']) {
 		assert.equal(q.Q[id].modul, true, id);
 		assert.equal(q.Q[id].lauf, true, id);
 	}
 	assert.equal(q.Q.duffel.an, false);
+	assert.equal(q.Q.regiojet.an, false);
+	assert.equal(q.Q.regiojet.rechtsstatus, 'grauzone');
+	assert.equal(q.Q.db_vendo.modul, false);
+	assert.equal(q.Q.db_vendo.lauf, false);
 	assert.equal(q.Q.serpapi_flights.rechtsstatus, 'grauzone');
 });
 
@@ -220,7 +224,8 @@ test('Einzelaufruf nimmt Beispiele und meldet fehlende Module und KI', async () 
 	const call = (provider, input) => run(t.env, 'provider_run', { provider, input, run: id });
 	assert.equal((await call('transitous')).result.status, 'ok');
 	await assert.rejects(call('transitous', {}), e => e.status === 422);
-	assert.equal((await call('regiojet')).result.status, 'uebersprungen');
+	assert.match((await call('regiojet')).result.grund, /ausgeschaltet/);
+	assert.match((await call('db_vendo')).result.grund, /noch kein Modul/);
 	assert.match((await call('ki_recherche')).result.grund, /nur auf Klick über die KI-Anbindung der Shell/);
 });
 
@@ -234,6 +239,15 @@ test('Status zeigt Register, Überschreibung, Schlüsselstatus und Monatskosten'
 		assert.deepEqual([p.category, p.legal, p.override, p.enabled, p.cost.monthCents], ['preis', 'offiziell', false, false, 500]);
 		assert.deepEqual([p.key.required, p.key.set, p.key.source], [true, true, 'umgebung']);
 	});
+});
+
+test('Werkzeugstatus liefert Nutzungshinweise, auch für ein geplantes Modul', async () => {
+	const { providers } = await run(makeEnv().env, 'provider_status');
+	for (const [id, muster] of [
+		['duffel', /1\.500 Suchen/], ['serpapi_flights', /Rechtsschutz gilt im freien Plan nicht/],
+		['regiojet', /partners@regiojet\.cz/], ['db_vendo', /untersagen automatisierte Abfragen/]
+	]) assert.match(providers.find(p => p.id === id).usageNote, muster);
+	assert.equal(providers.find(p => p.id === 'formel').usageNote, null);
 });
 
 test('Module kennen weder Ablaufsteuerung noch Registerzugriff, die Oberfläche liest neue Felder', () => {

@@ -2052,6 +2052,7 @@ function toolMore(tool){
   if (tool.blockedAt) row("Gesperrt", "seit " + esc(stamp(tool.blockedAt)) + " – Einschalten hebt die Sperre auf");
   if (tool.lastError) row("Letzter Fehler", esc(tool.lastError));
   if (tool.lastAt) row("Letzter Abruf", esc(stamp(tool.lastAt)));
+  if (tool.usageNote) row("Bedingungen", esc(tool.usageNote));
   if (tool.attribution) row("Nachweis", esc(tool.attribution));
   return `<dl class="tool-info">${rows.join("")}${toolKey(tool)}</dl>`;
 }

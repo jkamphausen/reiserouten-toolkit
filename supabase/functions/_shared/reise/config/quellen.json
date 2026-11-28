@@ -1,6 +1,7 @@
 {
   "projekt": { "name": "reiserouten-toolkit", "version": "0.1.0" },
   "einstellungen": {
+    "regiojet_umkreis_km": 30,
     "flug_ab_bahn_stunden": 12,
     "verbindungen_gueltig_tage": 7,
     "preise_gueltig_stunden": 24,
@@ -194,7 +195,8 @@
       "kosten_cent_je_aufruf": 0,
       "monatsdeckel_cent": null,
       "basis": "https://api.duffel.com",
-      "basis_env": "REISE_DUFFEL_BASE"
+      "basis_env": "REISE_DUFFEL_BASE",
+      "nutzung_hinweis": "Duffel gewährt den Zugang für den Geschäftsbetrieb mit Buchungen; reine Preisabfragen sind nur begrenzt gedeckt (rund 1.500 Suchen im Monat ohne Buchung)."
     },
     "aerodatabox": {
       "name": "AeroDataBox",
@@ -239,25 +241,30 @@
       "kosten_cent_je_aufruf": 0,
       "monatsdeckel_cent": null,
       "basis": "https://serpapi.com",
-      "basis_env": "REISE_SERPAPI_BASE"
+      "basis_env": "REISE_SERPAPI_BASE",
+      "nutzung_hinweis": "Die Daten stammen aus Google Flights. SerpApi erlaubt die Nutzung, sein Rechtsschutz gilt im freien Plan nicht."
     },
     "regiojet": {
       "name": "RegioJet",
       "kategorie": "preis",
       "rechtsstatus": "grauzone",
-      "liefert": "Verbindungen und Preise",
+      "liefert": "Verbindungen und Ab-Preise (Bahn und Bus)",
       "reihenfolge": 11,
-      "an": true,
-      "modul": false,
-      "lauf": false,
+      "an": false,
+      "modul": true,
+      "lauf": true,
       "nur_auf_klick": false,
       "schluessel": null,
-      "abstand_ms": 1000,
-      "tageslimit": null,
+      "abstand_ms": 2000,
+      "tageslimit": 100,
       "monatslimit": null,
       "cache_stunden": 12,
       "kosten_cent_je_aufruf": 0,
-      "monatsdeckel_cent": null
+      "monatsdeckel_cent": null,
+      "basis": "https://brn-ybus-pubapi.sa.cz/restapi",
+      "basis_env": "REISE_REGIOJET_BASE",
+      "bedingungen": "https://regiojet.com/about-us/documents",
+      "nutzung_hinweis": "RegioJet erlaubt sein System für den persönlichen Gebrauch und verbietet automatisierte Abfragen zu gewerblichen Zwecken. Für Partner gibt es eine eigene Schnittstelle (partners@regiojet.cz). Wenige Abfragen, ehrlicher User-Agent, bei Ablehnung schaltet sich das Modul ab."
     },
     "db_vendo": {
       "name": "DB Vendo",
@@ -275,7 +282,8 @@
       "monatslimit": null,
       "cache_stunden": 12,
       "kosten_cent_je_aufruf": 0,
-      "monatsdeckel_cent": null
+      "monatsdeckel_cent": null,
+      "nutzung_hinweis": "Die Nutzungsbedingungen der DB untersagen automatisierte Abfragen ausdrücklich. Das Modul ist deshalb nicht gebaut; der DB API Marketplace bietet keine Preise."
     },
     "ors_strasse": {
       "name": "openrouteservice",

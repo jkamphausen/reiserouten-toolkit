@@ -1,4 +1,4 @@
-/** Aufgezeichnete Antwortformen der vier Anbieter und ihre Verwendung im Toolkit. */
+/** Aufgezeichnete Antwortformen der Anbieter und ihre Verwendung im Toolkit. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -368,4 +368,152 @@ test('Flugwerkzeuge im Gesamtlauf brauchen eine Schule und melden nur machbare, 
 		assert.equal(t.calls.length, 2);
 		assert.equal(saved('flug-alt').prices.length, 1);
 	}
+});
+
+const prag = { lat:50.0864, lon:14.4412 };
+const wien = { lat:48.1803, lon:16.4058 };
+const berlin = { lat:52.492, lon:13.3218 };
+const regioInput = { von:prag, nach:wien, datum:'2026-12-28' };
+
+test('RegioJet fragt Regeltarif und Stadtkennungen ab und filtert Tag, Buchbarkeit und Verkehrsmittel', async () => {
+	const data = fixture('regiojet-suche');
+	data.routes.push({ ...data.routes[1], priceFrom:'0.01' });
+	data.routes.reverse();
+	const t = await simulated('regiojet', () => Response.json(data), { secret:false });
+	const bahn = await t.call(regioInput);
+	assert.equal(bahn.status, 'ok');
+	const req = t.calls[0];
+	assert.equal(req.method ?? 'GET', 'GET');
+	assert.equal(req.address.origin + req.address.pathname, 'https://brn-ybus-pubapi.sa.cz/restapi/routes/search/simple');
+	assert.deepEqual(Object.fromEntries(req.address.searchParams), {
+		fromLocationId:'10202003', fromLocationType:'CITY', toLocationId:'10202052', toLocationType:'CITY',
+		departureDate:'2026-12-28', tariffs:'REGULAR'
+	});
+	assert.deepEqual([req.headers.get('x-currency'), req.headers.get('x-lang'), req.headers.get('accept')],
+		['EUR', 'de', 'application/json']);
+	assert.match(req.headers.get('user-agent'), /test@example\.org/);
+	assert.equal(req.redirect, 'manual');
+	assert.equal(req.headers.get('authorization'), null);
+	assert.deepEqual(bahn.daten, {
+		von:{ id:10202003, name:'Prag' }, nach:{ id:10202052, name:'Wien' }, abgefragtePersonen:1, waehrung:'EUR',
+		verbindungen:[
+			{ ab:'2026-12-28T06:05:00.000+01:00', an:'2026-12-28T10:22:00.000+01:00',
+				preisAb:26.9, preisBis:50.9, umstiege:0, freiePlaetze:191, fahrzeuge:['TRAIN'] },
+			{ ab:'2026-12-28T11:05:00.000+01:00', an:'2026-12-28T16:50:00.000+01:00',
+				preisAb:23.8, preisBis:25.9, umstiege:1, freiePlaetze:56, fahrzeuge:['TRAIN','BUS'] }
+		]
+	});
+	assert.equal(bahn.kurz, '2 Verbindungen Prag → Wien, ab 23,80 € je Person');
+	assert.equal((await t.call({ ...regioInput, verkehrsmittel:'bahn', personen:{ jugendliche:12, erwachsene:3 }, zeit:'09:00' })).cache, true);
+	const bus = await t.call({ ...regioInput, von:berlin, verkehrsmittel:'fernbus' });
+	assert.deepEqual(bus.daten.von, { id:10202072, name:'Berlin' });
+	assert.deepEqual(bus.daten.verbindungen.map(v => v.preisAb), [11.9,28]);
+	assert.equal(t.calls[1].address.searchParams.get('fromLocationId'), '10202072');
+	assert.equal(t.calls.length, 2);
+});
+
+test('RegioJet verbraucht ohne passenden Ort oder für Flug kein Tageslimit', async () => {
+	const t = await simulated('regiojet', () => assert.fail('Keine Netzabfrage erwartet'), { secret:false });
+	for (const [eingabe, kurz] of [
+		[{ ...regioInput, von:berlin }, 'RegioJet fährt den Start nicht an (keine Haltestelle im Umkreis von 30 km)'],
+		[{ ...regioInput, nach:{ lat:0, lon:0 } }, 'RegioJet fährt das Ziel nicht an (keine Haltestelle im Umkreis von 30 km)'],
+		[{ ...regioInput, verkehrsmittel:'flug' }, 'RegioJet kennt keine Flüge']
+	]) {
+		const r = await t.call(eingabe);
+		assert.equal(r.status, 'leer');
+		assert.equal(r.kurz, kurz);
+	}
+	const { providers } = await run(t.env, 'provider_status');
+	assert.equal(providers.find(p => p.id === 'regiojet').limit.usedToday, 0);
+	assert.equal(t.calls.length, 0);
+});
+
+test('RegioJet begrenzt die Trefferliste, meldet einen leeren Tag und blockiert bei 403', async () => {
+	const data = fixture('regiojet-suche');
+	const train = data.routes.find(r => r.departureTime.startsWith(regioInput.datum) && r.vehicleTypes[0] === 'TRAIN');
+	const t = await simulated('regiojet', () => Response.json({ routes:Array.from({ length:21 }, () => train) }), { secret:false });
+	assert.equal((await t.call(regioInput)).daten.verbindungen.length, 20);
+	const empty = await t.call({ ...regioInput, datum:'2026-12-30' });
+	assert.equal(empty.status, 'leer');
+	assert.equal(empty.kurz, 'keine buchbare Verbindung Prag → Wien am 30.12.2026');
+	const sperre = await simulated('regiojet', () => new Response('Verboten', { status:403 }), { secret:false });
+	assert.equal((await sperre.call(regioInput)).status, 'fehler');
+	assert.equal((await sperre.store.states()).regiojet.reason, 'HTTP 403');
+	assert.equal((await sperre.call(regioInput)).status, 'uebersprungen');
+	assert.equal(sperre.calls.length, 1);
+});
+
+async function regioWoche(t, students = 0) {
+	const w = await week(t, students);
+	const option = w.saved();
+	const school = t.store.docs.school.get(option.school);
+	const event = t.store.docs.event.get(w.event);
+	// Die gespeicherten Bahnhöfe sollen Vorrang vor den Ortskoordinaten haben.
+	school.station = { ...prag, name:'Prag Hbf', id:'prag' };
+	event.station = { ...wien, name:'Wien Hbf', id:'wien' };
+	await t.store.put('school', school);
+	await t.store.put('event', event);
+	const add = (id, fields = {}) => w.add(id, {
+		mode:'bahn', estimated:false, substitute:false, requestedDate:regioInput.datum, date:regioInput.datum,
+		dep:'2026-12-28T05:15:00Z', arr:'2026-12-28T09:22:00Z', legs:[], ...fields
+	});
+	return { ...w, add };
+}
+
+test('RegioJet-Preis passt zur Abfahrt, sonst zählt der günstigste Tagespreis', async () => {
+	const t = await simulated('regiojet', () => Response.json(fixture('regiojet-suche')), { secret:false });
+	const w = await regioWoche(t);
+	const passend = await w.add('bahn-passend');
+	const unpassend = await w.add('bahn-unpassend', { dep:'2026-12-28T05:16:00Z' });
+	const andererTag = await w.add('bahn-ausweichtag', { dep:'2026-12-29T05:05:00Z', substitute:true, date:'2026-12-29' });
+	const leer = await w.add('bahn-leer', { requestedDate:'2026-12-30' });
+	const result = await w.fetchPrice('regiojet', passend);
+	assert.deepEqual(result.price, {
+		status:'abgefragt', perPerson:26.9, total:26.9, currency:'EUR', source:'RegioJet', tool:'regiojet',
+		at:result.result.stand, link:'https://buchung.example/',
+		note:'Ab-Preis für 1 Person (Tarif REGULAR); Abfahrt 06:05, 191 freie Plätze; Gruppen- und Schülertarife nicht berücksichtigt'
+	});
+	assert.equal(priceError(result.price), null);
+	for (const id of [unpassend,andererTag]) assert.equal((await w.fetchPrice('regiojet', id)).price.perPerson, 23.8);
+	assert.equal(t.calls[0].address.searchParams.get('departureDate'), regioInput.datum);
+	assert.equal(t.calls[0].address.searchParams.get('fromLocationId'), '10202003');
+	const blank = await w.fetchPrice('regiojet', leer);
+	assert.equal(blank.price.status, 'nicht_verfuegbar');
+	assert.equal(blank.price.note, blank.result.kurz);
+	assert.equal(w.saved(leer).prices.length, 1);
+	await assert.rejects(w.fetchPrice('regiojet'), /RegioJet liefert nur Bahn- und Fernbuspreise/);
+});
+
+test('RegioJet rechnet den Preis hoch, nennt zu wenige Plätze und ersetzt nur seinen Preis', async () => {
+	const data = fixture('regiojet-suche');
+	const route = data.routes.find(r => r.departureTime.includes('T23:00') && r.bookable);
+	const t = await simulated('regiojet', () => Response.json(data), { secret:false });
+	const w = await regioWoche(t, 12);
+	const id = await w.add('bus', { mode:'fernbus', dep:'2026-12-28T22:00:00Z' });
+	const r = await w.fetchPrice('regiojet', id);
+	assert.deepEqual([r.price.status, r.price.perPerson, r.price.total], ['hochgerechnet',28,364]);
+	assert.equal(r.price.note, 'nur 11 freie Plätze · Ab-Preis für 1 Person (Tarif REGULAR) auf 13 hochgerechnet; '
+		+ 'Abfahrt 23:00, 11 freie Plätze; Gruppen- und Schülertarife nicht berücksichtigt');
+	assert.equal(priceError(r.price), null);
+	route.priceFrom = 30;
+	t.advance(13 * 3600000);
+	await w.fetchPrice('regiojet', id);
+	assert.deepEqual(w.saved(id).prices.map(p => [p.tool, p.total]), [[undefined,80],['regiojet',390]]);
+});
+
+test('Gesamtlauf mit RegioJet braucht eine Schule und prüft nur aktuelle machbare Bahn- und Busoptionen', async () => {
+	const t = await simulated('regiojet', () => Response.json(fixture('regiojet-suche')), { secret:false });
+	const w = await regioWoche(t);
+	await w.add('bahn-hin');
+	await w.add('bus-rueck', { mode:'fernbus', dir:'rueck' });
+	await w.add('bahn-alt', { stale:true });
+	await w.add('bus-geschaetzt', { mode:'fernbus', estimated:true });
+	await w.add('bahn-verstoss', { violations:['zu spät'], selected:true });
+	await assert.rejects(run(t.env, 'run_event', { event:w.event, only:'regiojet' }), /nur für eine einzelne Schule/);
+	const r = await run(t.env, 'run_event', { event:w.event, group:w.group, only:'regiojet' });
+	assert.deepEqual(r.progress[0].steps.map(s => [s.step,s.provider,s.state,s.ok]),
+		[['hin.bahn','regiojet','ok',true], ['rueck.fernbus','regiojet','ok',true]]);
+	assert.equal(t.calls.length, 2);
+	assert.equal(t.calls[1].address.searchParams.get('fromLocationId'), '10202052');
+	assert.equal(t.calls[1].address.searchParams.get('toLocationId'), '10202003');
 });

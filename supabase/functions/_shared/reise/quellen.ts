@@ -4,7 +4,12 @@
  * blockieren sofort, 403 bei Werkzeugen ohne Schlüssel ebenso. Bot-Schutz wird nie umgangen.
  */
 import { Fail, FAHRZEUGE, isCurrency, type Env, type Fahrzeug, type Leg, type Option, type LogState, type Belegpreis, type School } from './modell.ts';
-import { addDays, airportsNear, DIRS, EINST, estimate, hash, haversine, isDate, isTime, MODES, QUELLEN, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
+import {
+	addDays, airportsNear, DIRS, EINST, estimate, hash, haversine, isDate, isTime, MODES, QUELLEN,
+	zonedToUtc, type Dir, type Mode, type Pos
+} from './rechnen.ts';
+
+import REGIOJET from './config/regiojet_orte.json' with { type: 'json' };
 
 import { tarif, type Verbindung, type TarifAbschnitt } from './tarif.ts';
 
@@ -15,7 +20,7 @@ export interface QCfg {
 	an: boolean; modul: boolean; lauf: boolean; nur_auf_klick: boolean; schluessel: string | null;
 	abstand_ms: number; tageslimit: number | null; monatslimit: number | null; cache_stunden: number;
 	kosten_cent_je_aufruf: number; monatsdeckel_cent: number | null;
-	basis?: string; basis_env?: string; nachweis?: string; bedingungen?: string; buchungsfenster_tage?: number;
+	basis?: string; basis_env?: string; nachweis?: string; bedingungen?: string; nutzung_hinweis?: string; buchungsfenster_tage?: number;
 	/** Seite, auf der man den Schlüssel bekommt, und ein Satz dazu */
 	schluessel_url?: string; schluessel_hinweis?: string;
 }
@@ -398,8 +403,88 @@ const aerodatabox: Modul = {
 	}
 };
 
+type RegioJetOrt = (typeof REGIOJET.orte)[number];
+type RegioJetStadt = Pick<RegioJetOrt, 'id' | 'name'>;
+
+function regiojetOrt(pos: Pos, art: string): RegioJetStadt | null {
+	let distanz = EINST.regiojet_umkreis_km;
+	let naechste: RegioJetStadt | null = null;
+	for (const ort of REGIOJET.orte) {
+		if (!ort.arten.includes(art)) continue;
+		const km = haversine(pos, ort);
+		if (km > distanz || (km === distanz && naechste)) continue;
+		distanz = km;
+		naechste = { id: ort.id, name: ort.name };
+	}
+	return naechste;
+}
+
+function regiojetStrecke(input: Eingabe) {
+	if (input.verkehrsmittel === 'flug') return { grund: 'RegioJet kennt keine Flüge' };
+	const art = input.verkehrsmittel === 'fernbus' ? 'BUS_STATION' : 'TRAIN_STATION';
+	const umkreis = `(keine Haltestelle im Umkreis von ${EINST.regiojet_umkreis_km} km)`;
+	const von = regiojetOrt(input.von, art);
+	if (!von) return { grund: `RegioJet fährt den Start nicht an ${umkreis}` };
+	const nach = regiojetOrt(input.nach, art);
+	if (!nach) return { grund: `RegioJet fährt das Ziel nicht an ${umkreis}` };
+	return { von, nach };
+}
+
+export interface RegioJetVerbindung {
+	ab: string; an: string; preisAb: number; preisBis: number | null;
+	umstiege: number | null; freiePlaetze: number | null; fahrzeuge: string[];
+}
+export interface RegioJetDaten {
+	von: RegioJetStadt; nach: RegioJetStadt; abgefragtePersonen: 1; waehrung: 'EUR';
+	verbindungen: RegioJetVerbindung[];
+}
+interface RegioJetAntwort {
+	routes?: Array<{
+		departureTime?: string; arrivalTime?: string; bookable?: boolean; vehicleTypes?: string[];
+		priceFrom?: number; priceTo?: number; transfersCount?: number; freeSeatsCount?: number;
+	}>;
+}
+
+const regiojet: Modul = {
+	beispiel: {
+		von: { lat: 50.0864, lon: 14.4412 }, nach: { lat: 48.1803, lon: 16.4058 },
+		datum: '2026-12-28', verkehrsmittel: 'bahn'
+	},
+	async run(ctx, input) {
+		const strecke = regiojetStrecke(input);
+		if (!strecke.von) return { daten: null, leer: true, kurz: strecke.grund };
+		const { von, nach } = strecke;
+		const query = new URLSearchParams({
+			fromLocationId: String(von.id), fromLocationType: 'CITY',
+			toLocationId: String(nach.id), toLocationType: 'CITY',
+			departureDate: input.datum, tariffs: 'REGULAR'
+		});
+		const headers = { 'X-Currency': 'EUR', 'X-Lang': 'de', Accept: 'application/json' };
+		const raw = await ctx.get(`${ctx.basis}/routes/search/simple?${query}`, { headers }) as RegioJetAntwort | null;
+		const verbindungen = (raw?.routes ?? []).flatMap((r): RegioJetVerbindung[] => {
+			const { departureTime: ab, arrivalTime: an, priceFrom: preisAb, vehicleTypes: fahrzeuge } = r;
+			if (!isoTime(ab) || !isoTime(an) || ab.slice(0, 10) !== input.datum || r.bookable === false) return [];
+			if (typeof preisAb !== 'number' || !Number.isFinite(preisAb) || preisAb < 0 || !Array.isArray(fahrzeuge)) return [];
+			const passt = input.verkehrsmittel === 'fernbus'
+				? fahrzeuge.length > 0 && fahrzeuge.every(f => f === 'BUS')
+				: fahrzeuge.includes('TRAIN');
+			if (!passt) return [];
+			return [{
+				ab, an, preisAb, preisBis: r.priceTo ?? null, umstiege: r.transfersCount ?? null,
+				freiePlaetze: r.freeSeatsCount ?? null, fahrzeuge
+			}];
+		}).sort((a, b) => Date.parse(a.ab) - Date.parse(b.ab)).slice(0, 20);
+		const daten: RegioJetDaten = { von, nach, abgefragtePersonen: 1, waehrung: 'EUR', verbindungen };
+		const route = `${von.name} → ${nach.name}`;
+		if (!verbindungen.length) return { daten, leer: true, kurz: `keine buchbare Verbindung ${route} am ${shortDate(input.datum)}` };
+		const abPreis = Math.min(...verbindungen.map(v => v.preisAb));
+		const anzahl = `${verbindungen.length} ${verbindungen.length === 1 ? 'Verbindung' : 'Verbindungen'}`;
+		return { daten, leer: false, kurz: `${anzahl} ${route}, ab ${decimal(abPreis)} € je Person` };
+	}
+};
+
 export const MODULE: Record<string, Modul> = {
-	transitous, formel, tarifregel, ezb_kurs, belege_historie, ors_strasse, duffel, serpapi_flights, aerodatabox,
+	transitous, formel, tarifregel, ezb_kurs, belege_historie, ors_strasse, duffel, serpapi_flights, aerodatabox, regiojet,
 	pkw_modell: strassenModell('pkw'), reisebus_modell: strassenModell('reisebus')
 };
 
@@ -442,7 +527,9 @@ export async function statusSnapshot(env: Env, event?: string) {
 	return { states, global, local, costs, keys };
 }
 
-export async function providerInfo(env: Env, id: string, event?: string, snapshot?: Awaited<ReturnType<typeof statusSnapshot>>) {
+export async function providerInfo(
+	env: Env, id: string, event?: string, snapshot?: Awaited<ReturnType<typeof statusSnapshot>>, nurLokal = false
+) {
 	const c = Q[id], now = utc(env);
 	const { states, global, local, costs, keys } = snapshot ?? await statusSnapshot(env, event);
 	const state = states[id], globalSwitch = global[id] ?? null, override = local[id] ?? null;
@@ -464,10 +551,12 @@ export async function providerInfo(env: Env, id: string, event?: string, snapsho
 		const level = override !== null ? 'Projektwoche' : globalSwitch !== null ? 'Arbeitsbereich' : 'Voreinstellung';
 		off = `${c.name} ist ausgeschaltet (${level}).`;
 	} else if (required && !secret) off = `${c.name}: Schlüssel ${c.schluessel} ist nicht hinterlegt.`;
-	else if (c.basis && !env.contact) off = `${c.name}: Kontaktadresse für den User-Agent fehlt (REISE_CONTACT).`;
-	else if (limit.perDay !== null && limit.usedToday >= limit.perDay) off = limitMessage(c, false);
-	else if (limit.perMonth !== null && limit.usedMonth >= limit.perMonth) off = limitMessage(c, true);
-	else if (c.monatsdeckel_cent !== null && monthCents + c.kosten_cent_je_aufruf > c.monatsdeckel_cent) off = capMessage(c, monthCents);
+	else if (!nurLokal && c.basis && !env.contact) off = `${c.name}: Kontaktadresse für den User-Agent fehlt (REISE_CONTACT).`;
+	else if (!nurLokal && limit.perDay !== null && limit.usedToday >= limit.perDay) off = limitMessage(c, false);
+	else if (!nurLokal && limit.perMonth !== null && limit.usedMonth >= limit.perMonth) off = limitMessage(c, true);
+	else if (!nurLokal && c.monatsdeckel_cent !== null && monthCents + c.kosten_cent_je_aufruf > c.monatsdeckel_cent) {
+		off = capMessage(c, monthCents);
+	}
 	return { state, switch: globalSwitch, override, enabled, limit, cost: {
 		perCallCents: c.kosten_cent_je_aufruf, monthCapCents: c.monatsdeckel_cent, monthCents
 	}, key: { required, set: secret, source, updatedAt, url: c.schluessel_url ?? null, hint: c.schluessel_hinweis ?? null }, off };
@@ -505,6 +594,7 @@ function normalized(input: Eingabe, id: string): Eingabe {
 	}
 	if (id === 'pkw_modell' || id === 'reisebus_modell') return { von: pos(input.von), nach: pos(input.nach), datum: input.datum };
 	const mode = input.verkehrsmittel ?? 'bahn';
+	if (id === 'regiojet') return { von: pos(input.von), nach: pos(input.nach), datum: input.datum, verkehrsmittel: mode };
 	if (id === 'transitous') return {
 		von: pos(input.von), nach: pos(input.nach), datum: input.datum, verkehrsmittel: mode,
 		richtung: input.richtung ?? 'hin', zeit: input.zeit ?? '12:00', zeitzone: input.zeitzone ?? EINST.zeitzone_ziel
@@ -666,7 +756,8 @@ async function execute(
 				stand: hit!.at, kurz: String(redact(saved.kurz, secrets)), cache: true, kosten: 0, veraltet: !!reason, ...(reason ? { grund: reason } : {}) };
 		};
 		try {
-			const info = await providerInfo(env, id, lauf.event);
+			const regiojetLokal = id === 'regiojet' && !network;
+			const info = await providerInfo(env, id, lauf.event, undefined, regiojetLokal);
 			if (info.off) throw new ToolStop(info.off, 'uebersprungen');
 			if (!invoke) throw new ToolStop(`${c.name}: kein Einzelaufruf vorgesehen.`, 'uebersprungen');
 			const basis = network ? (c.basis_env && env.base(c.basis_env)) || c.basis || '' : '';
@@ -688,7 +779,7 @@ async function execute(
 				if (!hit) throw new ToolStop('Lauf ohne Netz.', 'uebersprungen');
 				result = await cached('Lauf ohne Netz.');
 			} else {
-				const ohneAbfrage = !network && (id === 'ezb_kurs' || isFlugWerkzeug(id));
+				const ohneAbfrage = regiojetLokal || (!network && (id === 'ezb_kurs' || isFlugWerkzeug(id)));
 				const mitLimit = c.tageslimit !== null || c.monatslimit !== null || c.kosten_cent_je_aufruf > 0;
 				if (!ohneAbfrage && (network || mitLimit)) {
 					const billing = { perCallCents: c.kosten_cent_je_aufruf, capCents: c.monatsdeckel_cent };
@@ -758,7 +849,8 @@ export async function runTool(env: Env, id: string, input: Eingabe, lauf?: Lauf)
 	const run = lauf ?? { run: await startRun(env) };
 	const flug = isFlugWerkzeug(id);
 	const flugOrtOffen = flug && (!args.von.iata || (id !== 'aerodatabox' && !args.nach.iata));
-	const network = !!Q[id].basis && !flugOrtOffen
+	const regiojetOrtOffen = id === 'regiojet' && Boolean(regiojetStrecke(args).grund);
+	const network = !!Q[id].basis && !flugOrtOffen && !regiojetOrtOffen
 		&& !(id === 'transitous' && args.verkehrsmittel === 'flug') && !(id === 'ezb_kurs' && args.waehrung === 'EUR');
 	const cacheInput = flug ? flugCache(args, id) : args;
 	return execute(env, id, cacheInput, run, mod ? (ctx) => mod.run(ctx, calculation) : undefined, network);

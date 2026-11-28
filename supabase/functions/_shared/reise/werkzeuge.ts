@@ -14,7 +14,7 @@ import {
 	bookingLinks, geocode, isFlugWerkzeug, isRailStop, MODULE, providerInfo, Q, runId, runTool,
 	startRun, statusSnapshot, tresorName, umstiegeText,
 	type Abschluss, type Eingabe, type Ergebnis, type FlugAngebote, type FlughafenZiele, type FlugWerkzeug,
-	type Itinerary, type Lauf, type Referenzkurs, type Strasse
+	type Itinerary, type Lauf, type Referenzkurs, type RegioJetDaten, type RegioJetVerbindung, type Strasse
 } from './quellen.ts';
 import {
 	addDays, airport, airportsNear, budget, budgetVerlauf, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, flightRestriction, hash, haversine,
@@ -376,6 +376,59 @@ async function roadFor(db: Db, env: Env, g: Group, s: School, e: Event, lauf: La
 		steps.push({ step, ok: !!data, message: result!.grund ?? result!.kurz, state: result!.status, provider: tool });
 	}
 	return steps;
+}
+
+function regiojetAuswahl(o: Option, verbindungen: RegioJetVerbindung[]) {
+	const dep = o.dep;
+	const zeitzone = o.legs[0]?.fromTz ?? EINST.zeitzone_ziel;
+	const zeit = Date.parse(dep ?? '');
+	const amReisetag = dep && Number.isFinite(zeit) && localDay(dep, zeitzone) === o.requestedDate;
+	const abfahrt = amReisetag ? zeit : NaN;
+	let passend: RegioJetVerbindung | undefined;
+	let guenstig: RegioJetVerbindung | undefined;
+	let abstand = Infinity;
+	for (const v of verbindungen) {
+		if (!guenstig || v.preisAb < guenstig.preisAb) guenstig = v;
+		const diff = Math.abs(Date.parse(v.ab) - abfahrt);
+		if (diff <= 10 * 60000 && diff < abstand) {
+			passend = v;
+			abstand = diff;
+		}
+	}
+	return passend ?? guenstig;
+}
+
+async function regiojetAbfrage(db: Db, env: Env, o: Option, g: Group, s: School, e: Event, lauf: Lauf) {
+	const job = `RegioJet ${MODE_NAME[o.mode]} ${DIR_NAME[o.dir]}, ${fmtDate(o.requestedDate)}`;
+	const result = s.station || (s.lat != null && s.lon != null)
+		? await runTool(env, 'regiojet', toolInput(s, e, g, o.dir, o.mode, o.requestedDate, true), { ...lauf, job })
+		: {
+			status: 'leer', daten: null, quelle: Q.regiojet.name, stand: env.now().toISOString(),
+			kurz: 'Ort der Schule nicht zugeordnet.', cache: false, veraltet: false, kosten: 0
+		} satisfies Ergebnis;
+	const verbindungen = result.status === 'ok' ? (result.daten as RegioJetDaten).verbindungen : [];
+	const v = regiojetAuswahl(o, verbindungen);
+	const preis: Price = {
+		total: null, perPerson: null, currency: 'EUR', source: result.quelle, at: result.stand,
+		status: 'nicht_verfuegbar', tool: 'regiojet', note: result.grund ?? result.kurz
+	};
+	if (!v) return { result, price: preis, state: result.status };
+
+	const n = persons(g);
+	const plaetze = v.freiePlaetze === null ? 'freie Plätze unbekannt' : `${v.freiePlaetze} freie Plätze`;
+	const knapp = v.freiePlaetze !== null && v.freiePlaetze < n ? `nur ${plaetze} · ` : '';
+	const hochgerechnet = n === 1 ? '' : ` auf ${n} hochgerechnet`;
+	const tarif = `Ab-Preis für 1 Person (Tarif REGULAR)${hochgerechnet}`;
+	preis.note = `${knapp}${tarif}; Abfahrt ${v.ab.slice(11, 16)}, ${plaetze}; Gruppen- und Schülertarife nicht berücksichtigt`;
+	preis.perPerson = v.preisAb;
+	preis.total = Math.round(v.preisAb * n * 100) / 100;
+	preis.status = n === 1 ? 'abgefragt' : 'hochgerechnet';
+	if (o.links[0]) preis.link = o.links[0].url;
+	const fehler = priceError(preis);
+	if (fehler) throw new Fail(fehler);
+	o.prices = [...o.prices.filter(p => p.tool !== 'regiojet'), preis];
+	await db.save('option', o);
+	return { result, price: preis, state: result.status };
 }
 
 function flugplanHinweis(daten: FlughafenZiele, ziel: string, stand: string) {
@@ -745,6 +798,7 @@ async function aktualisiereBeleg(db: Db, env: Env, beleg: Beleg, statusNeu = tru
 	const verworfen = beleg.status === 'verworfen';
 	for (const f of preise) {
 		if (verworfen) f.geprueft = false;
+		// Unvollständiger geprüfter Altbestand soll das Aktualisieren der anderen Preise nicht abbrechen.
 		if (f.geprueft && f.zaehlt !== false && !belegpreisVollstaendig(f)) continue;
 		f.hinweise = belegHinweise(f, beleg, preise);
 		await db.save('belegpreis', f);
@@ -1458,14 +1512,17 @@ export const TOOLS: Record<string, Tool> = {
 			const src = S(p.source ?? p.provider ?? 'formel', 'source', 40);
 			if (!Object.hasOwn(Q, src)) throw new Fail('Werkzeug unbekannt.');
 			if (isFlugWerkzeug(src) && o.mode !== 'flug') throw new Fail(`${Q[src].name} liefert nur Flugpreise.`);
+			if (src === 'regiojet' && o.mode === 'flug') throw new Fail('RegioJet liefert nur Bahn- und Fernbuspreise.');
 			if (src !== 'formel' && src !== 'tarifregel' && src !== 'belege_historie' && !o.selected && o.violations?.length) {
 				throw new Fail(`Diese Verbindung ist nicht machbar (${o.violations.join('; ')}); dafür wird kein Preis abgefragt.`);
 			}
 			if (src === 'manuell') throw new Fail('Handpreise trägt set_manual_price ein.');
 			const run = await startRun(env, p.run);
 			const g = await db.get<Group>('group', o.group, 'Gruppe'), s = await db.get<School>('school', o.school, 'Schule'), e = await eventOf(db, { event: o.event });
-			if (isFlugWerkzeug(src)) {
-				const { result, price } = await flugAbfrage(db, env, o, g, src, { run, event: e.id, group: g.id });
+			if (isFlugWerkzeug(src) || src === 'regiojet') {
+				const lauf = { run, event: e.id, group: g.id };
+				const { result, price } = src === 'regiojet' ? await regiojetAbfrage(db, env, o, g, s, e, lauf)
+					: await flugAbfrage(db, env, o, g, src, lauf);
 				return { run, option: o.id, price, prices: o.prices, effective: bestPrice(o), result };
 			}
 			if (src === 'tarifregel' || src === 'belege_historie') {
@@ -1574,7 +1631,8 @@ export const TOOLS: Record<string, Tool> = {
 					delivers: c.liefert, module: c.modul, runnable: c.lauf, clickOnly: c.nur_auf_klick, default: c.an,
 					...info, ...(event ? { override } : {}), cacheHours: c.cache_stunden, example: MODULE[id]?.beispiel ?? null,
 					blockedAt: state?.blockedAt ?? null, pausedUntil: state?.pausedUntil ?? null,
-					lastError: state?.lastError ?? null, lastAt: state?.lastAt ?? null, attribution: c.nachweis ?? null
+					lastError: state?.lastError ?? null, lastAt: state?.lastAt ?? null, attribution: c.nachweis ?? null,
+					usageNote: c.nutzung_hinweis ?? null
 				});
 			}
 			return { providers, contactSet: !!env.contact, settings: EINST, programYears: Object.keys(ERASMUS) };
@@ -1604,8 +1662,9 @@ export const TOOLS: Record<string, Tool> = {
 			const only = p.only;
 			const strassenLauf = only === 'pkw_modell' || only === 'reisebus_modell' || only === 'ors_strasse';
 			const flugLauf = isFlugWerkzeug(only);
-			if (flugLauf && p.group === undefined) throw new Fail('Preiswerkzeuge laufen nur für eine einzelne Schule.');
-			if (only !== undefined && !strassenLauf && !flugLauf
+			const preisLauf = flugLauf || only === 'regiojet';
+			if (preisLauf && p.group === undefined) throw new Fail('Preiswerkzeuge laufen nur für eine einzelne Schule.');
+			if (only !== undefined && !strassenLauf && !preisLauf
 				&& only !== 'transitous' && only !== 'formel' && only !== 'tarifregel' && only !== 'belege_historie') {
 				throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
 			}
@@ -1623,13 +1682,15 @@ export const TOOLS: Record<string, Tool> = {
 				const s = await db.get<School>('school', g.school, 'Schule');
 				if (strassenLauf) {
 					steps.push(...await roadFor(db, env, g, s, e, lauf, only as string));
-				} else if (flugLauf) {
+				} else if (preisLauf) {
 					const options = (await db.all<Option>('option')).filter(o =>
-						o.group === g.id && o.mode === 'flug' && !o.stale && !o.violations?.length);
+						o.group === g.id && !o.stale && !o.violations?.length
+						&& (flugLauf ? o.mode === 'flug' : o.mode !== 'flug' && !o.estimated));
 					for (const o of options) {
-						const { result, price, state } = await flugAbfrage(db, env, o, g, only, lauf);
+						const { result, price, state } = only === 'regiojet' ? await regiojetAbfrage(db, env, o, g, s, e, lauf)
+							: await flugAbfrage(db, env, o, g, only, lauf);
 						const message = price.note ?? result.grund ?? result.kurz;
-						steps.push({ step: `${o.dir}.flug`, provider: only, state, ok: state === 'ok', message });
+						steps.push({ step: `${o.dir}.${o.mode}`, provider: only, state, ok: state === 'ok', message });
 					}
 				} else if (only === 'tarifregel') {
 					for (const dir of DIRS) steps.push(await tariffsForDirection(db, env, g, s, e, dir, lauf));

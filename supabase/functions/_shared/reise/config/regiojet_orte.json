@@ -1,0 +1,1859 @@
+{
+ "hinweis": "Städte aus der Ortsliste von RegioJet (consts/locations); Koordinaten = Mittel der verfügbaren Haltestellen.",
+ "stand": "2026-11-28",
+ "orte": [
+  {
+   "id": 4111558001,
+   "name": "Amstetten",
+   "land": "AT",
+   "lat": 48.1218,
+   "lon": 14.8772,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 4111558003,
+   "name": "Attnang-Puchheim",
+   "land": "AT",
+   "lat": 48.0123,
+   "lon": 13.7212,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 888040004,
+   "name": "Innsbruck",
+   "land": "AT",
+   "lat": 47.2633,
+   "lon": 11.4009,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 888040001,
+   "name": "Linz",
+   "land": "AT",
+   "lat": 48.3005,
+   "lon": 14.3027,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 888040003,
+   "name": "Salzburg",
+   "land": "AT",
+   "lat": 47.8128,
+   "lon": 13.0457,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 4111558000,
+   "name": "St. Pölten",
+   "land": "AT",
+   "lat": 48.208,
+   "lon": 15.6248,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 4111558002,
+   "name": "Wels",
+   "land": "AT",
+   "lat": 48.1658,
+   "lon": 14.0269,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202052,
+   "name": "Wien",
+   "land": "AT",
+   "lat": 48.1803,
+   "lon": 16.4058,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202044,
+   "name": "Brüssel",
+   "land": "BE",
+   "lat": 50.8348,
+   "lon": 4.3328,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202020,
+   "name": "Bern",
+   "land": "CH",
+   "lat": 46.9638,
+   "lon": 7.4335,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202069,
+   "name": "Genf",
+   "land": "CH",
+   "lat": 46.2085,
+   "lon": 6.1469,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202068,
+   "name": "Lausanne",
+   "land": "CH",
+   "lat": 46.5365,
+   "lon": 6.6232,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 4552142001,
+   "name": "Lugano",
+   "land": "CH",
+   "lat": 46.0038,
+   "lon": 8.9482,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 4552142000,
+   "name": "Luzern",
+   "land": "CH",
+   "lat": 47.0469,
+   "lon": 8.3157,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202066,
+   "name": "St.Gallen",
+   "land": "CH",
+   "lat": 47.4223,
+   "lon": 9.3666,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202067,
+   "name": "Zürich",
+   "land": "CH",
+   "lat": 47.3804,
+   "lon": 8.5377,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 3741270003,
+   "name": "Blansko",
+   "land": "CZ",
+   "lat": 49.3521,
+   "lon": 16.6481,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 2147875000,
+   "name": "Bohumín",
+   "land": "CZ",
+   "lat": 49.9011,
+   "lon": 18.3592,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202002,
+   "name": "Brünn",
+   "land": "CZ",
+   "lat": 49.2006,
+   "lon": 16.6152,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1313136001,
+   "name": "Bystřice (Třinec)",
+   "land": "CZ",
+   "lat": 49.6365,
+   "lon": 18.7174,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 165611000,
+   "name": "Břeclav",
+   "land": "CZ",
+   "lat": 48.7539,
+   "lon": 16.8926,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 721174001,
+   "name": "Cheb",
+   "land": "CZ",
+   "lat": 50.0746,
+   "lon": 12.3797,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 1084369003,
+   "name": "Chomutov",
+   "land": "CZ",
+   "lat": 50.4601,
+   "lon": 13.4088,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202064,
+   "name": "Frýdek-Místek",
+   "land": "CZ",
+   "lat": 49.6784,
+   "lon": 18.3509,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 8825709002,
+   "name": "Golčův Jeníkov",
+   "land": "CZ",
+   "lat": 49.8217,
+   "lon": 15.4736,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5845172001,
+   "name": "Havlíčkův Brod",
+   "land": "CZ",
+   "lat": 49.5992,
+   "lon": 15.588,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 372842004,
+   "name": "Havířov",
+   "land": "CZ",
+   "lat": 49.7911,
+   "lon": 18.4125,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 372842003,
+   "name": "Hranice na M.",
+   "land": "CZ",
+   "lat": 49.5658,
+   "lon": 17.7423,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 17554000,
+   "name": "Jihlava",
+   "land": "CZ",
+   "lat": 49.4059,
+   "lon": 15.5879,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1303398000,
+   "name": "Jirkov",
+   "land": "CZ",
+   "lat": 50.4985,
+   "lon": 13.4501,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 17904010,
+   "name": "Karlovy Vary",
+   "land": "CZ",
+   "lat": 50.2304,
+   "lon": 12.8671,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 4961571001,
+   "name": "Kojetín",
+   "land": "CZ",
+   "lat": 49.3445,
+   "lon": 17.302,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 3088840000,
+   "name": "Kolín",
+   "land": "CZ",
+   "lat": 50.0252,
+   "lon": 15.2134,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 17904000,
+   "name": "Kroměříž",
+   "land": "CZ",
+   "lat": 49.2992,
+   "lon": 17.3967,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5676930002,
+   "name": "Kutná Hora",
+   "land": "CZ",
+   "lat": 49.962,
+   "lon": 15.2999,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5676930001,
+   "name": "Kuřim",
+   "land": "CZ",
+   "lat": 49.3007,
+   "lon": 16.5343,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 3741270002,
+   "name": "Letovice",
+   "land": "CZ",
+   "lat": 49.5561,
+   "lon": 16.571,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 17904003,
+   "name": "Liberec",
+   "land": "CZ",
+   "lat": 50.7642,
+   "lon": 15.0518,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 7070607001,
+   "name": "Lipník nad Bečvou",
+   "land": "CZ",
+   "lat": 49.5291,
+   "lon": 17.5732,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5010254221,
+   "name": "Litoměřice",
+   "land": "CZ",
+   "lat": 50.5328,
+   "lon": 14.1389,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1084369001,
+   "name": "Louny",
+   "land": "CZ",
+   "lat": 50.3548,
+   "lon": 13.8047,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5812839004,
+   "name": "Lysá nad Labem",
+   "land": "CZ",
+   "lat": 50.1959,
+   "lon": 14.8421,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 2624922002,
+   "name": "Moravské Budějovice",
+   "land": "CZ",
+   "lat": 49.0565,
+   "lon": 15.8085,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 1084369000,
+   "name": "Most",
+   "land": "CZ",
+   "lat": 50.5047,
+   "lon": 13.6488,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5010254426,
+   "name": "Mělník",
+   "land": "CZ",
+   "lat": 50.3529,
+   "lon": 14.4921,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5009205000,
+   "name": "Nezamyslice",
+   "land": "CZ",
+   "lat": 49.3357,
+   "lon": 17.1613,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202032,
+   "name": "Nový Jičín",
+   "land": "CZ",
+   "lat": 49.5955,
+   "lon": 18.0129,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5812839003,
+   "name": "Nymburk",
+   "land": "CZ",
+   "lat": 50.1931,
+   "lon": 15.0459,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1558067000,
+   "name": "Návsí (Jablunkov)",
+   "land": "CZ",
+   "lat": 49.5901,
+   "lon": 18.7548,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202031,
+   "name": "Olomouc",
+   "land": "CZ",
+   "lat": 49.5833,
+   "lon": 17.2513,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 3741270000,
+   "name": "Opava východ",
+   "land": "CZ",
+   "lat": 49.9344,
+   "lon": 17.9082,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202000,
+   "name": "Ostrava",
+   "land": "CZ",
+   "lat": 49.8201,
+   "lon": 18.2625,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 372842000,
+   "name": "Pardubice",
+   "land": "CZ",
+   "lat": 50.0321,
+   "lon": 15.7572,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 2624922003,
+   "name": "Pavlice",
+   "land": "CZ",
+   "lat": 48.9727,
+   "lon": 15.896,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202004,
+   "name": "Pilsen",
+   "land": "CZ",
+   "lat": 49.7465,
+   "lon": 13.3628,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5812839002,
+   "name": "Poděbrady",
+   "land": "CZ",
+   "lat": 50.1495,
+   "lon": 15.1236,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202003,
+   "name": "Prag",
+   "land": "CZ",
+   "lat": 50.0864,
+   "lon": 14.4412,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 17904007,
+   "name": "Písek",
+   "land": "CZ",
+   "lat": 49.2995,
+   "lon": 14.1461,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 2370326001,
+   "name": "Přerov",
+   "land": "CZ",
+   "lat": 49.4469,
+   "lon": 17.447,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 8825709005,
+   "name": "Přibyslav",
+   "land": "CZ",
+   "lat": 49.57,
+   "lon": 15.7429,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 423394000,
+   "name": "Příbor",
+   "land": "CZ",
+   "lat": 49.6406,
+   "lon": 18.1407,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 4406925000,
+   "name": "Skalice nad Svitavou",
+   "land": "CZ",
+   "lat": 49.4799,
+   "lon": 16.6097,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 721174000,
+   "name": "Sokolov",
+   "land": "CZ",
+   "lat": 50.1814,
+   "lon": 12.6559,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5812839005,
+   "name": "Stará Boleslav",
+   "land": "CZ",
+   "lat": 50.2096,
+   "lon": 14.6921,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 4961571003,
+   "name": "Studénka",
+   "land": "CZ",
+   "lat": 49.7077,
+   "lon": 18.0667,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5095523141,
+   "name": "Suchdol n.Odrou",
+   "land": "CZ",
+   "lat": 49.6426,
+   "lon": 17.9392,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 3741270001,
+   "name": "Svitavy",
+   "land": "CZ",
+   "lat": 49.7592,
+   "lon": 16.4795,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 8825709003,
+   "name": "Světlá nad Sázavou",
+   "land": "CZ",
+   "lat": 49.6702,
+   "lon": 15.4171,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 8825709004,
+   "name": "Tišnov",
+   "land": "CZ",
+   "lat": 49.3467,
+   "lon": 16.4192,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 508808001,
+   "name": "Třinec centrum",
+   "land": "CZ",
+   "lat": 49.6712,
+   "lon": 18.6805,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5812839001,
+   "name": "Velký Osek",
+   "land": "CZ",
+   "lat": 50.1019,
+   "lon": 15.1931,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 2624922004,
+   "name": "Vranovská Ves",
+   "land": "CZ",
+   "lat": 48.949,
+   "lon": 15.9204,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 4961571000,
+   "name": "Vyškov na Moravě",
+   "land": "CZ",
+   "lat": 49.2784,
+   "lon": 16.9919,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5812839006,
+   "name": "Všetaty",
+   "land": "CZ",
+   "lat": 50.2825,
+   "lon": 14.585,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 17653000,
+   "name": "Zlín",
+   "land": "CZ",
+   "lat": 49.2177,
+   "lon": 17.6281,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 1742368001,
+   "name": "Znaim",
+   "land": "CZ",
+   "lat": 48.8594,
+   "lon": 16.0462,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 372842002,
+   "name": "Zábřeh na Moravě",
+   "land": "CZ",
+   "lat": 49.8724,
+   "lon": 16.8872,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202105,
+   "name": "Ústí n.L.",
+   "land": "CZ",
+   "lat": 50.6561,
+   "lon": 14.0408,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1313136000,
+   "name": "Česká Třebová",
+   "land": "CZ",
+   "lat": 49.8975,
+   "lon": 16.4472,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 17904008,
+   "name": "České Budějovice",
+   "land": "CZ",
+   "lat": 48.9725,
+   "lon": 14.4873,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 17904009,
+   "name": "Český Krumlov",
+   "land": "CZ",
+   "lat": 48.8136,
+   "lon": 14.3189,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 508808000,
+   "name": "Český Těšín",
+   "land": "CZ",
+   "lat": 49.7435,
+   "lon": 18.6231,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 8825709001,
+   "name": "Čáslav",
+   "land": "CZ",
+   "lat": 49.9151,
+   "lon": 15.3946,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5010254372,
+   "name": "Štětí",
+   "land": "CZ",
+   "lat": 50.4567,
+   "lon": 14.3933,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 2624922001,
+   "name": "Želetava",
+   "land": "CZ",
+   "lat": 49.1441,
+   "lon": 15.6718,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5845172002,
+   "name": "Žďár nad Sázavou",
+   "land": "CZ",
+   "lat": 49.5542,
+   "lon": 15.9396,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202072,
+   "name": "Berlin",
+   "land": "DE",
+   "lat": 52.492,
+   "lon": 13.3218,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202071,
+   "name": "Dresden",
+   "land": "DE",
+   "lat": 51.0394,
+   "lon": 13.7318,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202104,
+   "name": "Düsseldorf",
+   "land": "DE",
+   "lat": 51.2228,
+   "lon": 6.7954,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202023,
+   "name": "Frankfurt am Main",
+   "land": "DE",
+   "lat": 50.0786,
+   "lon": 8.6206,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 241620000,
+   "name": "Köln/Bonn Flughafen",
+   "land": "DE",
+   "lat": 50.8812,
+   "lon": 7.1177,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202006,
+   "name": "München",
+   "land": "DE",
+   "lat": 48.2493,
+   "lon": 11.6699,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202021,
+   "name": "Nürnberg",
+   "land": "DE",
+   "lat": 49.4477,
+   "lon": 11.0856,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202009,
+   "name": "Stuttgart",
+   "land": "DE",
+   "lat": 48.7999,
+   "lon": 9.0046,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 2651667000,
+   "name": "Lyon",
+   "land": "FR",
+   "lat": 45.7263,
+   "lon": 4.8281,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202096,
+   "name": "Paris",
+   "land": "FR",
+   "lat": 48.8353,
+   "lon": 2.3805,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 1805420001,
+   "name": "Straßburg",
+   "land": "FR",
+   "lat": 48.5742,
+   "lon": 7.7543,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 3334999001,
+   "name": "Biograd na Moru",
+   "land": "HR",
+   "lat": 43.9374,
+   "lon": 15.4435,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5358041023,
+   "name": "Crikvenica",
+   "land": "HR",
+   "lat": 45.1725,
+   "lon": 14.6923,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 3334999002,
+   "name": "Pakoštane",
+   "land": "HR",
+   "lat": 43.9146,
+   "lon": 15.5093,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 271526009,
+   "name": "Primošten",
+   "land": "HR",
+   "lat": 43.588,
+   "lon": 15.9251,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5362782005,
+   "name": "Rijeka",
+   "land": "HR",
+   "lat": 45.3278,
+   "lon": 14.4372,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 271526010,
+   "name": "Split",
+   "land": "HR",
+   "lat": 43.5033,
+   "lon": 16.4432,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 3334999000,
+   "name": "Sukošan",
+   "land": "HR",
+   "lat": 44.0471,
+   "lon": 15.3137,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 271526013,
+   "name": "Trogir",
+   "land": "HR",
+   "lat": 43.5184,
+   "lon": 16.2509,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 3334999003,
+   "name": "Vodice",
+   "land": "HR",
+   "lat": 43.7592,
+   "lon": 15.7785,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 307730007,
+   "name": "Zadar",
+   "land": "HR",
+   "lat": 44.1063,
+   "lon": 15.2413,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 271526012,
+   "name": "Šibenik",
+   "land": "HR",
+   "lat": 43.7323,
+   "lon": 15.8931,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202091,
+   "name": "Budapest",
+   "land": "HU",
+   "lat": 47.4807,
+   "lon": 19.0503,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202089,
+   "name": "Györ",
+   "land": "HU",
+   "lat": 47.6822,
+   "lon": 17.6344,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 3798068000,
+   "name": "Hegyeshalom",
+   "land": "HU",
+   "lat": 47.9135,
+   "lon": 17.147,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202088,
+   "name": "Mosonmagyaróvár",
+   "land": "HU",
+   "lat": 47.8498,
+   "lon": 17.2671,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202084,
+   "name": "Bologna",
+   "land": "IT",
+   "lat": 44.504,
+   "lon": 11.3472,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 2930911000,
+   "name": "Como",
+   "land": "IT",
+   "lat": 45.809,
+   "lon": 9.0728,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202085,
+   "name": "Florenz",
+   "land": "IT",
+   "lat": 43.7552,
+   "lon": 11.1727,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202082,
+   "name": "Mailand",
+   "land": "IT",
+   "lat": 45.4898,
+   "lon": 9.1275,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202079,
+   "name": "Padua",
+   "land": "IT",
+   "lat": 45.4163,
+   "lon": 11.8825,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202086,
+   "name": "Roma",
+   "land": "IT",
+   "lat": 41.9092,
+   "lon": 12.5281,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202078,
+   "name": "Udine",
+   "land": "IT",
+   "lat": 46.0572,
+   "lon": 13.2426,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202080,
+   "name": "Venedig",
+   "land": "IT",
+   "lat": 45.4815,
+   "lon": 12.2381,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202045,
+   "name": "Luxemburg",
+   "land": "LU",
+   "lat": 49.6,
+   "lon": 6.1049,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202030,
+   "name": "Amsterdam",
+   "land": "NL",
+   "lat": 52.3899,
+   "lon": 4.8383,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 4971491000,
+   "name": "Den Haag",
+   "land": "NL",
+   "lat": 52.0802,
+   "lon": 4.3251,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202026,
+   "name": "Eindhoven",
+   "land": "NL",
+   "lat": 51.4457,
+   "lon": 5.481,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202028,
+   "name": "Rotterdam",
+   "land": "NL",
+   "lat": 51.9237,
+   "lon": 4.4674,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 1606573001,
+   "name": "Gliwice",
+   "land": "PL",
+   "lat": 50.3007,
+   "lon": 18.6766,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1225791001,
+   "name": "Katowice",
+   "land": "PL",
+   "lat": 50.3639,
+   "lon": 19.0453,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1225791000,
+   "name": "Krakau",
+   "land": "PL",
+   "lat": 50.0697,
+   "lon": 19.8995,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 8909711001,
+   "name": "Mysłowice",
+   "land": "PL",
+   "lat": 50.2379,
+   "lon": 19.1417,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5990055004,
+   "name": "Přemyšl",
+   "land": "PL",
+   "lat": 49.7835,
+   "lon": 22.7764,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 8257901001,
+   "name": "Racibórz",
+   "land": "PL",
+   "lat": 50.0903,
+   "lon": 18.226,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1606573000,
+   "name": "Rybnik",
+   "land": "PL",
+   "lat": 50.0892,
+   "lon": 18.5472,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 8257901002,
+   "name": "Tarnowskie Góry",
+   "land": "PL",
+   "lat": 50.4467,
+   "lon": 18.8643,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 2737640000,
+   "name": "Warschau",
+   "land": "PL",
+   "lat": 52.2398,
+   "lon": 21.0037,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 7998843001,
+   "name": "Zawiercie",
+   "land": "PL",
+   "lat": 50.4811,
+   "lon": 19.4235,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5990055007,
+   "name": "Řešov",
+   "land": "PL",
+   "lat": 50.0428,
+   "lon": 22.007,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202062,
+   "name": "Banská Bystrica",
+   "land": "SK",
+   "lat": 48.7349,
+   "lon": 19.1596,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202001,
+   "name": "Bratislava",
+   "land": "SK",
+   "lat": 48.153,
+   "lon": 17.1143,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 3001552002,
+   "name": "Giraltovce",
+   "land": "SK",
+   "lat": 49.1167,
+   "lon": 21.5202,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 14780004,
+   "name": "Humenné",
+   "land": "SK",
+   "lat": 48.9303,
+   "lon": 21.9004,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202033,
+   "name": "Košice",
+   "land": "SK",
+   "lat": 48.7216,
+   "lon": 21.2679,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1762994001,
+   "name": "Kysak (u města Prešov)",
+   "land": "SK",
+   "lat": 48.8528,
+   "lon": 21.2239,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202036,
+   "name": "Liptovský Mikuláš",
+   "land": "SK",
+   "lat": 49.0916,
+   "lon": 19.6062,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 2317706000,
+   "name": "Margecany",
+   "land": "SK",
+   "lat": 48.8947,
+   "lon": 21.0124,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 49584001,
+   "name": "Martin",
+   "land": "SK",
+   "lat": 49.0601,
+   "lon": 18.9213,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5118475002,
+   "name": "Nové Mesto nad Váhom",
+   "land": "SK",
+   "lat": 48.7513,
+   "lon": 17.8355,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 5118475001,
+   "name": "Piešťany",
+   "land": "SK",
+   "lat": 48.5961,
+   "lon": 17.8152,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202035,
+   "name": "Poprad",
+   "land": "SK",
+   "lat": 49.0597,
+   "lon": 20.2955,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202039,
+   "name": "Považská Bystrica",
+   "land": "SK",
+   "lat": 49.1195,
+   "lon": 18.4386,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202034,
+   "name": "Prešov",
+   "land": "SK",
+   "lat": 48.9843,
+   "lon": 21.251,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5118475004,
+   "name": "Púchov",
+   "land": "SK",
+   "lat": 49.1139,
+   "lon": 18.3278,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202037,
+   "name": "Ružomberok",
+   "land": "SK",
+   "lat": 49.0834,
+   "lon": 19.3084,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 49819006,
+   "name": "Sečovce",
+   "land": "SK",
+   "lat": 48.7002,
+   "lon": 21.6549,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 1762994000,
+   "name": "Spišská Nová Ves",
+   "land": "SK",
+   "lat": 48.9502,
+   "lon": 20.561,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 3001552004,
+   "name": "Stropkov",
+   "land": "SK",
+   "lat": 49.1969,
+   "lon": 21.6539,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 3001552003,
+   "name": "Svidník",
+   "land": "SK",
+   "lat": 49.3024,
+   "lon": 21.5745,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 5118475003,
+   "name": "Trenčianska Teplá",
+   "land": "SK",
+   "lat": 48.9374,
+   "lon": 18.1138,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202040,
+   "name": "Trenčín",
+   "land": "SK",
+   "lat": 48.8962,
+   "lon": 18.0516,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 1723745000,
+   "name": "Trnava",
+   "land": "SK",
+   "lat": 48.3704,
+   "lon": 17.5847,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 2370326004,
+   "name": "Turčianske Teplice",
+   "land": "SK",
+   "lat": 48.8639,
+   "lon": 18.8614,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 3001552001,
+   "name": "Vranov nad Topľou",
+   "land": "SK",
+   "lat": 48.8912,
+   "lon": 21.6748,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 49584000,
+   "name": "Vrútky",
+   "land": "SK",
+   "lat": 49.1143,
+   "lon": 18.9241,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202099,
+   "name": "Zvolen",
+   "land": "SK",
+   "lat": 48.5711,
+   "lon": 19.1189,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 508808002,
+   "name": "Čadca",
+   "land": "SK",
+   "lat": 49.4442,
+   "lon": 18.7868,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 49584002,
+   "name": "Štrba",
+   "land": "SK",
+   "lat": 49.0832,
+   "lon": 20.0667,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 10202038,
+   "name": "Žilina",
+   "land": "SK",
+   "lat": 49.2257,
+   "lon": 18.7468,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 7133810016,
+   "name": "Chernivtsi",
+   "land": "UA",
+   "lat": 48.3012,
+   "lon": 25.9285,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 6133164002,
+   "name": "Chmelnyckyj",
+   "land": "UA",
+   "lat": 49.4167,
+   "lon": 27.0098,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 7122881001,
+   "name": "Chop",
+   "land": "UA",
+   "lat": 48.4325,
+   "lon": 22.2055,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 7133810011,
+   "name": "Dolyna",
+   "land": "UA",
+   "lat": 48.982,
+   "lon": 23.9835,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 7133810014,
+   "name": "Ivano-Frankivsk",
+   "land": "UA",
+   "lat": 48.944,
+   "lon": 24.6906,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 7133810013,
+   "name": "Kalush",
+   "land": "UA",
+   "lat": 49.0125,
+   "lon": 24.3525,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 7133810015,
+   "name": "Kolomyia",
+   "land": "UA",
+   "lat": 48.525,
+   "lon": 25.0266,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 6632040006,
+   "name": "Kozjatyn",
+   "land": "UA",
+   "lat": 49.7055,
+   "lon": 28.8302,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 271526028,
+   "name": "Kyiv",
+   "land": "UA",
+   "lat": 50.4415,
+   "lon": 30.4909,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 271526030,
+   "name": "Lviv",
+   "land": "UA",
+   "lat": 49.8392,
+   "lon": 23.9951,
+   "arten": [
+    "BUS_STATION",
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 271526035,
+   "name": "Rivne",
+   "land": "UA",
+   "lat": 50.615,
+   "lon": 26.2827,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 8241820001,
+   "name": "Sniatyn",
+   "land": "UA",
+   "lat": 48.4553,
+   "lon": 25.5451,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 7133810008,
+   "name": "Stryi",
+   "land": "UA",
+   "lat": 49.2598,
+   "lon": 23.8423,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 271526038,
+   "name": "Ternopil",
+   "land": "UA",
+   "lat": 49.5537,
+   "lon": 25.6007,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 6133164003,
+   "name": "Vinnycja",
+   "land": "UA",
+   "lat": 49.2394,
+   "lon": 28.5107,
+   "arten": [
+    "TRAIN_STATION"
+   ]
+  },
+  {
+   "id": 271526045,
+   "name": "Zhytomyr",
+   "land": "UA",
+   "lat": 50.2687,
+   "lon": 28.6922,
+   "arten": [
+    "BUS_STATION"
+   ]
+  },
+  {
+   "id": 10202049,
+   "name": "London",
+   "land": "UK",
+   "lat": 51.493,
+   "lon": -0.146,
+   "arten": [
+    "BUS_STATION"
+   ]
+  }
+ ]
+}

@@ -179,7 +179,7 @@ const TOOLS = [
 		inputSchema: obj({ event: EVENT, group: GROUP, run: RUN, after: str('Fortsetzen hinter dieser Gruppe'),
 			only: { enum: [
 				'transitous', 'formel', 'tarifregel', 'belege_historie', 'duffel', 'serpapi_flights', 'aerodatabox',
-				'pkw_modell', 'reisebus_modell', 'ors_strasse'
+				'pkw_modell', 'reisebus_modell', 'ors_strasse', 'regiojet'
 			] },
 			fresh: FRESH, offline: OFFLINE }, ['event'])
 	}
