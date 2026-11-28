@@ -151,6 +151,8 @@ const TOOLS = [
 	{ name: 'receipts', writes: false, description: 'Listet Belege, Belegpreise und die Prüfliste.', inputSchema: obj({}) },
 	{ name: 'fares_accept', writes: true, description: 'Übernimmt vollständige ungeprüfte Belegpreise ohne Hinweise.',
 		inputSchema: obj({ fares: { type: 'array', items: FARE } }) },
+	{ name: 'receipt_corrections', writes: false, description: 'Listet die jüngsten Korrekturen an gelesenen Belegen und ihre Häufigkeit je Feld und Art.',
+		inputSchema: obj({ limit: { type: 'integer', minimum: 1, maximum: 1000, default: 200 } }) },
 	{ name: 'receipt_stats', writes: false, description: 'Liefert die Belegpreisauswertung und den Stand.',
 		inputSchema: obj({ vorlaeufig: { type: 'boolean', description: 'Auch ungeprüfte vollständige Preise auswerten' } }) },
 	{ name: 'analysis', writes: false, description: 'Liefert die Analyse: je Projektwoche die Summe der empfohlenen Reisen gegen das passende Erasmus-Budget (mit Preisstatus und Stand) und die Reisepauschalen aller belegten Programmjahre mit Quelle. Ändert nichts.', inputSchema: obj({}) },
@@ -175,7 +177,10 @@ const TOOLS = [
 		name: 'run_event', writes: true,
 		description: 'Berechnet Budget, Verbindungen, Schätzpreise, anwendbare Nahverkehrstarife und Belegpreise für die Projektwoche. Fortsetzungen verwenden dieselbe UUID und after. ' + PRICE_RULE,
 		inputSchema: obj({ event: EVENT, group: GROUP, run: RUN, after: str('Fortsetzen hinter dieser Gruppe'),
-			only: { enum: ['transitous', 'formel', 'tarifregel', 'belege_historie', 'duffel', 'serpapi_flights', 'aerodatabox'] },
+			only: { enum: [
+				'transitous', 'formel', 'tarifregel', 'belege_historie', 'duffel', 'serpapi_flights', 'aerodatabox',
+				'pkw_modell', 'reisebus_modell', 'ors_strasse'
+			] },
 			fresh: FRESH, offline: OFFLINE }, ['event'])
 	}
 ];

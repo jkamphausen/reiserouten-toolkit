@@ -8,7 +8,7 @@ import {
 	BELEG_DATEIBYTES, BELEG_MODES, BELEG_STANDARD, BELEGPREIS_STANDARD, BELEG_XLSX,
 	belegDatum, belegHash, bestPrice, Fail, FAHRZEUGE, mitStandard, priceError, validate,
 	type AnyDoc, type Beleg, type Belegpreis, type Env, type Event, type Fahrzeug, type Group, type Kind,
-	type Leg, type LogState, type Option, type Price, type Road, type School, type Station
+	type Korrektur, type Leg, type LogState, type Option, type Price, type Road, type School, type Station
 } from './modell.ts';
 import {
 	bookingLinks, geocode, isFlugWerkzeug, isRailStop, MODULE, providerInfo, Q, runId, runTool,
@@ -430,6 +430,7 @@ async function flugAbfrage(db: Db, env: Env, o: Option, g: Group, provider: Flug
 	const n = persons(g);
 	const abgerufen = daten.abgefragtePersonen;
 	let perPerson: number | null = angebot.proPerson;
+	let umrechnung = '';
 	if (angebot.waehrung !== 'EUR') {
 		const nullpunkt = { lat: 0, lon: 0 };
 		const kurs = await runTool(env, 'ezb_kurs', {
@@ -437,6 +438,10 @@ async function flugAbfrage(db: Db, env: Env, o: Option, g: Group, provider: Flug
 		}, { ...lauf, job: 'Referenzkurs' });
 		const data = kurs.status === 'ok' ? kurs.daten as Referenzkurs | null : null;
 		perPerson = data ? Math.round(angebot.proPerson / data.kurs * 100) / 100 : null;
+		if (data) {
+			const ursprung = angebot.proPerson.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+			umrechnung = `umgerechnet aus ${ursprung} ${angebot.waehrung} je Person zum EZB-Kurs vom ${fmtDate(data.kursDatum)}`;
+		}
 	}
 	if (o.links[0]) price.link = o.links[0].url;
 	if (perPerson === null) {
@@ -448,7 +453,7 @@ async function flugAbfrage(db: Db, env: Env, o: Option, g: Group, provider: Flug
 		const personText = abgerufen === 1 ? 'Person' : 'Personen';
 		const hochgerechnet = `Preis für ${abgerufen} ${personText} abgefragt und auf ${n} hochgerechnet; `
 			+ 'Verfügbarkeit für die ganze Gruppe nicht geprüft';
-		price.note = [price.status === 'hochgerechnet' ? hochgerechnet : '', angebot.airline,
+		price.note = [umrechnung, price.status === 'hochgerechnet' ? hochgerechnet : '', angebot.airline,
 			angebot.fluege.join(', '), umstiegeText(angebot.umstiege)].filter(Boolean).join(' · ').slice(0, 500);
 	}
 	const invalid = priceError(price);
@@ -564,6 +569,85 @@ async function buchungHash(raw: unknown): Promise<string | null> {
 const SCHULE_OFFEN = 'Schule nicht zugeordnet';
 const ZIEL_OFFEN = 'Zielort nicht zugeordnet';
 
+const KORREKTUR_PREISFELDER = [
+	'school', 'event', 'ziel', 'dir', 'mode', 'von', 'nach', 'betrag', 'waehrung', 'jugendliche', 'erwachsene',
+	'tarif', 'gruppentarif', 'buchungsdatum', 'reisedatum', 'seite', 'route', 'besonderheit', 'zaehlt'
+] as const;
+const KORREKTUR_BELEGFELDER = ['typ', 'summe', 'waehrung', 'abzug'] as const;
+
+function korrektur(
+	beleg: Beleg, preis: Belegpreis | null, art: Korrektur['art'], feld: string | null,
+	vorher: Korrektur['vorher'], nachher: Korrektur['nachher'], konfidenz: number | null = null
+): Korrektur {
+	const alteHinweise = art === 'feld' || art === 'geloescht' ? preis?.hinweise ?? [] : [];
+	const hinweise = alteHinweise.slice(0, 10).map(hinweis => {
+		// Der Plausibilitätshinweis kann die frei formulierte Beschreibung enthalten.
+		if (preis?.besonderheitText && hinweis.startsWith(`Besonderheit (${preis.besonderheitText}):`)) {
+			return 'Besonderheit: prüfen, ob der Preis in die Auswertung gehört';
+		}
+		return hinweis;
+	});
+	return {
+		beleg: beleg.id, preis: preis?.id ?? null, art, feld, vorher, nachher, konfidenz, hinweise,
+		herkunft: preis?.herkunft ?? 'ki', belegTyp: beleg.typ
+	};
+}
+
+function korrekturPreiswerte(preis: Belegpreis) {
+	const { dir, mode, betrag, waehrung } = preis;
+	return { dir, mode, betrag, waehrung };
+}
+
+function korrekturenAmPreis(
+	beleg: Beleg, alt: Belegpreis, neu: Belegpreis, eingabe: Partial<Belegpreis>
+): Korrektur[] {
+	if (alt.herkunft === 'hand') return [];
+	return KORREKTUR_PREISFELDER.flatMap(feld => {
+		if (eingabe[feld] === undefined) return [];
+		const lesefeld = feld === 'dir' ? 'richtung' : feld === 'mode' ? 'verkehrsmittel' : feld;
+		const konfidenz = alt.felder[lesefeld]?.konfidenz ?? null;
+		if (feld === 'ziel') {
+			const a = alt.ziel, b = neu.ziel;
+			if (a?.name === b?.name && a?.lat === b?.lat && a?.lon === b?.lon) return [];
+			return [korrektur(beleg, alt, 'feld', feld, a?.name ?? null, b?.name ?? null, konfidenz)];
+		}
+		if (alt[feld] === neu[feld]) return [];
+		return [korrektur(beleg, alt, 'feld', feld, alt[feld], neu[feld], konfidenz)];
+	});
+}
+
+async function protokolliereKorrekturen(env: Env, eintraege: Korrektur[]) {
+	if (!eintraege.length) return;
+	try {
+		await env.store.correctionAdd?.(eintraege);
+	} catch {
+		console.error('Belegkorrekturen konnten nicht protokolliert werden.');
+	}
+}
+
+async function fuelleGeschwisterpreise(db: Db, env: Env, beleg: Beleg, fare: Belegpreis, lauf: Lauf) {
+	if (!fare.school && !fare.ziel) return;
+	const fundstelle = { fundstelle: 'wie ein anderer Preis dieses Belegs', konfidenz: 0.9 };
+	const preise = (await db.all<Belegpreis>('belegpreis'))
+		.filter(p => p.beleg === beleg.id && p.id !== fare.id && !p.geprueft);
+	for (const preis of preise) {
+		const schule = fare.school && !preis.school;
+		const ziel = fare.ziel && !preis.ziel;
+		if (!schule && !ziel) continue;
+		const ergaenzung = {
+			id: preis.id,
+			...(schule ? { school: fare.school } : {}),
+			...(ziel ? { ziel: fare.ziel, event: fare.event } : {}),
+			felder: {
+				...preis.felder,
+				...(schule ? { school: fundstelle } : {}),
+				...(ziel ? { event: fundstelle } : {})
+			}
+		};
+		await speichereBelegpreis(db, env, beleg, { fare: ergaenzung }, { ...lauf }, { ohneDublette: true });
+	}
+}
+
 function mitAktuellemZielhinweis(fare: Belegpreis): Belegpreis {
 	const alt = 'Projektwoche nicht zugeordnet';
 	if (!fare.hinweise.includes(alt)) return fare;
@@ -661,6 +745,7 @@ async function aktualisiereBeleg(db: Db, env: Env, beleg: Beleg, statusNeu = tru
 	const verworfen = beleg.status === 'verworfen';
 	for (const f of preise) {
 		if (verworfen) f.geprueft = false;
+		if (f.geprueft && f.zaehlt !== false && !belegpreisVollstaendig(f)) continue;
 		f.hinweise = belegHinweise(f, beleg, preise);
 		await db.save('belegpreis', f);
 	}
@@ -670,7 +755,10 @@ async function aktualisiereBeleg(db: Db, env: Env, beleg: Beleg, statusNeu = tru
 	}
 }
 
-async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf, tabellenZiel?: string) {
+async function speichereBelegpreis(
+	db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf,
+	{ tabellenZiel, ohneDublette = false }: { tabellenZiel?: string; ohneDublette?: boolean } = {}
+) {
 	const log = stufe(env, lauf, beleg);
 	let start = Date.now();
 	const input = p.fare as Partial<Belegpreis>;
@@ -716,12 +804,14 @@ async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: L
 	await log('Felder', 'ok', 'Preisfelder geprüft', start);
 	start = Date.now();
 	const preise = await db.all<Belegpreis>('belegpreis');
-	const duplicate = dublette(preise, fare);
-	if (duplicate && p.allowDuplicate !== true) {
-		await log('Dublette', 'fehler', `Mögliche Dublette von ${duplicate.id}`, start);
-		throw new Fail(`Mögliche Dublette von ${duplicate.id}.`, 409);
+	if (!ohneDublette) {
+		const duplicate = dublette(preise, fare);
+		if (duplicate && p.allowDuplicate !== true) {
+			await log('Dublette', 'fehler', `Mögliche Dublette von ${duplicate.id}`, start);
+			throw new Fail(`Mögliche Dublette von ${duplicate.id}.`, 409);
+		}
+		await log('Dublette', duplicate ? 'ok' : 'leer', duplicate ? 'Dublette bestätigt' : 'Keine Dublette gefunden', start);
 	}
-	await log('Dublette', duplicate ? 'ok' : 'leer', duplicate ? 'Dublette bestätigt' : 'Keine Dublette gefunden', start);
 	start = Date.now();
 	let school: School | null;
 	try {
@@ -840,7 +930,7 @@ async function importiereBelege(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf
 		}
 		try {
 			const zuordnung = { schule: v('schule'), ort: v('ort'), land: v('land') };
-			await speichereBelegpreis(db, env, beleg, { fare, bookingNumber: v('buchungsnummer'), zuordnung }, { ...lauf }, v('ziel'));
+			await speichereBelegpreis(db, env, beleg, { fare, bookingNumber: v('buchungsnummer'), zuordnung }, { ...lauf }, { tabellenZiel: v('ziel') });
 			created++;
 		} catch (err) {
 			if (!(err instanceof Fail)) throw err;
@@ -1018,6 +1108,10 @@ export const TOOLS: Record<string, Tool> = {
 				await stufe(env, { run }, old)('Felder', 'fehler', 'Beleg konnte nicht geändert werden', start);
 				throw err;
 			}
+			const geaendert = KORREKTUR_BELEGFELDER.filter(feld => old[feld] !== beleg[feld]);
+			if (geaendert.length && (await db.all<Belegpreis>('belegpreis')).some(f => f.beleg === old.id && f.herkunft === 'ki')) {
+				await protokolliereKorrekturen(env, geaendert.map(feld => korrektur(old, null, 'beleg', feld, old[feld], beleg[feld])));
+			}
 			await stufe(env, { run }, beleg)('Felder', 'ok', 'Beleg geändert', start);
 			const verworfen = beleg.status === 'verworfen';
 			if (verworfen || beleg.summe !== old.summe || beleg.waehrung !== old.waehrung) {
@@ -1103,6 +1197,21 @@ export const TOOLS: Record<string, Tool> = {
 			const beleg = await belegOf(db, input?.beleg ?? old?.beleg);
 			const run = await startRun(env, p.run);
 			const fare = await speichereBelegpreis(db, env, beleg, p, { run });
+			const eintraege = old && input ? korrekturenAmPreis(beleg, old, fare, input) : [];
+			if (!old && fare.herkunft === 'hand') {
+				const ki = (await db.all<Belegpreis>('belegpreis')).some(f => f.beleg === beleg.id && f.herkunft === 'ki');
+				if (ki) eintraege.push(korrektur(beleg, fare, 'neu', null, null, korrekturPreiswerte(fare)));
+			}
+			if (!old && fare.herkunft === 'ki' && !fare.school) {
+				const z = zuordnungVon(p);
+				if (z) {
+					const merkmale = Object.fromEntries((['schule', 'ort', 'land'] as const)
+						.flatMap(feld => z[feld] === undefined ? [] : [[feld, z[feld]]]));
+					eintraege.push(korrektur(beleg, fare, 'zuordnung', 'school', merkmale, null));
+				}
+			}
+			await protokolliereKorrekturen(env, eintraege);
+			await fuelleGeschwisterpreise(db, env, beleg, fare, { run });
 			await aktualisiereBeleg(db, env, beleg);
 			return { fare, run };
 		}
@@ -1114,6 +1223,10 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), fare = await db.get<Belegpreis>('belegpreis', p.fare, 'Belegpreis');
 			const beleg = await belegOf(db, fare.beleg), run = await startRun(env, p.run), start = Date.now();
 			await db.drop('belegpreis', fare.id);
+			if (fare.herkunft !== 'hand') {
+				const vorher = { ...korrekturPreiswerte(fare), geprueft: fare.geprueft };
+				await protokolliereKorrekturen(env, [korrektur(beleg, fare, 'geloescht', null, vorher, null)]);
+			}
 			await aktualisiereBeleg(db, env, beleg);
 			await stufe(env, { run, event: fare.event ?? undefined }, beleg)('Zuordnung', 'ok', 'Belegpreis gelöscht', start);
 			return { fare: fare.id, deleted: true, run };
@@ -1197,6 +1310,23 @@ export const TOOLS: Record<string, Tool> = {
 				await stufe(env, { run }, beleg)('Sammelübernahme', count ? 'ok' : 'leer', `${count} Preise übernommen`, start);
 			}
 			return { accepted, skipped };
+		}
+	},
+
+	receipt_corrections: {
+		min: 'viewer', writes: false,
+		run: async (env, p) => {
+			const limit = positiveId(p.limit === undefined ? 200 : p.limit, 'limit', 1, 1000);
+			const eintraege = await env.store.corrections?.(limit) ?? [];
+			const felder = new Map<string, number>();
+			const jeArt: Partial<Record<Korrektur['art'], number>> = {};
+			for (const { art, feld } of eintraege) {
+				jeArt[art] = (jeArt[art] ?? 0) + 1;
+				if (feld && (art === 'feld' || art === 'beleg')) felder.set(feld, (felder.get(feld) ?? 0) + 1);
+			}
+			const jeFeld = [...felder].map(([feld, anzahl]) => ({ feld, anzahl }))
+				.sort((a, b) => b.anzahl - a.anzahl || a.feld.localeCompare(b.feld, 'de'));
+			return { eintraege, anzahl: eintraege.length, jeFeld, jeArt };
 		}
 	},
 

@@ -117,7 +117,11 @@ function makeStore(user: string, ws: string): Store {
 		keyNames: () => rpc('reise_key_names', who),
 		keyGet: (name) => rpc('reise_key_get', { ...who, p_name: name }),
 		async keySet(name, value) { await rpc('reise_key_set', { ...who, p_name: name, p_value: value }); },
-		async keyDelete(name) { await rpc('reise_key_delete', { ...who, p_name: name }); }
+		async keyDelete(name) { await rpc('reise_key_delete', { ...who, p_name: name }); },
+		async correctionAdd(eintraege) {
+			await rpc('reise_correction_add', { ...who, p_entries: eintraege });
+		},
+		corrections: (limit) => rpc('reise_corrections', { ...who, p_limit: limit })
 	};
 }
 

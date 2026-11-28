@@ -62,7 +62,12 @@ export function findeSchule<T extends Pick<School, 'id' | 'name' | 'place' | 'co
 		},
 		() => {
 			if (!nameNorm) return;
-			const matches = schools.filter(s => normOrt(s.name) === nameNorm);
+			const teiltreffer = (a: string, b: string) => (b.match(/\p{L}/gu)?.length ?? 0) >= 5 && a.includes(b);
+			const matches = schools.filter(s => {
+				if (land && s.country !== land.toUpperCase()) return false;
+				const n = normOrt(s.name);
+				return n === nameNorm || teiltreffer(n, nameNorm) || teiltreffer(nameNorm, n);
+			});
 			if (matches.length > 1) return { school: null, grund: 'Schulname mehrdeutig' };
 			if (matches[0]) return { school: matches[0], grund: 'Schulname', konfidenz: 0.7 };
 		}

@@ -643,3 +643,25 @@ test('Gesamtzahl der Reisenden aus dem Beleg geht vor Gruppe und Teilnahmebeitr�
 	await assert.rejects(run(t.env, 'fare_put', { fare:{ ...fare, betrag:803 }, personenOffen:true, personenGesamt:0 }), e => e.status === 422);
 	await assert.rejects(run(t.env, 'fare_put', { fare:{ ...fare, betrag:804 }, personenOffen:true, personenGesamt:81 }), e => e.status === 422);
 });
+
+test('Protokoll behält den Plausibilitätshinweis ohne die freie Beschreibung', async () => {
+	const t = await setup(), { beleg } = await t.add();
+	const text = 'Interne Beschreibung';
+	const { fare } = await run(t.env, 'fare_put', { fare:payload({
+		beleg:beleg.id, school:t.school, event:t.event, herkunft:'ki', besonderheit:'sonstiges', besonderheitText:text
+	}) });
+	assert.ok(fare.hinweise.some(hinweis => hinweis.includes(text)));
+	await run(t.env, 'fare_put', { fare:{ id:fare.id, betrag:120 } });
+	assert.ok(t.store.korrekturen[0].hinweise.some(hinweis => hinweis.startsWith('Besonderheit')));
+	assert.ok(!JSON.stringify(t.store.korrekturen).includes(text));
+});
+
+test('Ein Protokollfehler lässt den geänderten Belegpreis gespeichert', async test => {
+	const t = await setup(), { beleg } = await t.add();
+	const error = test.mock.method(console, 'error', () => {});
+	const { fare } = await run(t.env, 'fare_put', { fare:payload({ beleg:beleg.id, school:t.school, event:t.event, herkunft:'ki' }) });
+	t.store.correctionAdd = async () => { throw new Error('interne Eintragsdaten'); };
+	await run(t.env, 'fare_put', { fare:{ id:fare.id, betrag:120 } });
+	assert.equal(t.store.docs.belegpreis.get(fare.id).betrag, 120);
+	assert.deepEqual(error.mock.calls.map(call => call.arguments), [['Belegkorrekturen konnten nicht protokolliert werden.']]);
+});

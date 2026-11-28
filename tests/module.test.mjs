@@ -214,7 +214,13 @@ test('Die neuen Übersetzer verwenden nur den Kontext, und das Register zeigt ih
 	const providers = (await run(makeEnv().env, 'provider_status')).providers;
 	for (const id of ['ors_strasse','duffel','serpapi_flights','aerodatabox']) {
 		assert.doesNotMatch(MODULE[id].run.toString(), /\brunTool\b|\bMODULE\b|\bstore\b/);
-		assert.equal(providers.find(p => p.id === id).example.von.iata, 'FRA');
+		const example = providers.find(p => p.id === id).example;
+		if (id === 'ors_strasse') {
+			assert.deepEqual(example.von, { lat:52.52, lon:13.405, land:'DE' });
+			assert.deepEqual(example.nach, { lat:53.55, lon:9.99 });
+		} else {
+			assert.equal(example.von.iata, 'FRA');
+		}
 	}
 });
 
@@ -299,14 +305,15 @@ test('Fremdwährung nutzt den heutigen EZB-Kurs, bei leerem Kurs entsteht ein Pr
 	for (const hasRate of [true,false]) {
 		const data = fixture('duffel-offers');
 		data.data.offers = [data.data.offers[1]];
-		Object.assign(data.data.offers[0], { total_amount:'534.93', total_currency:'RON' });
+		Object.assign(data.data.offers[0], { total_amount:'534.94', total_currency:'RON' });
 		const t = await simulated('duffel', url => Response.json(url.pathname.includes('EXR') ?
 			(hasRate ? fixture('ezb-ron') : {}) : data));
 		const w = await week(t);
 		const { price } = await w.fetchPrice('duffel');
 		assert.equal(t.calls[1].address.searchParams.get('endPeriod'), '2026-11-27');
 		assert.deepEqual([price.status, price.perPerson, price.total], hasRate ? ['abgefragt',50,100] : ['nicht_verfuegbar',null,null]);
-		if (!hasRate) assert.match(price.note, /EZB-Referenzkurs.*RON/);
+		if (hasRate) assert.match(price.note, /^umgerechnet aus 267,47 RON je Person zum EZB-Kurs vom 20\.11\.2026 · /);
+		else assert.match(price.note, /EZB-Referenzkurs.*RON/);
 		assert.equal(priceError(price), null);
 		assert.deepEqual(w.saved().prices.at(-1), price);
 	}

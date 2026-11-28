@@ -637,3 +637,29 @@ test('Die Schulansicht zeigt Strecke und Fahrzeit auf der Straße mit Quelle und
  assert.match(view, /g\.road/);
  assert.match(view, /Quelle: \$\{esc\(r\.source\)\} · Stand \$\{esc\(stamp\(r\.at\)\)\}/);
 });
+
+test('Korrekturzeile formatiert leere Werte, deutsche Zahlen und Feldwerte', () => {
+ const zeile = belegFunktion('korrekturZeile');
+ assert.equal(zeile({ vorher:null, nachher:1234.56 }), 'leer → 1.234,56');
+ assert.equal(zeile({ vorher:{ ort:'<Lodz>', land:'PL' }, nachher:null }), 'ort: <Lodz>, land: PL → leer');
+ assert.equal(zeile({ vorher:true, nachher:false }), 'ja → nein');
+});
+
+test('Leere Preisfelder überschreiben beim Speichern keine gerade ergänzte Zuordnung', () => {
+ const start = html.indexOf('function korrekturPreisDaten(');
+ const source = html.slice(start, html.indexOf('\nasync function ', start));
+ let vorher = { school:null, event:null, ziel:null };
+ const daten = vm.runInNewContext(`(() => { ${rein[1]} ${source}; return korrekturPreisDaten; })()`, {
+  belegFormValues:() => ({}), ev:() => undefined, fareById:() => vorher
+ });
+ const card = { dataset:{ id:'bp-1', beleg:'b-1' } };
+ const ergaenzt = daten(card).fare;
+ assert.equal(ergaenzt.school, undefined);
+ assert.equal(ergaenzt.event, undefined);
+ assert.equal(ergaenzt.ziel, undefined);
+ vorher = { school:'sc-1', event:'ev-1', ziel:{ name:'Ziel' } };
+ const geleert = daten(card).fare;
+ assert.equal(geleert.school, null);
+ assert.equal(geleert.event, null);
+ assert.equal(geleert.ziel, null);
+});

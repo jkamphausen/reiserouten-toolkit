@@ -91,6 +91,14 @@ export interface Belegpreis {
 	zaehlt: boolean;
 	at: string;
 }
+type KorrekturSkalar = string | number | boolean | null;
+type KorrekturWert = KorrekturSkalar | Record<string, KorrekturSkalar>;
+export interface Korrektur {
+	beleg: string; preis: string | null; art: 'feld' | 'neu' | 'geloescht' | 'beleg' | 'zuordnung'; feld: string | null;
+	vorher: KorrekturWert; nachher: KorrekturWert; herkunft: Belegpreis['herkunft'];
+	konfidenz: number | null; hinweise: string[]; belegTyp: Beleg['typ'];
+}
+export interface KorrekturEintrag extends Korrektur { id: number; at: string }
 export type AnyDoc = Event | School | Group | Option | Beleg | Belegpreis;
 export const BELEG_STANDARD = { datei: null, abzug: null, anmerkung: '', lesefehler: null, erledigtAm: null };
 export const BELEGPREIS_STANDARD = { route: '', besonderheit: null, besonderheitText: '', zaehlt: true };
@@ -294,6 +302,8 @@ export interface Store {
 	keyGet?(name: string): Promise<string | null>;
 	keySet?(name: string, value: string): Promise<void>;
 	keyDelete?(name: string): Promise<void>;
+	correctionAdd?(eintraege: Korrektur[]): Promise<void>;
+	corrections?(limit: number): Promise<KorrekturEintrag[]>;
 }
 export interface DateiToken { bucket: string; path: string; token: string }
 export interface Files {

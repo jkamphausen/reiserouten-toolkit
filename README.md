@@ -98,6 +98,8 @@ Abruf-Token für Originale gelten fünf Minuten. Tabellen lassen sich aus dem Sp
 in der Prüfliste freigegeben. „Beleg und Datei löschen“ entfernt auch zugehörige Belegpreise. In der
 Projektwoche zeigt die Aufbewahrungsfrist anhand der Schlusszahlung an, bis wann Originale aufzubewahren sind.
 Über MCP lädt `receipt_put_file` eine lokale Datei hoch und legt den Beleg an.
+Fehlende Schulen und Ziele werden bei ungeprüften Preisen desselben Belegs aus einem zugeordneten Preis ergänzt.
+Die Analyse zeigt Korrekturen an gelesenen Belegen ohne Freitext und Buchungsnummern, auch abrufbar über `receipt_corrections`.
 
 ## MCP-Server in Claude einbinden
 

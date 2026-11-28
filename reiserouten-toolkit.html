@@ -1062,6 +1062,16 @@ function toolNutzung(tool){
     : tool.pausedUntil && tool.off ? "pausiert" : tool.off ?? "";
   return { text, warn };
 }
+function korrekturZeile(eintrag){
+  const wert = value => {
+    if (value == null) return "leer";
+    if (typeof value === "number") return value.toLocaleString("de-DE", { maximumFractionDigits:20 });
+    if (typeof value === "boolean") return value ? "ja" : "nein";
+    if (typeof value === "object") return Object.entries(value).map(([key, item]) => `${key}: ${wert(item)}`).join(", ") || "leer";
+    return String(value);
+  };
+  return `${wert(eintrag.vorher)} → ${wert(eintrag.nachher)}`;
+}
 /* REIN-END */
 
 function budgetSum(budget, green, large = false){
@@ -1079,7 +1089,7 @@ const ui = {
   kiAgain: null, kiInfo: null, mapAll: false, budgetTried: new Set(), budgetPending: new Set(),
   toolOpen:new Set(), belegTab:"suche", belegSuchText:"", belegSuchZustand:"", analyse:null, analyseJahr:null, analyseBand:500, belege:null, belegStats:null, belegVisit:0, belegResult:null,
   belegImport:null, belegProgress:null, belegConfirm:null, belegPreview:null, belegLoadFailed:false, belegStatsFailed:false,
-  belegKiAgain:new Set(), belegKiSammel:null, belegVorlaeufig:false, belegLeseId:null,
+  belegKiAgain:new Set(), belegKiSammel:null, belegVorlaeufig:false, belegLeseId:null, belegKorrekturen:null,
   belegChartModi:new Set(Object.keys(chartModi)), belegChartLand:""
 };
 const registeredTools = () => ui.status?.providers ?? [];
@@ -2652,12 +2662,29 @@ function analyseBudget(data){
     <details><summary>Quellen je Programmjahr</summary><ul class="steps">${quellen}</ul></details>
   </section>`;
 }
+function belegKorrekturprotokoll(){
+  const daten = ui.belegKorrekturen;
+  if (!daten || daten.workspace !== belegWorkspace()) return "";
+  const arten = { feld:"Preisfeld", neu:"Preis ergänzt", geloescht:"Preis gelöscht", beleg:"Belegfeld", zuordnung:"Zuordnung" };
+  const haeufigkeit = daten.jeFeld.map(({ feld, anzahl }) => `<tr><td>${esc(feld)}</td><td>${esc(anzahl)}</td></tr>`).join("");
+  const eintraege = daten.eintraege.slice(0, 20).map(eintrag => {
+    const beleg = belegById(eintrag.beleg);
+    const art = [arten[eintrag.art] ?? eintrag.art, eintrag.feld].filter(Boolean).join(" · ");
+    return `<tr><td>${esc(stamp(eintrag.at))}</td><td>${esc(beleg?.bezeichnung ?? eintrag.beleg)}</td>
+      <td>${esc(art)}</td><td>${esc(korrekturZeile(eintrag))}</td></tr>`;
+  }).join("");
+  return `<details class="panel"><summary>Korrekturen an gelesenen Belegen (${esc(daten.anzahl)})</summary>
+    <div class="stack">
+      ${belegTeiltabelle("Häufigkeit je Feld", ["Feld", "Anzahl"], haeufigkeit)}
+      ${belegTeiltabelle("Letzte Korrekturen", ["Zeit", "Beleg", "Art / Feld", "Vorher → nachher"], eintraege)}
+    </div></details>`;
+}
 function belegAnalyse(){
   const historie = (ui.belegStats?.kennzahlen ? belegDiagramme(ui.belegStats) : "") + belegAuswertung();
   return `${analyseKopf("Prognose für die Projektwochen", "Was die bisher gerechneten Reisen kosten würden – gegen das Erasmus-Budget.")}
     <div class="stack" data-analyse-prognose>${ui.analyse ? analysePrognose(ui.analyse) : '<section class="panel"><p class="src">Prognose wird geladen …</p></section>'}</div>
     ${analyseKopf("Rückblick aus den Belegen", "Was Reisen tatsächlich gekostet haben: erfasste Belegpreise je Person und Richtung.")}
-    ${historie}
+    ${historie}${belegKorrekturprotokoll()}
     ${analyseKopf("Budget und Budgetentwicklung", "Die Erasmus-Reisepauschalen je Entfernungsband über die Programmjahre.")}
     <div class="stack" data-analyse-budget>${ui.analyse ? analyseBudget(ui.analyse) : '<section class="panel"><p class="src">Pauschalen werden geladen …</p></section>'}</div>`;
 }
@@ -2802,9 +2829,15 @@ async function loadBelegStats(){
   }
 }
 async function loadAnalyse(){
-  const visit = ui.belegVisit;
-  const data = await run("analysis", {});
-  if (belegAktiv(visit)) ui.analyse = data;
+  const visit = ui.belegVisit, workspace = belegWorkspace();
+  const [data, korrekturen] = await Promise.all([
+    run("analysis", {}),
+    run("receipt_corrections", { limit:200 }, true).catch(() => null)
+  ]);
+  if (belegAktiv(visit) && workspace === belegWorkspace()){
+    ui.analyse = data;
+    ui.belegKorrekturen = korrekturen ? { ...korrekturen, workspace } : null;
+  }
 }
 async function loadBelegeOnOpen(){
   const visit = ui.belegVisit;
@@ -3266,7 +3299,7 @@ async function uebernehmeBelegKi(beleg, { result, cents }, runId, ws){
     catch { metaError = true; }
   }
   const errors = [];
-  const zuordnung = result.zuordnung && Object.fromEntries(["ort", "land", "projekt", "anreisetag"]
+  const zuordnung = result.zuordnung && Object.fromEntries(["schule", "ort", "land", "projekt", "anreisetag"]
     .filter(key => result.zuordnung[key] != null).map(key => [key, result.zuordnung[key]]));
   const ids = [];
   for (const [i, preis] of result.preise.entries()){
@@ -3381,6 +3414,13 @@ function korrekturPreisDaten(card){
   data.fare.geprueft = false;
   const week = ev(data.fare.event);
   if (week) data.fare.ziel = { name:week.place, lat:week.lat, lon:week.lon };
+  const vorher = fareById(data.fare.id);
+  // Zuvor leere Felder können beim Speichern einer früheren Karte bereits ergänzt worden sein.
+  if (vorher && !vorher.school && data.fare.school === null) delete data.fare.school;
+  if (vorher && !vorher.event && !vorher.ziel && !data.fare.event && data.fare.ziel === null){
+    delete data.fare.event;
+    delete data.fare.ziel;
+  }
   return data;
 }
 

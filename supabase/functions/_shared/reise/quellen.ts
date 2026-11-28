@@ -226,7 +226,7 @@ const flugOrtFehlt = () => ({
 });
 
 const ors_strasse: Modul = {
-	beispiel: { ...FLUG_BEISPIEL, fahrzeug: 'pkw' },
+	beispiel: { ...EXAMPLE, fahrzeug: 'pkw' },
 	async run(ctx, input) {
 		const fahrzeug = input.fahrzeug ?? 'pkw';
 		const profil = fahrzeug === 'reisebus' ? 'driving-hgv' : 'driving-car';
