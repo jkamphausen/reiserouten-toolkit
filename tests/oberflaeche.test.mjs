@@ -622,6 +622,19 @@ test('Werkzeugansicht: Schalter statt Zustand, Details zum Aufklappen, Schlüsse
  assert.match(html, /rel="noopener noreferrer"[^>]*>Schlüssel holen/);
 });
 
+test('Schlüssellink erscheint nur für gültige HTTPS-Adressen', () => {
+ const helper = html.slice(html.indexOf('const esc ='), html.indexOf('let toastTimer'));
+ const source = html.slice(html.indexOf('function toolKey('), html.indexOf('function toolMore('));
+ const render = vm.runInNewContext(`${helper}
+${source}
+toolKey`, { isOwner:() => false, URL });
+ const details = url => render({ key:{ required:true, url } });
+ assert.match(details('https://example.org/key?a=1&b=2'), /href="https:\/\/example\.org\/key\?a=1&amp;b=2"/);
+ for (const url of ['javascript:alert(1)', 'http://example.org/key', '//example.org/key', 'https://', null]) {
+  assert.doesNotMatch(details(url), /<a\b/);
+ }
+});
+
 test('Das Werkzeugprotokoll steht in der rechten Leiste und rollt in sich', () => {
  const start = html.indexOf('function sideQuellen');
  assert.ok(start > 0);

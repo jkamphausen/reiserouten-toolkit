@@ -2021,7 +2021,8 @@ function toolKey(tool){
   if (!key.required) return "";
   const state = key.source === "tresor" ? `Hinterlegt seit ${esc(stamp(key.updatedAt))}, verschlüsselt im Tresor des Arbeitsbereichs.`
     : key.source === "umgebung" ? "Kommt aus der Umgebung der Function (lokale Einrichtung)." : "Noch kein Schlüssel hinterlegt.";
-  const link = key.url ? `<p><a href="${esc(key.url)}" target="_blank" rel="noopener noreferrer">Schlüssel holen ↗</a>
+  const href = safeUrl(key.url);
+  const link = href !== "#" && URL.canParse(key.url) ? `<p><a href="${href}" target="_blank" rel="noopener noreferrer">Schlüssel holen ↗</a>
     <span class="src">${esc(key.hint ?? "")}</span></p>` : "";
   const form = isOwner() ? `<div class="row tool-key"><label class="field"><span class="lbl">${key.set ? "Schlüssel ersetzen" : "Schlüssel eintragen"}</span>
       <input type="password" autocomplete="off" spellcheck="false" maxlength="500" data-tool-key="${esc(tool.id)}"></label>
