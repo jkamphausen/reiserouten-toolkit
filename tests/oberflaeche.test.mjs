@@ -124,3 +124,100 @@ test('Preisangaben führen Werkzeug, Status und Stand nur einmal auf', () => {
  assert.equal(priceText({ ...price, source: 'Preisregel' }, tools), label + ' · Quelle: Preisregel');
  assert.equal(priceText({ ...price, tool: undefined, source: 'Alte Quelle' }, tools), 'Alte Quelle · Schätzung · Stand 11.03.27 11:02');
 });
+
+const belegFunktion = (name) => vm.runInNewContext(`(() => { ${rein?.[1] ?? ''}; return ${name}; })()`, {
+ crypto: globalThis.crypto
+});
+
+test('belegArt unterscheidet unterstützte Dateitypen und unbekannte Dateien', () => {
+ const belegArt = belegFunktion('belegArt');
+ for (const [name, type, art] of [
+  ['beleg.pdf', '', 'pdf'], ['foto.JPG', '', 'bild'], ['scan', 'image/png', 'bild'],
+  ['nachricht.eml', '', 'email'], ['preise.xlsx', '', 'excel'], ['preise.csv', '', 'excel'],
+  ['setup.exe', '', 'sonstig']
+ ]) assert.equal(belegArt(name, type), art, name);
+});
+
+test('sha256Hex berechnet die Prüfsumme im Browser aus den Dateibytes', async () => {
+ const sha256Hex = belegFunktion('sha256Hex');
+ assert.equal(await sha256Hex(new TextEncoder().encode('abc').buffer),
+  'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+});
+
+test('fareFromForm trennt die Buchungsnummer und wandelt Dezimal- und Leerfelder um', () => {
+ const fareFromForm = belegFunktion('fareFromForm');
+ const { fare, bookingNumber } = fareFromForm({
+  beleg: 'blg-1', id: 'bp-1', school: 'sc-1', event: '', dir: 'beide', mode: 'bahn',
+  von: 'Start', nach: 'Ziel', betrag: '84,50', waehrung: 'ron', kurs: '5,3493',
+  jugendliche: '3', erwachsene: '1', tarif: '', gruppentarif: '', buchungsdatum: '',
+  reisedatum: '2027-03-11', bookingNumber: ' ABC 123 ', seite: '', notiz: '',
+  zielName: 'Ziel', zielLat: '47,5', zielLon: '19,04'
+ });
+ assert.deepEqual([fare.id, fare.beleg, fare.event, fare.seite, fare.gruppentarif, fare.buchungsdatum],
+  ['bp-1', 'blg-1', null, null, null, null]);
+ assert.deepEqual([fare.betrag, fare.waehrung, fare.kurs, fare.jugendliche, fare.erwachsene],
+  [84.5, 'RON', 5.3493, 3, 1]);
+ assert.deepEqual(JSON.parse(JSON.stringify(fare.ziel)), { name:'Ziel', lat:47.5, lon:19.04 });
+ assert.equal(bookingNumber, 'ABC 123');
+ assert.ok(!Object.hasOwn(fare, 'bookingNumber'));
+ assert.ok(!Object.hasOwn(fareFromForm({ event:'ev-1' }).fare, 'ziel'));
+});
+
+test('Belegzeile zeigt Preis, Spanne, Stichprobe und Stand getrennt vom wirksamen Preis', () => {
+ const belegLine = belegFunktion('belegLine');
+ const price = {
+  status:'beleg', perPerson:84, note:'Spanne 62,00–97,50 € je Person (25.–75. Perzentil)',
+  source:'Belege: 7 Belege ab 2023 (Relation)', at:'2027-03-11T10:02:00Z'
+ };
+ assert.equal(belegLine(price), 'Belege: 84,00 € je Person · Spanne 62,00–97,50 € · 7 Belege ab 2023 (Relation) · Stand 11.03.27 11:02');
+ const option = html.slice(html.indexOf('function optionCard'), html.indexOf('function schoolComparison'));
+ assert.match(option, /\.prices\.find\([^\n]+status === "beleg"/);
+ assert.match(option, /esc\(belegLine\(/);
+});
+
+test('priceLabel unterscheidet Belegpreise und Tarifregeln', () => {
+ const priceLabel = belegFunktion('priceLabel');
+ assert.equal(priceLabel({ status:'beleg' }, []).kind, 'aus Belegen');
+ assert.equal(priceLabel({ status:'tarif' }, []).kind, 'Tarifregel');
+});
+
+test('Belege haben eigene Navigation und senden nur für den Tabellenimport Dateiinhalte', () => {
+ assert.match(html, /href="#\/belege"/);
+ for (const act of ['belegDrop', 'belegOrdner', 'belegTabelle', 'belegVorlage', 'belegEdit',
+  'belegDelete', 'fareNew', 'fareSave', 'fareAccept', 'fareDelete']) {
+  assert.ok(html.includes(`data-act="${act}"`), act);
+ }
+ for (const action of ['receipt_add', 'receipt_import', 'fare_put', 'receipts', 'receipt_stats']) {
+  assert.ok(html.includes(`run("${action}"`), action);
+ }
+ assert.match(html, /run\("receipt_add",\s*\{\s*sha256,\s*art,\s*run:\s*\w+\s*\}/);
+ const runsOutsideImport = Array.from(html.matchAll(/\brun\((?!["']receipt_import["'])[^;]+/g), m => m[0]);
+ assert.ok(runsOutsideImport.every(call => !/\b(?:file|blob|arrayBuffer|filename)\b/.test(call.split('\n')[0])));
+});
+
+test('fareFromKi übernimmt feste Preisfelder ungeprüft und trennt die Buchungsnummer ab', () => {
+ const fareFromKi = belegFunktion('fareFromKi');
+ const input = {
+  richtung:'rueck', verkehrsmittel:'bahn', von:'Berlin', nach:'Prag', betrag:245.5, waehrung:'EUR',
+  jugendliche:8, erwachsene:2, tarif:'Gruppe', gruppentarif:true, buchungsdatum:null, reisedatum:'2027-06-02',
+  buchungsnummer:'TEST-123', seite:2, felder:{ betrag:{ fundstelle:'Seite 2, Summe', konfidenz:0.95 } },
+  geprueft:true, passagiere:['Feld außerhalb des Schemas']
+ };
+ const output = JSON.parse(JSON.stringify(fareFromKi(input, 'blg-test')));
+ assert.deepEqual(output, {
+  fare:{
+   beleg:'blg-test', dir:'rueck', mode:'bahn', von:'Berlin', nach:'Prag', betrag:245.5, waehrung:'EUR',
+   jugendliche:8, erwachsene:2, tarif:'Gruppe', gruppentarif:true, buchungsdatum:null, reisedatum:'2027-06-02',
+   seite:2, herkunft:'ki', geprueft:false, felder:input.felder
+  },
+  bookingNumber:'TEST-123'
+ });
+ assert.ok(!Object.hasOwn(fareFromKi({ ...input, buchungsnummer:null }, 'blg-test'), 'bookingNumber'));
+});
+
+test('Originalbeleg geht erst nach ausdrücklicher Bestätigung an die feste KI-Aufgabe', () => {
+ for (const act of ['belegKi', 'belegKiGo']) assert.ok(html.includes(`data-act="${act}"`), act);
+ assert.match(html, /HOST\.ki\("reise\.beleg",\s*\{\s*beleg(?:\s*:\s*\w+)?\s*,\s*media(?:\s*:\s*\w+)?\s*,\s*data\s*\}/);
+ assert.match(html, /ungeschwärzt an/);
+ assert.match(html, /Reisedatum fehlt/);
+});
