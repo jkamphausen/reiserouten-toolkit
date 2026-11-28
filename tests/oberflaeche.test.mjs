@@ -415,7 +415,8 @@ test('Streudiagramm zeigt alle Marken, jede Budgetstufe und maskiert Daten', () 
  assert.equal((svg.match(/data-act="punktOeffnen"/g) ?? []).length, diagrammPunkte.length);
  for (const name of ['green', 'nonGreen']) {
   const path = svg.match(new RegExp(`data-budget="${name}" d="([^"]+)"`))[1];
-  assert.equal((path.match(/H/g) ?? []).length, diagrammBudget.stufen.length);
+  // Die Achse richtet sich nach den Daten (bis 400 km): das Band ab 500 km liegt außerhalb.
+  assert.equal((path.match(/H/g) ?? []).length, 2);
  }
  assert.match(svg, /class="chart-punkt mode-bahn ausreisser"[^>]*>[\s\S]*?class="chart-mark"[^>]*fill="none"/);
  assert.match(svg, /class="chart-punkt mode-bahn ungeprueft"/);
@@ -424,6 +425,20 @@ test('Streudiagramm zeigt alle Marken, jede Budgetstufe und maskiert Daten', () 
  assert.equal((svg.match(/>Ausreißer<\/text>/g) ?? []).length, 1);
  assert.match(svg, /Budget Green Travel/);
  assert.match(svg, /Budget Non-Green/);
+});
+
+test('Streudiagramm richtet die Entfernungsachse nach den Daten, nicht nach dem letzten Budgetband', () => {
+ const chartStreu = belegFunktion('chartStreu');
+ const achse = svg => Array.from(svg.matchAll(/class="chart-achse" text-anchor="middle"[^>]*>([^<]+)</g), m => m[1]);
+ const stufen = (svg, name) => (svg.match(new RegExp(`data-budget="${name}" d="([^"]+)"`))[1].match(/H/g) ?? []).length;
+ const nah = chartStreu(diagrammPunkte, diagrammBudget);
+ assert.deepEqual(achse(nah), ['0', '100', '200', '300', '400']);
+ // Der weiteste Punkt liegt nahe am rechten Rand der Zeichenfläche (795), nicht im linken Viertel.
+ const weitester = Math.max(...Array.from(nah.matchAll(/class="chart-punkt[^"]*" transform="translate\(([\d.]+) /g), m => Number(m[1])));
+ assert.ok(weitester > 700, `weitester Punkt bei x=${weitester}`);
+ const weit = chartStreu([...diagrammPunkte, { id:'p5', beleg:'b3', land:'BG', mode:'fernbus', km:1700, preis:90, satz:0.05, anteil:0.4, geprueft:true }], diagrammBudget);
+ assert.equal(stufen(weit, 'green'), 3);
+ assert.equal(achse(weit).at(-1), '1.500');
 });
 
 test('Satzdiagramm platziert den Median ohne Ausreißer und beschriftet die Formel', () => {

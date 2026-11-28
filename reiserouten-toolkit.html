@@ -789,9 +789,11 @@ function chartAchseX(x, links, rechts, unten, max, achsentitel, format){
 function chartBudgetTreppe(stufen, key, x, y, max, label){
   let pfad = "", ende, letzterSatz;
   for (const stufe of stufen) {
+    // Bänder jenseits der Achse würden über den Rand hinaus gezeichnet.
+    if (stufe.vonKm >= max) break;
     const satz = stufe[key] / 2;
     pfad += ende === stufe.vonKm ? ` V${y(satz)}` : ` M${x(stufe.vonKm)} ${y(satz)}`;
-    ende = stufe.bisKm == null ? max : stufe.bisKm + 1;
+    ende = Math.min(max, stufe.bisKm == null ? max : stufe.bisKm + 1);
     pfad += ` H${x(ende)}`;
     letzterSatz = satz;
   }
@@ -803,13 +805,12 @@ function chartBudgetTreppe(stufen, key, x, y, max, label){
 }
 function chartStreu(punkte, budget, opts = {}){
   if (punkte.length < 3) return chartZuWenig(punkte.length);
-  const stufen = budget?.stufen ?? [], letzte = stufen.at(-1);
+  const stufen = budget?.stufen ?? [];
   const links = 92, rechts = 795, oben = 40, unten = 340;
-  const budgetEnde = letzte ? letzte.bisKm == null
-    ? letzte.vonKm + Math.max(50, letzte.vonKm * 0.125) : letzte.bisKm + 1 : 0;
-  const maxKm = punkte.reduce((max, p) => Math.max(max, p.km), Math.max(1, budgetEnde));
+  // Die Achse folgt den Daten: Das letzte Budgetband reicht bis 8.000 km und würde alle Punkte nach links drängen.
+  const maxKm = punkte.reduce((max, p) => Math.max(max, p.km), 1) * 1.08;
   const maxPreis = punkte.reduce((max, p) => Math.max(max, p.preis),
-    stufen.reduce((max, s) => Math.max(max, s.green / 2, s.nonGreen / 2), 1)) * 1.08;
+    stufen.filter(s => s.vonKm < maxKm).reduce((max, s) => Math.max(max, s.green / 2, s.nonGreen / 2), 1)) * 1.08;
   const x = skala(maxKm, links, rechts), y = skala(maxPreis, unten, oben);
   const extrem = chartExtrem(punkte, p => p.preis);
   const raster = ticks(maxPreis).map(wert =>
