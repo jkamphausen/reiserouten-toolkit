@@ -20,7 +20,7 @@ import {
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
 import { compare, exportTable, fmtDate, MODE_NAME, proposal } from './vergleich.ts';
 
-import { belegAuswertung, belegDateiMedia, belegpreisVollstaendig, belegStatistik, dublette, findeSchule, findeZiel, loeschfrist, pruefeBelegpreis, rechneBelegpreis } from './belege.ts';
+import { belegAuswertung, belegDateiMedia, belegpreisVollstaendig, belegPunkte, belegStatistik, dublette, findeSchule, findeZiel, loeschfrist, pruefeBelegpreis, rechneBelegpreis } from './belege.ts';
 
 import type { TarifPreis } from './tarif.ts';
 
@@ -1074,7 +1074,8 @@ export const TOOLS: Record<string, Tool> = {
 			const preise = await db.all<Belegpreis>('belegpreis');
 			const verworfen = new Set((await db.all<Beleg>('beleg')).filter(b => b.status === 'verworfen').map(b => b.id));
 			const aktiv = preise.filter(f => !verworfen.has(f.beleg));
-			return { ...belegAuswertung(aktiv, await db.all<School>('school'), vorlaeufig), anzahl: preise.length,
+			const schools = await db.all<School>('school');
+			return { ...belegAuswertung(aktiv, schools, vorlaeufig), ...belegPunkte(aktiv, schools, { vorlaeufig }), anzahl: preise.length,
 				geprueft: aktiv.filter(f => f.geprueft && f.zaehlt !== false).length,
 				ausgenommen: aktiv.filter(f => f.geprueft && f.zaehlt === false).length, vorlaeufig, stand: env.now().toISOString() };
 		}

@@ -1,6 +1,6 @@
 /** Belegdateien prüfen und Belegpreise auswerten. Die Funktionen benötigen weder Netz noch Speicher. */
 import { BELEG_XLSX, belegDatum, mitStandard, type Beleg, type BelegMedia, type BelegMode, type Belegpreis, type Event, type School } from './modell.ts';
-import { EINST, estimate, haversine, MODES, type Pos } from './rechnen.ts';
+import { bandFor, EINST, ERASMUS, estimate, haversine, MODES, type Pos } from './rechnen.ts';
 
 /** Signaturen aus den Bytes lesen. Dateiname und HTTP-Medientyp sind hierfür ohne Bedeutung. */
 export function belegDateiMedia(art: Beleg['art'], bytes: Uint8Array): BelegMedia | null {
@@ -201,19 +201,60 @@ export function mitSchulen(fares: readonly Belegpreis[], schools: readonly Schoo
 	});
 }
 
+function auswertungspreise(fares: readonly Belegpreis[], schools: readonly School[], vorlaeufig: boolean) {
+	return mitSchulen(fares, schools, vorlaeufig).filter(belegpreisVollstaendig).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function nachLandUndModus(fares: StatistikPreis[]) {
+	const groups = new Map<string, StatistikPreis[]>();
+	for (const fare of fares) {
+		if (fare.km! <= 0) continue;
+		const key = fare.schule!.land + ':' + fare.mode;
+		if (!groups.has(key)) groups.set(key, []);
+		groups.get(key)!.push(fare);
+	}
+	return [...groups.values()];
+}
+
+export function belegPunkte(fares: readonly Belegpreis[], schools: readonly School[], { vorlaeufig = false } = {}) {
+	const jahr = 2027, cfg = ERASMUS[jahr];
+	const checked = auswertungspreise(fares, schools, vorlaeufig);
+	const ausreisser = new Set(nachLandUndModus(checked).flatMap(items => auswerten(items, rate)!.ausreisser));
+	const punkte = checked.map(fare => {
+		const km = fare.km!, preis = fare.proPersonEur!;
+		const { band } = bandFor(km, jahr);
+		const budget = band ? (fare.mode === 'flug' ? band.nicht_gruen : band.gruen) / 2 : null;
+		return {
+			id: fare.id, beleg: fare.beleg, school: fare.school, land: fare.schule!.land, ziel: fare.ziel!.name,
+			mode: fare.mode, km, preis, satz: km > 0 ? rate(fare) : null,
+			jahr: Number(fare.reisedatum.slice(0, 4)), reisedatum: fare.reisedatum, geprueft: fare.geprueft,
+			ausreisser: ausreisser.has(fare.id), budget, anteil: budget === null ? null : preis / budget, route: fare.route
+		};
+	});
+	const saetze = punkte.flatMap(p => p.satz === null ? [] : [p.satz]).sort((a, b) => a - b);
+	const jahre = punkte.map(p => p.jahr).sort((a, b) => a - b);
+	return {
+		punkte,
+		budget: { jahr, quelle: cfg.quelle, stufen: cfg.baender.map(b => ({
+			vonKm: b.ab_km, bisKm: b.bis_km, green: b.gruen, nonGreen: b.nicht_gruen
+		})) },
+		kennzahlen: {
+			preise: punkte.length, belege: new Set(punkte.map(p => p.beleg)).size,
+			medianSatz: saetze.length ? quantile(saetze, 0.5) : null,
+			ueberBudget: punkte.filter(p => p.anteil !== null && p.anteil > 1).length,
+			mitBudget: punkte.filter(p => p.budget !== null).length,
+			jahre: [jahre[0] ?? null, jahre.at(-1) ?? null]
+		}
+	};
+}
+
 export function belegAuswertung(fares: readonly Belegpreis[], schools: readonly School[], vorlaeufig = false) {
-	const checked = mitSchulen(fares, schools, vorlaeufig).filter(belegpreisVollstaendig).sort((a, b) => a.id.localeCompare(b.id));
+	const checked = auswertungspreise(fares, schools, vorlaeufig);
 	const ausreisser = new Set<string>();
 	const relations: { first: StatistikPreis; items: StatistikPreis[] }[] = [];
-	const lands = new Map<string, StatistikPreis[]>();
 	for (const f of checked) {
 		const cluster = relations.find((r) => r.first.mode === f.mode && sameRoute(f, r.first.schule!, r.first.ziel!));
 		if (cluster) cluster.items.push(f); else relations.push({ first: f, items: [f] });
-		const key = f.schule!.land + ':' + f.mode;
-		if (f.km! > 0) {
-			if (!lands.has(key)) lands.set(key, []);
-			lands.get(key)!.push(f);
-		}
 	}
 	const relationen = relations.map(({ first, items }) => {
 		const stats = auswerten(items, (f) => f.proPersonEur!)!;
@@ -224,7 +265,7 @@ export function belegAuswertung(fares: readonly Belegpreis[], schools: readonly 
 			routen: [...new Set(items.map(f => f.route.trim()).filter(Boolean))].slice(0, 5)
 		};
 	});
-	const laender = [...lands.values()].map((items) => {
+	const laender = nachLandUndModus(checked).map((items) => {
 		const { mode, schule } = items[0], land = schule!.land;
 		const { median, p25, p75, anzahl, aeltestesJahr, ausreisser: outliers } = auswerten(items, rate)!;
 		outliers.forEach((id) => ausreisser.add(id));

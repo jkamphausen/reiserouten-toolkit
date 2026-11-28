@@ -428,6 +428,39 @@ test('Preiszuordnung übernimmt Ortsmerkmale und Personen der Gruppe, der Abzug 
 	await assert.rejects(run(t.env, 'receipt_update', { beleg:neu.id, abzug:-1 }), e => e.status === 422);
 });
 
+test('Diagrammpunkte nutzen Landesausreißer, Erasmus-Bänder und Preise je Richtung', async () => {
+	const { belegPunkte } = await logic();
+	const data = [
+		...fares([30, 60, 90, 120, 600]),
+		{ ...base, id:'flug', mode:'flug', km:500, proPersonEur:154.5, beleg:'bl-2', route:'Start – Ziel', reisedatum:'2027-01-01' },
+		{ ...base, id:'nah', km:5, mode:'pkw' },
+		{ ...base, id:'null-km', km:0 },
+		{ ...base, id:'ignoriert', zaehlt:false },
+		{ ...base, id:'vorlaeufig', geprueft:false },
+		{ ...base, id:'unvollstaendig', ziel:null }
+	];
+	const schools = [{ ...school, id:base.school, country:'DE' }];
+	const { punkte, budget, kennzahlen } = belegPunkte(data, schools, { vorlaeufig:false });
+	const byId = id => punkte.find(p => p.id === id);
+	assert.deepEqual(punkte.filter(p => p.ausreisser).map(p => p.id), ['bp-4']);
+	assert.deepEqual(byId('flug'), {
+		id:'flug', beleg:'bl-2', school:base.school, land:'DE', ziel:'Ziel', mode:'flug', km:500,
+		preis:154.5, satz:0.309, jahr:2027, reisedatum:'2027-01-01', geprueft:true, ausreisser:false,
+		budget:154.5, anteil:1, route:'Start – Ziel'
+	});
+	assert.deepEqual([byId('bp-0').budget, byId('bp-0').anteil], [142.5, 30 / 142.5]);
+	assert.deepEqual([byId('nah').budget, byId('nah').anteil, byId('null-km').satz], [null, null, null]);
+	for (const id of ['ignoriert','vorlaeufig','unvollstaendig']) assert.equal(byId(id), undefined);
+	assert.equal(belegPunkte(data, schools, { vorlaeufig:true }).punkte.find(p => p.id === 'vorlaeufig').geprueft, false);
+	assert.deepEqual(kennzahlen, { preise:8, belege:2, medianSatz:0.309, ueberBudget:1, mitBudget:6, jahre:[2023, 2027] });
+	assert.equal(budget.jahr, 2027);
+	assert.equal(budget.quelle, calc.ERASMUS['2027'].quelle);
+	assert.equal(budget.stufen.length, calc.ERASMUS['2027'].baender.length);
+	assert.deepEqual(budget.stufen[2], { vonKm:500, bisKm:1999, green:417, nonGreen:309 });
+	assert.deepEqual(belegPunkte([], schools, {}).kennzahlen,
+		{ preise:0, belege:0, medianSatz:null, ueberBudget:0, mitBudget:0, jahre:[null, null] });
+});
+
 test('Vorläufige Statistik und Sammelübernahme berücksichtigen Vollständigkeit, Hinweise und Belegstatus', async () => {
 	const t = await setup(), { beleg: neu } = await t.add();
 	const { beleg: verworfen } = await run(t.env, 'receipt_add', {
@@ -441,7 +474,13 @@ test('Vorläufige Statistik und Sammelübernahme berücksichtigen Vollständigke
 	await run(t.env, 'receipt_update', { beleg:verworfen.id, status:'verworfen' });
 	const normal = await run(t.env, 'receipt_stats');
 	assert.deepEqual([normal.vorlaeufig, normal.ungeprueftEnthalten, normal.relationen.length], [false, 0, 0]);
+	assert.deepEqual(normal.punkte, []);
+	assert.equal(normal.kennzahlen.preise, 0);
 	const provisional = await run(t.env, 'receipt_stats', { vorlaeufig:true });
+	assert.deepEqual(provisional.punkte.map(p => p.id).sort(), [gut.id, warn.id].sort());
+	assert.ok(provisional.punkte.every(p => p.beleg === neu.id && p.geprueft === false));
+	assert.equal(provisional.budget.jahr, 2027);
+	assert.deepEqual([provisional.kennzahlen.preise, provisional.kennzahlen.belege], [2, 1]);
 	assert.deepEqual([provisional.vorlaeufig, provisional.ungeprueftEnthalten, provisional.relationen[0].anzahl], [true, 2, 2]);
 	const historic = await run(t.env, 'provider_run', { provider:'belege_historie' });
 	assert.equal(historic.result.status, 'leer');
@@ -453,6 +492,7 @@ test('Vorläufige Statistik und Sammelübernahme berücksichtigen Vollständigke
 	assert.equal(result.skipped.length, 3);
 	assert.equal((await run(t.env, 'receipts')).preise.find(p => p.id === gut.id).geprueft, true);
 	assert.equal((await run(t.env, 'receipt_stats')).geprueft, 1);
+	assert.deepEqual((await run(t.env, 'receipt_stats')).punkte.map(p => [p.id, p.geprueft]), [[gut.id, true]]);
 	assert.equal(t.store.entries.filter(e => e.job.endsWith(': Sammelübernahme') && e.state === 'ok').length, 1);
 });
 
