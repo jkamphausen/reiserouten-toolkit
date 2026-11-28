@@ -183,8 +183,8 @@ test('priceLabel unterscheidet Belegpreise und Tarifregeln', () => {
 
 test('Belege senden Dateien nur über den signierten Upload und zeigen gespeicherte Originale', () => {
  assert.match(html, /href="#\/belege"/);
- for (const act of ['belegDrop', 'belegOrdner', 'belegTabelle', 'belegVorlage', 'belegEdit',
-  'belegDelete', 'belegAnsehen', 'fareNew', 'fareSave', 'fareAccept', 'fareDelete']) {
+ for (const act of ['belegDrop', 'belegOrdner', 'belegTabelle', 'belegVorlage', 'belegOeffnen',
+  'belegDelete', 'fareNew', 'fareDelete']) {
   assert.ok(html.includes(`data-act="${act}"`), act);
  }
  for (const action of ['receipt_upload', 'receipt_add', 'receipt_file', 'receipt_import', 'fare_put', 'receipts', 'receipt_stats']) {
@@ -212,7 +212,7 @@ test('fareFromKi übernimmt feste Preisfelder ungeprüft und trennt die Buchungs
   fare:{
    beleg:'blg-test', dir:'rueck', mode:'bahn', von:'Berlin', nach:'Prag', betrag:245.5, waehrung:'EUR',
    jugendliche:8, erwachsene:2, tarif:'Gruppe', gruppentarif:true, buchungsdatum:null, reisedatum:'2027-06-02',
-   seite:2, herkunft:'ki', geprueft:false, felder:input.felder
+   seite:2, herkunft:'ki', geprueft:false, felder:input.felder, route:'', besonderheit:null, besonderheitText:''
   },
   bookingNumber:'TEST-123'
  });
@@ -221,7 +221,7 @@ test('fareFromKi übernimmt feste Preisfelder ungeprüft und trennt die Buchungs
 
 test('Originalbeleg geht erst nach ausdrücklicher Bestätigung an die feste KI-Aufgabe', () => {
  for (const act of ['belegKi', 'belegKiGo']) assert.ok(html.includes(`data-act="${act}"`), act);
- const senden = html.slice(html.indexOf('async function belegKiSenden('), html.indexOf('function belegEditDialog('));
+ const senden = html.slice(html.indexOf('async function belegKiSenden('), html.indexOf('function belegFormValues('));
  assert.match(senden, /HOST\.ki\("reise\.beleg",\s*\{\s*beleg\s*\},\s*again\)/);
  assert.doesNotMatch(senden, /btoa\(|Base64|arrayBuffer\(/);
  assert.match(html, /ungeschwärzt an/);
@@ -258,7 +258,7 @@ test('Belegauswertung beugt Preise und Belege und zeigt Ausreißer in Euro je Pe
  const ui = { belegStats:{ geprueft:1, laender:[], relationen:[], vorlauf:[], ausreisser:['bp-1'] }, belege:{ preise:[price] } };
  const render = vm.runInNewContext(`(() => { ${rein[1]} ${source}; return belegAuswertung; })()`, {
   ui, esc:String, fareById:() => price, belegById:() => ({ bezeichnung:'Test' }),
-  belegTeiltabelle:() => '', belegAuswertungSchalter:() => '', dmy:() => '11.03.2027', eur:n => n + ' €'
+  belegTeiltabelle:() => '', belegAuswertungSchalter:() => '', belegSchule:() => undefined, dmy:() => '11.03.2027', eur:n => n + ' €'
  });
  assert.match(render(), /1 geprüfter Preis aus 1 Beleg<\/h2>/);
  assert.match(render(), /500,00 € je Person/);
@@ -290,21 +290,22 @@ test('Schulname in Belegen unterscheidet gleichnamige Schulen durch Ort und Land
 });
 
 test('Belegoberfläche bietet Sammellauf, Sammelübernahme und vorläufige Auswertung', () => {
- for (const act of ['belegKiAlle', 'fareAcceptAll', 'belegVorlaeufig']) assert.ok(html.includes(`data-act="${act}"`), act);
+ for (const act of ['belegKiAlle', 'belegVorlaeufig']) assert.ok(html.includes(`data-act="${act}"`), act);
  assert.match(html, /run\("fares_accept"/);
  assert.match(html, /run\("receipt_stats",\s*\{\s*vorlaeufig:/);
  assert.match(html, /Vorläufig: enthält/);
  assert.match(html, /Teilnahmebeiträge von/);
 });
 
-test('Sammellauf sendet in der Schleife genau eine KI-Anfrage je Beleg', () => {
+test('Sammellauf verwendet denselben einfachen KI-Aufruf wie automatisches Lesen', () => {
  const start = html.indexOf('async function belegKiSammellauf(');
- assert.ok(start >= 0);
- const end = html.indexOf('\nfunction ', start);
- const source = html.slice(start, end === -1 ? undefined : end);
- assert.equal([...source.matchAll(/HOST\.ki\(/g)].length, 1);
- assert.match(source, /for\s*\([^)]*of belege(?:\.entries\(\))?\)\s*\{[\s\S]*?HOST\.ki\("reise\.beleg",\s*\{\s*beleg:/);
- assert.doesNotMatch(source.slice(source.indexOf('catch')), /HOST\.ki\(/);
+ const end = html.indexOf('function schalteBelegVorlaeufig(', start);
+ assert.match(html.slice(start, end), /for\s*\([\s\S]*?await leseBelegEinmal\(/);
+ const auto = html.slice(html.indexOf('async function belegAblegen('), html.indexOf('async function importiereBelegtabelle('));
+ assert.match(auto, /await leseBelegEinmal\(/);
+ const lesen = html.slice(html.indexOf('async function leseBelegEinmal('), html.indexOf('async function belegKiSammellauf('));
+ assert.equal([...lesen.matchAll(/HOST\.ki\(/g)].length, 1);
+ assert.match(lesen, /HOST\.ki\("reise\.beleg", \{ beleg \}\)/);
 });
 
 test('Bestätigungsdialog des Sammellaufs verwendet Einzahl und Mehrzahl', () => {
@@ -331,9 +332,46 @@ test('Belegformular zeigt unter Projektwoche die Fundstelle des historischen Zie
  const render = vm.runInNewContext(`(() => { ${rein[1]} ${helpers}; return fareForm; })()`, {
   esc:value => String(value ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
   D:{ schools:[], events:[] }, ev:() => undefined, canEdit:() => false,
-  belegAbzug:() => '', belegBerechnet:() => '', DIR:{}, BELEG_MODE:{}, BELEG_KONFIDENZ_MIN:0.8
+  belegBerechnet:() => '', DIR:{}, BELEG_MODE:{}, BELEG_BESONDERHEIT:{}, BELEG_KONFIDENZ_MIN:0.8
  });
  const content = render({ event:null, ziel:{ name:'Ziel', lat:50, lon:10 },
   felder:{ event:{ fundstelle:'Ort wie Projektwoche <West>, anderes Jahr', konfidenz:0.8 } } }, { id:'blg-1' });
  assert.match(content, /Projektwoche<\/span><select data-f="event">[\s\S]*?<\/select><span class="src">\s*Ort wie Projektwoche &lt;West&gt;, anderes Jahr · 80 %/);
+});
+
+test('Verarbeitung zeigt alle Zustände mit Wort und Zeichen und benennt den ersten Fehler', () => {
+ const belegZeile = belegFunktion('belegZeile');
+ for (const [zustand, wort, zeichen] of [
+  ['hochladen', 'lädt hoch …', '↻'], ['dateipruefung', 'wird geprüft …', '↻'], ['lesen', 'wird gelesen …', '↻'],
+  ['fehler', 'Fehler', '!'], ['pruefen', 'Braucht Korrektur', '!'], ['ungelesen', 'ungelesen', '·'],
+  ['erledigt', 'erledigt', '✓'], ['verworfen', 'verworfen', '–']
+ ]) {
+  const r = belegZeile({ zustand, lesefehler:'Datei nicht lesbar' }, []);
+  assert.deepEqual([r.wort, r.zeichen], [wort, zeichen]);
+  assert.ok(r.klasse);
+ }
+ assert.equal(belegZeile({ zustand:'fehler', lesefehler:'Datei nicht lesbar' }, []).info, 'Datei nicht lesbar');
+ assert.equal(belegZeile({ zustand:'pruefen' }, [{ hinweise:['Zielort fehlt'] }]).info, 'Zielort fehlt');
+ assert.match(belegZeile({ zustand:'erledigt', summe:1461.86, waehrung:'EUR' }, [{}, {}]).info, /2 Preise · 1\.461,86 €/);
+});
+
+test('Automatisches Lesen braucht Zustimmung, verfügbare KI und eine geeignete Datei', () => {
+ const moeglich = belegFunktion('belegAutoMoeglich');
+ const beleg = { zustand:'ungelesen', datei:{ media:'application/pdf', bytes:400 } };
+ assert.equal(moeglich(beleg), false);
+ assert.equal(moeglich(beleg, false, true), false);
+ assert.equal(moeglich(beleg, true, false), false);
+ assert.equal(moeglich(beleg, true, true), true);
+ assert.equal(moeglich({ ...beleg, zustand:'verworfen' }, true, true), false);
+ assert.equal(moeglich({ ...beleg, datei:{ media:'text/csv', bytes:400 } }, true, true), false);
+});
+
+test('Korrekturansicht hat eine direkte Route und ersetzt alte Prüflistenaktionen', () => {
+ for (const act of ['belegOeffnen', 'belegErledigt', 'belegSpeichern', 'belegAuto', 'belegDateiLoeschen']) {
+  assert.ok(html.includes(`data-act="${act}"`), act);
+ }
+ for (const action of ['receipt_resolve', 'receipt_file_delete']) assert.ok(html.includes(`run("${action}"`), action);
+ assert.match(html, /go\("belege", id\)/);
+ assert.match(html, /belegKorrektur\(/);
+ assert.doesNotMatch(html, /function belegPruefliste\(|Alle Belege|data-act="fareShowChecked"/);
 });

@@ -220,7 +220,18 @@
   .railbtn[href]{ text-decoration:none; }
   .receipt-drop{ width:100%; min-height:96px; border-style:dashed; background:var(--stage); }
   .receipt-drop.drag{ border-color:var(--accent); background:var(--active); }
-  .receipt-files{ padding-left:20px; margin:0; overflow-wrap:anywhere; }
+  .receipt-list{ padding:0; margin:0; list-style:none; }
+  .receipt-item{ display:grid; width:100%; text-align:left; gap:4px; padding:10px; border:1px solid var(--line);
+    border-radius:10px; background:var(--stage); color:var(--text); font:inherit; overflow-wrap:anywhere; }
+  button.receipt-item{ cursor:pointer; }
+  button.receipt-item:hover{ background:var(--active); }
+  .receipt-item.fehler .receipt-state, .receipt-state.fehler{ color:var(--err); }
+  .receipt-item.erledigt .receipt-state, .receipt-state.erledigt{ color:var(--ok); }
+  .receipt-item.verworfen .receipt-state{ color:var(--muted); }
+  .receipt-state{ font-size:12px; font-weight:650; }
+  .receipt-sticky{ position:sticky; top:0; }
+  .receipt-card{ padding:12px; border:1px solid var(--line); border-radius:12px; }
+  .receipt-card [hidden], .receipt-correction [hidden]{ display:none; }
   .receipt-review{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:16px; }
   .receipt-preview iframe, .receipt-preview img{ width:100%; border:1px solid var(--line); border-radius:12px; }
   .receipt-preview iframe{ height:clamp(280px, 60vh, 660px); }
@@ -231,6 +242,7 @@
   .receipt-rows td{ border-bottom:1px solid var(--line); }
   @media (max-width:1080px){
     .receipt-review{ grid-template-columns:minmax(0,1fr); }
+    .receipt-sticky{ position:static; }
   }
   @media (max-width:460px){
     .receipt-form .grid2{ grid-template-columns:minmax(0,1fr); }
@@ -550,7 +562,8 @@ function fareFromForm(values){
     jugendliche:num("jugendliche"), erwachsene:num("erwachsene"), tarif:text("tarif"),
     gruppentarif:text("gruppentarif") ? text("gruppentarif") === "true" : null,
     buchungsdatum:text("buchungsdatum") || null, reisedatum:text("reisedatum"),
-    seite:num("seite"), notiz:text("notiz")
+    seite:num("seite"), notiz:text("notiz"), route:text("route"),
+    besonderheit:text("besonderheit") || null, besonderheitText:text("besonderheitText"), zaehlt:values.zaehlt !== false
   };
   if (!event) fare.ziel = ownTarget ? { name:text("zielName"), lat:num("zielLat"), lon:num("zielLon") } : null;
   return { fare, bookingNumber:text("bookingNumber") || null };
@@ -563,6 +576,30 @@ function belegKiMoeglich(beleg){
   if (!datei || !Number.isInteger(datei.bytes) || datei.bytes < 1) return false;
   if (datei.media === "application/pdf") return datei.bytes <= 11 * 1024 * 1024;
   return ["image/png", "image/jpeg", "image/webp"].includes(datei.media) && datei.bytes <= 7e6;
+}
+function belegAutoMoeglich(beleg, aktiviert = false, kiBereit = false){
+  return aktiviert && kiBereit && beleg?.status !== "verworfen" && beleg?.status !== "fertig"
+    && !["verworfen", "erledigt"].includes(beleg?.zustand) && belegKiMoeglich(beleg);
+}
+function belegZeile(beleg, preise = []){
+  const zustand = beleg.zustand ?? (beleg.status === "fertig" ? "erledigt" : beleg.status === "verworfen" ? "verworfen"
+    : preise.length ? "pruefen" : beleg.lesefehler ? "fehler" : "ungelesen");
+  const states = {
+    hochladen:["↻", "lädt hoch …", "laufend"], dateipruefung:["↻", "wird geprüft …", "laufend"],
+    lesen:["↻", "wird gelesen …", "laufend"], wartet:["·", "wartet", "neutral"],
+    fehler:["!", "Fehler", "fehler"], pruefen:["!", "Braucht Korrektur", "fehler"], ungelesen:["·", "ungelesen", "neutral"],
+    erledigt:["✓", "erledigt", "erledigt"], verworfen:["–", "verworfen", "verworfen"]
+  };
+  const [zeichen, wort, klasse] = states[zustand] ?? states.ungelesen;
+  const ersterHinweis = preise.find(f => !f.geprueft && f.hinweise?.length)?.hinweise[0];
+  const summe = beleg.summe ?? (preise.length && preise.every(f => f.betragEur != null)
+    ? preise.reduce((total, f) => total + f.betragEur, 0) : null);
+  const waehrung = beleg.summe != null ? beleg.waehrung : "EUR";
+  const betrag = summe == null ? "" : ` · ${belegDezimal(summe)} ${waehrung === "EUR" ? "€" : waehrung ?? ""}`.trimEnd();
+  const info = (klasse === "fehler" && (beleg.lesefehler || ersterHinweis))
+    || (preise.length ? `${preise.length} ${preise.length === 1 ? "Preis" : "Preise"}${betrag}`
+      : beleg.datei ? "Keine Preise erfasst" : "Keine Datei gespeichert");
+  return { zeichen, wort, klasse, info };
 }
 function fareFromKi(preis, beleg, waehrungBeleg){
   const felder = { ...preis.felder };
@@ -578,7 +615,8 @@ function fareFromKi(preis, beleg, waehrungBeleg){
     beleg, dir:preis.richtung, mode:preis.verkehrsmittel, von:preis.von, nach:preis.nach, betrag:preis.betrag,
     waehrung, jugendliche, erwachsene, tarif:preis.tarif,
     gruppentarif:preis.gruppentarif, buchungsdatum:preis.buchungsdatum, reisedatum:preis.reisedatum, seite:preis.seite,
-    herkunft:"ki", geprueft:false, felder
+    herkunft:"ki", geprueft:false, felder, route:preis.route ?? "", besonderheit:preis.besonderheit ?? null,
+    besonderheitText:preis.besonderheit_text ?? ""
   };
   return { fare, ...(preis.buchungsnummer ? { bookingNumber:preis.buchungsnummer } : {}) };
 }
@@ -655,8 +693,8 @@ const ui = {
   progress: null, weekTools: null, weekToolsFor: null, history: null, historyFor: null, historyCounts: new Map(), importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(),
   kiAgain: null, kiInfo: null, mapAll: false, budgetTried: new Set(), budgetPending: new Set(),
   belegTab:"eingang", belege:null, belegStats:null, belegVisit:0, belegResult:null,
-  belegImport:null, belegProgress:null, belegAuswahl:null, belegGeprueft:false, belegConfirm:null, belegPreview:null, belegDialogPreview:null, belegLoadFailed:false, belegStatsFailed:false,
-  belegKiAgain:new Set(), belegKiResult:null, belegKiSammel:null, belegVorlaeufig:false
+  belegImport:null, belegProgress:null, belegFilter:"alle", belegConfirm:null, belegPreview:null, belegLoadFailed:false, belegStatsFailed:false,
+  belegKiAgain:new Set(), belegKiSammel:null, belegVorlaeufig:false, belegLeseId:null
 };
 const registeredTools = () => ui.status?.providers ?? [];
 const isOwner = () => HOST?.who()?.role === "owner";
@@ -707,7 +745,7 @@ function applyRemote(changes){
   else if (!ui.busy) render();
 }
 
-/* ---------- Routen: #/wochen · #/woche/<id> · #/schule/<gruppe> · #/karte/<id> · #/belege · #/quellen ---------- */
+/* ---------- Routen: #/wochen · #/woche/<id> · #/schule/<gruppe> · #/karte/<id> · #/belege[/<id>] · #/quellen ---------- */
 function go(view, id){ location.hash = "#/" + view + (id ? "/" + encodeURIComponent(id) : ""); }
 function applyRoute(){
   const previous = currentScope(), previousView = ui.view;
@@ -722,18 +760,23 @@ function applyRoute(){
   if (previous !== currentScope()) stopPolling(ui.progress);
   if (ui.view === "quellen" && HOST?.status() === "in") void loadStatus();
   if (HOST?.status() === "in" && ["woche", "schule"].includes(ui.view)) void loadWeekPanels();
-  if (previousView === "belege" && ui.view !== "belege"){
+  if (previous !== currentScope() && (previousView === "belege" || ui.view === "belege")){
     if (ui.belegKiSammel && !ui.belegKiSammel.fertig) ui.belegKiSammel.gestoppt = true;
     ui.belegVisit++;
     clearBelegPreview();
-    ui.belegAuswahl = null;
     ui.belegConfirm = null;
     const dialog = qs("#dlg");
-    if (dialog.open && qs("[data-beleg-edit], [data-beleg-ki-confirm], [data-beleg-original-dialog]", dialog)) closeDialog();
+    if (dialog.open && qs("[data-beleg-ki-confirm], [data-beleg-auto-confirm]", dialog)) closeDialog();
   }
   ui.resolve = null;
   render();
-  if (ui.view === "belege" && HOST?.status() === "in") void loadBelegeOnOpen();
+  if (ui.view === "belege" && HOST?.status() === "in"){
+    if (previous !== currentScope()){
+      qs("#main").scrollTop = 0;
+      redrawBelege({ form:!!ui.id });
+    }
+    void loadBelegeOnOpen();
+  }
 }
 
 /* ---------- Ansichten ---------- */
@@ -1697,9 +1740,10 @@ function proposalHtml(text){
 }
 
 /* ---------- Belege ---------- */
-const BELEG_ART = { pdf:"PDF", bild:"Bild", email:"E-Mail", excel:"Tabelle", sonstig:"Sonstiges" };
 const BELEG_TYP = { ticket:"Ticket", rechnung:"Rechnung", buchung:"Buchung", angebot:"Angebot", liste:"Liste", abrechnung:"Reisekostenabrechnung", unbekannt:"Unbekannt" };
-const BELEG_STATUS = { neu:"Neu", pruefen:"Zu prüfen", fertig:"Fertig", verworfen:"Verworfen" };
+const BELEG_BESONDERHEIT = {
+  "":"keine", lehrerwechsel:"Lehrerwechsel / Einzelfahrt einer Begleitung", mehrere_startorte:"mehrere Startorte", sonstiges:"sonstiges"
+};
 const BELEG_MODE = { ...MODE, reisebus:"Reisebus", pkw:"Pkw", sonstig:"Sonstiges" };
 const BELEG_HERKUNFT = { hand:"Von Hand", tabelle:"Tabelle", ki:"KI" };
 const BELEG_KONFIDENZ_MIN = 0.8, BELEG_MIN_ANZAHL = 5;
@@ -1741,65 +1785,102 @@ function belegDateigroesse(bytes){
     : belegDezimal(bytes / (1024 * 1024), 1) + " MB";
 }
 
-function belegAblageErgebnis(result){
-  if (!result) return "";
-  return `<h2>Ergebnis der Ablage</h2>
-    <ul class="receipt-files">${result.rows.map((row, i) => `<li><strong>${esc(row.name)}</strong> ·
-      <span data-beleg-upload-row="${esc(i)}">${esc(row.message)}</span>${importBelegButton(belegById(row.beleg))}</li>`).join("")}</ul>
-    ${result.extra ? `<p class="src">${esc(result.extra)} weitere übersprungen. Pro Vorgang sind 200 Dateien möglich.</p>` : ""}`;
+function belegVerarbeitung(){
+  const result = ui.belegResult;
+  const zumBeleg = new Map((ui.belege?.belege ?? []).map(beleg => [beleg.id, beleg]));
+  const lokal = new Map();
+  for (const row of result?.rows ?? []){
+    if (row.beleg){
+      if (!zumBeleg.has(row.beleg.id)) zumBeleg.set(row.beleg.id, row.beleg);
+      lokal.set(row.beleg.id, row);
+    }
+  }
+  const preise = new Map();
+  for (const fare of ui.belege?.preise ?? []){
+    if (!preise.has(fare.beleg)) preise.set(fare.beleg, []);
+    preise.get(fare.beleg).push(fare);
+  }
+  const gelesene = new Map(ui.belegKiSammel?.zeilen.map(row => [row.id, row]) ?? []);
+  const eintraege = [...zumBeleg.values()].map(beleg => {
+    const ablage = lokal.get(beleg.id), gelesen = gelesene.get(beleg.id);
+    const row = ablage ?? gelesen;
+    const inSitzung = !beleg.zustand || (ablage ? result.laeuft : gelesen && !ui.belegKiSammel.fertig);
+    const laufend = beleg.id === ui.belegLeseId;
+    return { ...beleg, zustand:laufend ? "lesen" : (inSitzung && row?.zustand) || beleg.zustand,
+      info:!laufend && inSitzung ? row?.info : "", preise:preise.get(beleg.id) ?? [] };
+  });
+  for (const row of result?.rows ?? []){
+    if (!row.beleg) eintraege.push({ ...row, bezeichnung:row.name, preise:[], datei:{ bytes:row.bytes } });
+  }
+  eintraege.sort((a, b) => String(b.eingang).localeCompare(String(a.eingang)));
+  const korrektur = row => ["fehler", "pruefen"].includes(row.zustand);
+  const arbeit = row => ["wartet", "hochladen", "dateipruefung", "lesen", "ungelesen"].includes(row.zustand);
+  const filters = [
+    ["alle", "Alle", () => true], ["pruefen", `Braucht Korrektur (${eintraege.filter(korrektur).length})`, korrektur],
+    ["arbeit", "In Arbeit", arbeit], ["erledigt", "Erledigt", row => row.zustand === "erledigt"]
+  ];
+  const sichtbare = eintraege.filter(filters.find(([key]) => key === ui.belegFilter)[2]);
+  const rows = sichtbare.map(entry => {
+    const { zeichen, wort, klasse, info } = belegZeile(entry, entry.preise);
+    const content = `<span class="receipt-state"><span aria-hidden="true">${esc(zeichen)}</span> ${esc(wort)}</span>
+      <strong>${esc(entry.bezeichnung)}</strong>
+      <span class="src">${esc(entry.info || info)}${entry.datei?.bytes ? ` · ${esc(belegDateigroesse(entry.datei.bytes))}` : ""}</span>`;
+    return entry.id ? `<li><button class="receipt-item ${esc(klasse)}" data-act="belegOeffnen" data-id="${esc(entry.id)}">
+      ${content}</button></li>` : `<li><div class="receipt-item ${esc(klasse)}">${content}</div></li>`;
+  }).join("");
+  const ids = new Set(result?.rows.map(row => row.beleg?.id).filter(Boolean) ?? []);
+  const fertig = eintraege.filter(b => ids.has(b.id) && b.zustand === "erledigt").length;
+  const probleme = eintraege.filter(b => (ids.has(b.id) || !b.id) && korrektur(b)).length;
+  return `<h2>Verarbeitung</h2>
+    <div class="row" aria-label="Belege filtern">${filters.map(([key, label]) =>
+      `<button class="btn small" data-act="belegFilter" data-id="${key}" aria-pressed="${key === ui.belegFilter}">
+        ${esc(label)}</button>`).join("")}</div>
+    <div class="stack">
+      ${rows ? `<ul class="stack receipt-list">${rows}</ul>` : '<p class="src">Keine Belege für diesen Filter.</p>'}
+      ${result ? `<p class="src">${esc(ids.size)} Belege · ${esc(fertig)} erledigt · ${esc(probleme)} brauchen Korrektur
+        · Kosten ${esc(belegKiCent(result.cents))} ct</p>
+        ${result.stoppGrund ? `<p class="note warn">${esc(result.stoppGrund)}</p>` : ""}
+        ${result.extra ? `<p class="src">${esc(result.extra)} Dateien über der Ablagegrenze übersprungen.</p>` : ""}` : ""}
+    </div>
+    <div data-beleg-ki-sammel>${belegKiSammelPanel()}</div>
+    ${ui.belegProgress?.done ? `<details data-beleg-protokoll><summary>Ablaufprotokoll</summary>${progressPanel(ui.belegProgress)}</details>` : ""}`;
+}
+
+function zeichneBelegVerarbeitung(){
+  if (ui.view !== "belege" || ui.id || ui.belegTab !== "eingang") return;
+  const root = qs("[data-beleg-verarbeitung]");
+  if (!root) return;
+  const active = document.activeElement;
+  const restore = root.contains(active) ? active.dataset : null;
+  const offen = qs("[data-beleg-protokoll]", root)?.open;
+  root.innerHTML = belegVerarbeitung();
+  if (offen && qs("[data-beleg-protokoll]", root)) qs("[data-beleg-protokoll]", root).open = true;
+  if (restore) belegFocus(root, restore.act, restore.id)?.focus({ preventScroll:true });
 }
 
 function belegEingang(){
-  const result = ui.belegResult, tableImport = ui.belegImport;
-  const recent = new Set(result?.rows.filter(row => row.beleg).map(row => row.beleg) ?? []);
-  const preise = new Map();
-  for (const f of ui.belege?.preise ?? []){
-    const count = preise.get(f.beleg) ?? { total:0, checked:0 };
-    count.total++;
-    if (f.geprueft) count.checked++;
-    preise.set(f.beleg, count);
-  }
-  const rows = (ui.belege?.belege ?? []).map(b => {
-    const count = preise.get(b.id);
-    return `<tr><td><strong>${esc(b.bezeichnung)}</strong></td><td>${esc(BELEG_ART[b.art] ?? b.art)}</td>
-      <td>${esc(BELEG_TYP[b.typ] ?? b.typ)}</td><td>${esc(BELEG_STATUS[b.status] ?? b.status)}</td>
-      <td>${esc(count?.total ?? 0)} (${esc(count?.checked ?? 0)} geprüft)</td>
-      <td>${esc(stamp(b.eingang))}</td><td>
-        ${b.datei ? `<div class="row"><span class="src">${esc(belegDateigroesse(b.datei.bytes))}</span>
-          ${typeof HOST?.file === "function" ? `<button class="btn small" data-act="belegAnsehen" data-id="${esc(b.id)}">Ansehen</button>`
-            : '<span class="src">Abruf braucht die aktuelle Shell.</span>'}</div>` : "Datei fehlt – erneut ablegen"}
-        ${belegKiButton(b)}</td>
-      ${canEdit() ? `<td><div class="row">
-        <button class="btn small" data-act="belegEdit" data-id="${esc(b.id)}">Bearbeiten</button>
-        <button class="btn small" data-act="fareNew" data-id="${esc(b.id)}">Preis erfassen</button>
-        <button class="btn small danger" data-act="belegDelete" data-id="${esc(b.id)}">
-          ${ui.belegConfirm === b.id ? "Beleg und Datei löschen?" : "Löschen"}</button>${recent.has(b.id) ? "" : importBelegButton(b)}
-      </div></td>` : ""}</tr>`;
-  }).join("");
-  const headings = ["Bezeichnung", "Art", "Dokumenttyp", "Status", "Preise", "Eingang", "Original"];
-  if (canEdit()) headings.push("Aktionen");
-  return `<section class="panel stack">
-    ${canEdit() && typeof HOST?.upload === "function" ? `<button class="btn receipt-drop" data-act="belegDrop"
-      aria-describedby="beleg-privat">Dateien ablegen oder auswählen</button>`
-      : `<p class="src">${canEdit() ? "Für die Belegablage ist die aktuelle Toolkits-Shell nötig." : "Zum Ablegen ist Schreibrecht nötig."}</p>`}
-    <p id="beleg-privat">Die Dateien werden im geschützten Speicher dieses Arbeitsbereichs abgelegt (nicht öffentlich).
-      Löschst du einen Beleg, wird auch die Datei gelöscht. Höchstens 11 MB je Datei.</p>
-    <div class="row">
-      ${canEdit() && typeof HOST?.upload === "function" ? '<button class="btn small" data-act="belegOrdner">Ordner wählen</button>' : ""}
-      <button class="back-link small" data-act="belegVorlage">Vorlage herunterladen</button>
+  const ablegen = canEdit() && typeof HOST?.upload === "function";
+  const auto = belegAutoEinstellung();
+  return `<div class="receipt-review">
+    <section class="panel stack"><h2>Ablegen</h2>
+      ${ablegen ? `<button class="btn receipt-drop" data-act="belegDrop"
+        aria-describedby="beleg-privat">Dateien ablegen oder auswählen</button>`
+        : `<p class="src">${canEdit() ? "Für die Belegablage ist die aktuelle Toolkits-Shell nötig." : "Zum Ablegen ist Schreibrecht nötig."}</p>`}
+      <p id="beleg-privat">Die Dateien werden im geschützten Speicher dieses Arbeitsbereichs abgelegt (nicht öffentlich).
+        Höchstens 11 MB je Datei.</p>
+      <div class="row">
+        ${ablegen ? '<button class="btn small" data-act="belegOrdner">Ordner wählen</button>' : ""}
+        <button class="back-link small" data-act="belegVorlage">Vorlage herunterladen</button>
+      </div>
+      <p class="src">Ordner erneut wählen liest nur neue Dateien ein – schon bekannte erkennt die Prüfsumme.</p>
+      ${auto ? `<label class="pick"><input type="checkbox" data-act="belegAuto"${belegAutoAktiv(auto) ? " checked" : ""}>
+        Nach dem Hochladen automatisch mit KI lesen (ungeschwärzt, höchstens ${esc(belegKiCent(auto.maxCents))} ct je Beleg)</label>` : ""}
       ${belegKiAlleButton()}
-    </div>
-    <p class="src">Ordner erneut wählen liest nur neue Dateien ein – schon bekannte erkennt die Prüfsumme.</p>
-    <div class="stack" aria-live="polite" aria-relevant="additions text">
-      <div class="stack" data-beleg-upload-results>${belegAblageErgebnis(result)}</div>
-      ${tableImport ? `<h2>${esc(tableImport.created)} Preise angelegt</h2>
-        ${tableImport.errors.length ? `<ul class="steps">${tableImport.errors.map(error =>
-          `<li class="bad">Zeile ${esc(error.line)}: ${esc(error.message)}</li>`).join("")}</ul>` : ""}` : ""}
-    </div>
-  </section>
-  ${ui.belegProgress ? progressPanel(ui.belegProgress) : ""}
-  ${belegTeiltabelle("Alle Belege", headings, rows)}`;
+    </section>
+    <section class="panel stack" data-beleg-verarbeitung aria-live="polite">${belegVerarbeitung()}</section>
+  </div>`;
 }
+
 
 function belegKonfidenz(fare, key){
   const aliases = { school:"schule", event:"ziel", dir:"richtung", mode:"verkehrsmittel", bookingNumber:"buchungsnummer" };
@@ -1824,7 +1905,7 @@ function belegBerechnet(fare){
   </div>`;
 }
 
-function fareForm(fare, beleg){
+function fareForm(fare, beleg, index = 1){
   const field = (name, control, key, extra = "") => belegField(name, control, belegKonfidenz(fare, key) + extra);
   const input = (label, key, type = "text", attrs = "", value = fare[key], extra = "") =>
     field(label, belegInput(key, value, type, attrs), key, extra);
@@ -1836,10 +1917,9 @@ function fareForm(fare, beleg){
   const events = eventOrder(D.events).map(e => [e.id, e.name]);
   const week = ev(fare.event), ziel = week ? null : fare.ziel;
   const readOnly = canEdit() ? "" : " disabled";
-  return `<div class="stack receipt-form" data-fare-form data-id="${esc(fare.id)}" data-beleg="${esc(beleg.id)}">
-    <h2 tabindex="-1" data-fare-focus>${fare.id ? "Belegpreis prüfen" : "Preis erfassen"}</h2>
-    <p class="src">${esc(beleg.bezeichnung)}${fare.geprueft ? " · geprüft" : ""}</p>
-    ${belegAbzug(beleg)}
+  return `<div class="stack receipt-form receipt-card" data-fare-form data-id="${esc(fare.id)}" data-beleg="${esc(beleg.id)}"
+    data-geprueft="${Boolean(fare.geprueft)}">
+    <h3 tabindex="-1" data-preis-fokus>Preis ${esc(index)}${fare.geprueft ? " · geprüft" : ""}</h3>
     <fieldset class="stack" style="border:0;padding:0;margin:0;min-width:0"${readOnly}>
       ${select("Schule", "school", [["", "Nicht zugeordnet"], ...schools], fare.school)}
       ${select("Projektwoche", "event", [["", "Keine Projektwoche"], ...events], fare.event)}
@@ -1865,50 +1945,79 @@ function fareForm(fare, beleg){
       </div>
       ${input("Buchungsnummer", "bookingNumber", "text", 'maxlength="300" autocomplete="off"', "",
         '<span class="src">Wird nur als Prüfsumme gespeichert.</span>')}
+      ${input("Reiseweg", "route", "text", 'maxlength="300" placeholder="z. B. Budapest – Berlin – Mönchengladbach"')}
+      ${select("Besonderheit", "besonderheit", Object.entries(BELEG_BESONDERHEIT), fare.besonderheit)}
+      ${input("Beschreibung der Besonderheit (keine Personennamen)", "besonderheitText", "text", 'maxlength="200"')}
+      <label class="pick"><input type="checkbox" data-f="zaehlt"${fare.zaehlt !== false ? " checked" : ""}> Zählt in der Auswertung</label>
+      <p class="src">Einzelfahrten von Begleitungen verzerren den Preis je Person.</p>
       ${input("Notiz (keine Personennamen)", "notiz", "text", 'maxlength="300"')}
     </fieldset>
     ${belegBerechnet(fare)}
     <div class="note warn" data-fare-error role="alert" hidden></div>
     ${canEdit() ? `<div class="row">
-      <button class="btn" data-act="fareSave">Speichern</button>
-      ${fare.geprueft ? '<button class="btn" data-act="fareUnaccept">Übernahme zurücknehmen</button>' : ""}
-      <button class="btn primary" data-act="fareAccept"${fare.geprueft ? " hidden" : ""}>Speichern und übernehmen</button>
-      ${fare.id ? `<button class="btn danger" data-act="fareDelete" data-id="${esc(fare.id)}">Löschen</button>
-        <button class="btn" data-act="fareNew" data-id="${esc(beleg.id)}">Weiterer Preis zu diesem Beleg</button>` : ""}
-      <button class="btn" data-act="fareDuplicate" hidden>Trotzdem speichern</button>
+      <button class="btn small danger" data-act="fareDelete">Preis löschen</button>
+      <button class="btn small" data-act="fareDuplicate" hidden>Trotzdem speichern</button>
     </div>` : ""}
   </div>`;
 }
 
-function belegPreisListe(){
-  const ids = ui.belege?.pruefliste ?? [];
-  const offene = ids.map(fareById).filter(Boolean);
-  const list = ui.belegGeprueft ? [...offene, ...(ui.belege?.preise.filter(f => f.geprueft) ?? [])] : offene;
-  const selected = ui.belegAuswahl;
-  const choices = list.map(f => {
-    const schule = belegSchule(f.school);
-    return `<li><button class="btn small" data-act="fareOpen" data-id="${esc(f.id)}"
-      aria-pressed="${f.id === selected?.id}">${esc(belegById(f.beleg)?.bezeichnung || "Belegpreis")} ·
-      ${esc(schule ? schulName(schule) : "Schule fehlt")} · ${esc(BELEG_MODE[f.mode] ?? f.mode)} ·
-      ${esc(eur(f.betragEur))} · ${esc(dmy(f.reisedatum))}${f.geprueft ? " · geprüft" : ""}</button></li>`;
-  }).join("");
-  const bereit = offene.filter(f => preisVollstaendig(f) && !f.hinweise.length && belegById(f.beleg)?.status !== "verworfen").length;
-  return `<section class="panel stack" data-fare-list><div class="row"><h2 class="grow">Prüfliste</h2>
-    ${canEdit() ? `<button class="btn small" data-act="fareAcceptAll"${bereit ? "" : " disabled"}>
-      Alle ohne Hinweise übernehmen (${esc(bereit)})</button>` : ""}
-    <button class="btn small" data-act="fareShowChecked" aria-pressed="${ui.belegGeprueft}">Auch geprüfte zeigen</button></div>
-    ${list.length ? `<ul class="row steps">${choices}</ul>` : '<p class="src">Keine Preise in dieser Liste.</p>'}</section>`;
+function belegAufbewahrung(beleg){
+  if (!beleg.datei) return "Datei gelöscht";
+  if (!beleg.aufbewahrenBis) return "";
+  const tage = Math.round((Date.parse(beleg.aufbewahrenBis) - Date.parse(beleg.erledigtAm?.slice(0, 10))) / 86400000);
+  return `Datei wird aufbewahrt bis ${dmy(beleg.aufbewahrenBis)}${Number.isFinite(tage) ? ` (${tage} Tage nach dem Erledigen)` : ""}`;
 }
-function belegPruefliste(){
-  const selected = ui.belegAuswahl, beleg = belegById(selected?.beleg);
-  const fare = selected?.id ? fareById(selected.id) : {};
-  return `${belegKiErgebnis()}${belegPreisListe()}
-    ${beleg && fare ? `<section class="receipt-review">
-      <div class="panel stack receipt-preview"><h2>Original</h2>
-        <div class="stack" data-beleg-preview></div>${belegKiButton(beleg)}
-      </div>
-      <div class="panel stack">${fareForm(fare, beleg)}</div>
-    </section>` : ""}`;
+
+function belegKorrektur(){
+  const beleg = belegById(ui.id);
+  const back = '<a class="back-link" href="#/belege">← Belege</a>';
+  if (!beleg) return `<section class="panel stack receipt-head">${back}
+    ${ui.belegLoadFailed ? '<button class="btn small" data-act="belegRetry">Beleg erneut laden</button>'
+      : `<p>${ui.belege ? "Beleg nicht gefunden." : "Beleg wird geladen …"}</p>`}</section>`;
+  const preise = ui.belege.preise.filter(f => f.beleg === beleg.id);
+  const { wort, zeichen, klasse } = belegZeile(beleg, preise);
+  const input = (key, label, type, attrs) => belegField(label, belegInput(key, beleg[key], type, attrs));
+  return `<section class="panel stack receipt-head">
+    ${back}<h1 tabindex="-1" data-fare-focus>${esc(beleg.bezeichnung)}</h1>
+    <p class="receipt-state ${esc(klasse)}"><span aria-hidden="true">${esc(zeichen)}</span> ${esc(wort)}</p>
+  </section>
+  <div class="receipt-review receipt-correction">
+    <div class="panel stack receipt-preview receipt-sticky"><h2>Original</h2><div class="stack" data-beleg-preview></div></div>
+    <section class="panel stack" data-beleg-korrektur>
+      <fieldset class="stack receipt-card" data-beleg-kopf${canEdit() ? "" : " disabled"}>
+        ${input("bezeichnung", "Bezeichnung", "text", 'maxlength="120"')}
+        ${belegField("Dokumenttyp", `<select data-f="typ">${belegSelect(Object.entries(BELEG_TYP), beleg.typ)}</select>`)}
+        <div class="grid2">
+          ${input("summe", "Summe der Fahrtkosten", "text", 'inputmode="decimal"')}
+          ${input("waehrung", "Währung", "text", 'maxlength="3"')}
+          ${input("seiten", "Seiten", "number", 'min="1" step="1"')}
+        </div>
+        ${belegAbzug(beleg)}
+        ${beleg.lesefehler ? `<p class="note receipt-state fehler">${esc(beleg.lesefehler)}</p>` : ""}
+        <p class="src" data-beleg-aufbewahrung>${esc(belegAufbewahrung(beleg))}</p>
+        ${belegField("Anmerkung (keine Personennamen)",
+          `<textarea data-f="anmerkung" maxlength="1000">${esc(beleg.anmerkung)}</textarea>`)}
+      </fieldset>
+      ${ui.belegImport?.beleg === beleg.id ? `<div class="stack" aria-live="polite">
+        <p>${esc(ui.belegImport.created)} Preise angelegt</p>
+        <ul class="steps">${ui.belegImport.errors.map(error => `<li class="bad">Zeile ${esc(error.line)}: ${esc(error.message)}</li>`).join("")}</ul>
+      </div>` : ""}
+      <div class="stack" data-beleg-preise>${preise.map((fare, i) => fareForm(fare, beleg, i + 1)).join("")}</div>
+      <p class="note warn" role="alert" data-beleg-fehler hidden></p>
+      ${canEdit() ? `<div class="row">
+        <button class="btn primary" data-act="belegErledigt"${preise.length ? "" : " hidden"}>Als erledigt speichern</button>
+        <button class="btn" data-act="belegSpeichern">Zwischenspeichern</button>
+        <button class="btn" data-act="fareNew">Weiterer Preis</button>
+        <button class="btn" data-act="belegOhnePreise"${preise.length ? " hidden" : ""}>Kein Reisebeleg – ohne Preise erledigen</button>
+        ${importBelegButton(beleg)}${belegKiButton(beleg)}
+        ${beleg.status === "fertig" || beleg.status === "verworfen"
+          ? '<button class="btn" data-act="belegWiederOeffnen">Wieder öffnen</button>' : ""}
+      </div><div class="row">
+        ${beleg.datei ? '<button class="btn small danger" data-act="belegDateiLoeschen">Nur Datei löschen</button>' : ""}
+        <button class="btn small danger" data-act="belegDelete">Beleg und Datei löschen</button>
+      </div>` : ""}
+    </section>
+  </div>`;
 }
 
 function belegAuswertungSchalter(){
@@ -1924,11 +2033,12 @@ function belegAuswertung(){
     ? '<button class="btn small" data-act="belegRetry">Auswertung erneut laden</button>'
     : '<p class="src">Auswertung wird geladen …</p>'}</section>`;
   const ungeprueft = stats.ungeprueftEnthalten ?? 0;
+  const ausgenommen = `<p class="src">${esc(stats.ausgenommen ?? 0)} Preise ausgenommen (Sonderfälle)</p>`;
   const hinweis = stats.vorlaeufig ? `<p class="note warn">Vorläufig: enthält ${esc(ungeprueft)} ungeprüfte Preise</p>` : "";
   const anzahl = stats.geprueft + ungeprueft;
-  if (!anzahl) return `<section class="panel stack">${schalter}${hinweis}<p>Noch keine ${stats.vorlaeufig
+  if (!anzahl) return `<section class="panel stack">${schalter}${hinweis}${ausgenommen}<p>Noch keine ${stats.vorlaeufig
     ? "vollständigen" : "geprüften"} Belegpreise.</p></section>`;
-  const belege = new Set(ui.belege.preise.filter(f => belegById(f.beleg)?.status !== "verworfen"
+  const belege = new Set(ui.belege.preise.filter(f => f.zaehlt !== false && belegById(f.beleg)?.status !== "verworfen"
     && (f.geprueft || (stats.vorlaeufig && preisVollstaendig(f) && belegSchule(f.school)?.lat != null
       && belegSchule(f.school)?.lon != null))).map(f => f.beleg)).size;
   const preisText = stats.vorlaeufig ? (anzahl === 1 ? "Preis" : "Preise")
@@ -1950,13 +2060,16 @@ function belegAuswertung(){
     const schule = belegSchule(r.school);
     return `<tr><td>${esc(schule ? schulName(schule) : r.von || "–")} – ${esc(r.ziel ?? (r.nach || "–"))}</td><td>${esc(BELEG_MODE[r.mode] ?? r.mode)}</td>
       <td>${esc(r.anzahl)}</td><td>${esc(belegDezimal(r.median))} € <span class="src">(${esc(span)})</span></td>
-      <td>${esc(r.aeltestesJahr)}</td></tr>`;
+      <td>${esc(r.aeltestesJahr)}</td></tr>
+      ${r.routen?.length ? `<tr><td colspan="5"><details><summary>Reisewege</summary>
+        <ul class="steps">${r.routen.slice(0, 5).map(route => `<li>${esc(route)}</li>`).join("")}</ul>
+      </details></td></tr>` : ""}`;
   }).join("");
   const vorlaufRows = stats.vorlauf.map(r =>
     `<tr><td>${esc(r.klasse)}</td><td>${esc(r.anzahl)}</td><td>${esc(rate(r.medianJeKm))}</td></tr>`).join("");
   const outliers = stats.ausreisser.map(fareById).filter(Boolean);
   return `<section class="panel stack"><h2>${esc(anzahl)} ${preisText} aus ${esc(belege)} ${belegText}</h2>
-    ${schalter}${hinweis}
+    ${schalter}${hinweis}${ausgenommen}
     <p class="src">Stand ${esc(stamp(stats.stand))} · Werkzeug Beleghistorie · intern</p></section>
     ${belegTeiltabelle("Land × Verkehrsmittel",
       ["Land", "Verkehrsmittel", "Anzahl", "Median €/km je Person (25.–75. Perzentil)", "Formel", "Abweichung", "Ältestes Jahr"], landRows)}
@@ -1965,21 +2078,20 @@ function belegAuswertung(){
     ${belegTeiltabelle("Vorlauf", ["Klasse (Tage)", "Anzahl", "Median €/km"], vorlaufRows)}
     <section class="panel stack"><h2>Ausreißer</h2>
       <p class="src">Ausreißer bleiben gespeichert, zählen aber nicht in Median und Spanne.</p>
-      ${outliers.length ? `<ul class="steps">${outliers.map(f => `<li><button class="back-link" data-act="fareOpen" data-id="${esc(f.id)}">
+      ${outliers.length ? `<ul class="steps">${outliers.map(f => `<li><button class="back-link" data-act="belegOeffnen" data-id="${esc(f.beleg)}">
         ${esc(belegById(f.beleg)?.bezeichnung || "Belegpreis")} · ${esc(dmy(f.reisedatum))} · ${esc(belegDezimal(f.proPersonEur))} € je Person
       </button></li>`).join("")}</ul>` : '<p class="src">Keine Ausreißer.</p>'}</section>`;
 }
 
 function viewBelege(){
-  const tabs = { eingang:"Eingang", pruefen:`Prüfliste (${ui.belege?.pruefliste.length ?? 0})`, auswertung:"Auswertung" };
-  const tab = ui.belegTab;
-  const views = { eingang:belegEingang, pruefen:belegPruefliste, auswertung:belegAuswertung };
+  if (ui.id) return belegKorrektur();
+  const tabs = { eingang:"Belege", auswertung:"Auswertung" }, tab = ui.belegTab;
   return `<section class="panel stack receipt-head"><h1>Belege</h1><div class="row" aria-label="Belegansichten">
     ${Object.entries(tabs).map(([key, label]) => `<button class="btn" data-act="belegTab" data-id="${key}"
       aria-pressed="${key === tab}">${esc(label)}</button>`).join("")}
   </div></section>
-  <div data-beleg-ki-sammel>${belegKiSammelPanel()}</div>
-  ${ui.belege ? views[tab]() : ui.belegLoadFailed
+  ${tab === "auswertung" && ui.belegKiSammel ? `<div data-beleg-ki-sammel>${belegKiSammelPanel()}</div>` : ""}
+  ${ui.belege ? (tab === "auswertung" ? belegAuswertung() : belegEingang()) : ui.belegLoadFailed
     ? '<section class="panel"><button class="btn small" data-act="belegRetry">Belege erneut laden</button></section>'
     : '<section class="panel"><p class="src">Belege werden geladen …</p></section>'}`;
 }
@@ -1991,17 +2103,12 @@ function clearBelegPreview(){
   releaseBelegPreview(ui.belegPreview);
   ui.belegPreview = null;
 }
-function clearBelegDialogPreview(){
-  releaseBelegPreview(ui.belegDialogPreview);
-  ui.belegDialogPreview = null;
-}
-
 async function ladeBelegOriginal(beleg){
   const target = await run("receipt_file", { beleg:beleg.id }, true);
   return { blob:await HOST.file(target), media:target.media };
 }
 
-async function renderBelegOriginal(root, preview, aktiv, page = 1, imDialog = false){
+async function renderBelegOriginal(root, preview, aktiv, page = 1){
   root.textContent = "Original wird geladen …";
   try {
     const { blob, media } = await preview.original;
@@ -2021,7 +2128,7 @@ async function renderBelegOriginal(root, preview, aktiv, page = 1, imDialog = fa
       const content = (await preview.text).slice(0, 20_000);
       if (aktiv()) root.innerHTML = `<pre class="draft">${esc(content)}</pre>`;
     } else {
-      root.innerHTML = `<p>Vorschau nicht möglich.</p>${imDialog && media === BELEG_XLSX
+      root.innerHTML = `<p>Vorschau nicht möglich.</p>${media === BELEG_XLSX
         ? '<button class="btn small" data-act="belegDownload">Datei herunterladen</button>' : ""}`;
     }
   } catch {
@@ -2029,8 +2136,8 @@ async function renderBelegOriginal(root, preview, aktiv, page = 1, imDialog = fa
   }
 }
 
-function showBelegPreview(){
-  const root = qs("[data-beleg-preview]"), beleg = belegById(ui.belegAuswahl?.beleg);
+function showBelegPreview(seite){
+  const root = qs("[data-beleg-preview]"), beleg = belegById(ui.id);
   if (!root || !beleg?.datei || typeof HOST?.file !== "function"){
     clearBelegPreview();
     if (root) root.textContent = beleg?.datei ? "Für den Dateiabruf ist die aktuelle Toolkits-Shell nötig."
@@ -2042,29 +2149,15 @@ function showBelegPreview(){
     ui.belegPreview = { id:beleg.id, original:ladeBelegOriginal(beleg), url:null, sequence:0 };
   }
   const preview = ui.belegPreview, next = ++preview.sequence;
-  const page = belegZahl(qs("[data-fare-form] [data-f=seite]")?.value);
+  const page = belegZahl(seite ?? qs("[data-fare-form] [data-f=seite]")?.value);
   return renderBelegOriginal(root, preview, () => ui.belegPreview === preview && preview.sequence === next && root.isConnected, page);
 }
 
-function belegAnsehen(id){
-  const beleg = belegById(id);
-  if (!beleg?.datei || typeof HOST?.file !== "function") return;
-  clearBelegDialogPreview();
-  const preview = { original:ladeBelegOriginal(beleg), url:null };
-  ui.belegDialogPreview = preview;
-  dialog(`<div class="stack receipt-preview" data-beleg-original-dialog>
-    <h2>${esc(beleg.bezeichnung)}</h2><div class="stack" data-beleg-original></div>
-    <div class="row"><button class="btn" data-act="dlgClose">Schließen</button></div>
-  </div>`);
-  const root = qs("[data-beleg-original]"), dlg = qs("#dlg");
-  return renderBelegOriginal(root, preview, () => ui.belegDialogPreview === preview && root.isConnected && dlg.open, 1, true);
-}
-
 async function downloadBeleg(){
-  const preview = ui.belegDialogPreview;
+  const preview = ui.belegPreview;
   if (!preview) return;
   const { blob, media } = await preview.original;
-  if (ui.belegDialogPreview === preview && media === BELEG_XLSX) download(blob, "beleg.xlsx");
+  if (ui.belegPreview === preview && media === BELEG_XLSX) download(blob, "beleg.xlsx");
 }
 
 function belegFocus(root, act, id){
@@ -2078,7 +2171,7 @@ function redrawBelege({ action, id, form = false } = {}){
   const runFocus = focusedRunKey(root);
   root.innerHTML = viewBelege();
   const focus = (form ? qs("[data-fare-focus]", root) : belegFocus(root, act, key))
-    ?? (action ? belegFocus(root, "belegTab", ui.belegTab) : null);
+    ?? (ui.id ? qs("[data-fare-focus]", root) : action ? belegFocus(root, "belegTab", ui.belegTab) : null);
   if (focus) focus.focus({ preventScroll:!form });
   else restoreRunFocus(root, runFocus);
   void showBelegPreview();
@@ -2112,25 +2205,22 @@ async function loadBelegeOnOpen(){
   const ki = loadKiInfo();
   try {
     await loadBelege();
-    if (belegAktiv(visit) && ui.belegTab === "auswertung") await loadBelegStats();
+    if (belegAktiv(visit) && !ui.id && ui.belegTab === "auswertung") await loadBelegStats();
   } catch {
     // run zeigt den Serverfehler.
   }
   await ki;
   if (belegAktiv(visit)) redrawBelege();
 }
-async function belegNeuLaden(focus, selection){
+async function belegNeuLaden(focus){
   ui.belegStats = null;
   if (ui.view !== "belege") return;
   const visit = ui.belegVisit;
   try {
     await loadBelege();
-    if (belegAktiv(visit) && ui.belegTab === "auswertung") await loadBelegStats();
+    if (belegAktiv(visit) && !ui.id && ui.belegTab === "auswertung") await loadBelegStats();
   } finally {
-    if (belegAktiv(visit)){
-      if (selection) selection();
-      redrawBelege(focus);
-    }
+    if (belegAktiv(visit)) redrawBelege(focus);
   }
 }
 
@@ -2156,59 +2246,80 @@ function belegUploadMedia(file, art){
   return BELEG_BILDER.includes(file.type) ? file.type : "application/octet-stream";
 }
 
-function zeigeUploadStatus(result, index, message){
-  result.rows[index].message = message;
-  if (ui.view !== "belege" || ui.belegResult !== result) return;
-  const status = qs(`[data-beleg-upload-row="${index}"]`);
-  if (status) status.textContent = message;
-}
-
 async function belegAblegen(files){
-  if (ui.view !== "belege" || ui.busy || !files.length || !canEdit() || typeof HOST?.upload !== "function") return;
+  if (ui.view !== "belege" || ui.id || ui.busy || !files.length || !canEdit() || typeof HOST?.upload !== "function") return;
   const batch = files.slice(0, BELEG_FILE_LIMIT), limit = ui.belege?.limits?.bytes ?? BELEG_FILE_BYTES;
+  const auto = belegAutoEinstellung(), aktiviert = belegAutoAktiv(auto), visit = ui.belegVisit, ws = belegWorkspace();
   await busy(async () => {
     const runId = crypto.randomUUID();
-    const result = { rows:batch.map(file => ({ name:file.name, message:"wartet" })), extra:files.length - batch.length };
+    const result = { rows:batch.map((file, i) => ({ name:file.name, bytes:file.size, zustand:"wartet",
+      eingang:new Date(Date.now() + i).toISOString() })), extra:files.length - batch.length, cents:0, stoppGrund:"", laeuft:true };
     ui.belegResult = result;
+    ui.belegKiSammel = null;
     ui.belegImport = null;
-    ui.belegConfirm = null;
     const progress = belegLauf(runId, "Protokoll der Ablage");
     ui.belegProgress = progress;
-    const display = qs("[data-beleg-upload-results]");
-    if (display) display.innerHTML = belegAblageErgebnis(result);
+    zeichneBelegVerarbeitung();
+    let leseAufrufe = 0;
     for (const [index, file] of batch.entries()){
-      const show = message => zeigeUploadStatus(result, index, message);
-      const art = belegArt(file.name, file.type);
-      if (art === "sonstig"){
-        show("übersprungen: Dateiformat nicht unterstützt");
-        continue;
+      if (ws && belegWorkspace() !== ws){
+        result.stoppGrund = "Der Arbeitsbereich hat sich geändert. Die Ablage wurde beendet.";
+        break;
       }
-      if (file.size > limit){
-        show("übersprungen: größer als 11 MB");
+      const row = result.rows[index];
+      const zeige = (zustand, info = "") => {
+        Object.assign(row, { zustand, info });
+        zeichneBelegVerarbeitung();
+      };
+      const art = belegArt(file.name, file.type);
+      if (art === "sonstig" || file.size > limit){
+        zeige("fehler", art === "sonstig" ? "Dateiformat nicht unterstützt" : "Größer als 11 MB");
         continue;
       }
       try {
-        show("Prüfsumme wird berechnet …");
         const sha256 = await sha256Hex(await file.arrayBuffer());
+        pruefeBelegWorkspace(ws);
         const ticket = await run("receipt_upload", { sha256, art, bytes:file.size }, true);
         if (ticket.duplicate){
-          result.rows[index].beleg = ticket.beleg.id;
-          show(`schon vorhanden (${ticket.beleg.bezeichnung})`);
+          row.beleg = ticket.beleg;
+          zeige("ungelesen", "Schon vorhanden");
           continue;
         }
-        show("lädt hoch …");
+        zeige("hochladen");
+        pruefeBelegWorkspace(ws);
         await HOST.upload(ticket.upload, file, belegUploadMedia(file, art));
-        show("wird geprüft …");
+        pruefeBelegWorkspace(ws);
+        zeige("dateipruefung");
         const assigned = await run("receipt_add", { sha256, art, run:runId }, true);
-        result.rows[index].beleg = assigned.beleg.id;
-        show(assigned.duplicate ? `schon vorhanden (${assigned.beleg.bezeichnung})`
-          : assigned.attached ? "hochgeladen und nachgetragen" : "hochgeladen und angelegt");
+        row.beleg = assigned.beleg;
+        zeige("ungelesen");
+        const hatPreise = ui.belege?.preise.some(f => f.beleg === row.beleg.id);
+        if (assigned.duplicate || hatPreise || result.stoppGrund || !belegAutoMoeglich(row.beleg, aktiviert, !!auto)) continue;
+        if (leseAufrufe >= BELEG_KI_LAUFLIMIT){
+          result.stoppGrund = "Die ersten 20 geeigneten Belege wurden zur KI gesendet. Weitere bleiben ungelesen.";
+          continue;
+        }
+        if (!belegAktiv(visit) || !await pruefeAutoVorLesen(auto) || !belegAktiv(visit)){
+          result.stoppGrund = "Automatisches Lesen wurde beendet. Weitere Belege bleiben ungelesen.";
+          continue;
+        }
+        leseAufrufe++;
+        zeige("lesen");
+        try {
+          const gelesen = await leseBelegEinmal(row.beleg.id, runId);
+          result.cents += gelesen.cents;
+          zeige(gelesen.zustand, gelesen.info);
+        } catch (error){
+          zeige("fehler", error.message || "Lesen fehlgeschlagen.");
+          if (belegKiStoppFehler(error)) result.stoppGrund = row.info;
+        }
       } catch (error){
-        show(`nicht angelegt: ${error.message || "Datei konnte nicht verarbeitet werden"}`);
+        zeige("fehler", `Nicht angelegt: ${error.message || "Datei konnte nicht verarbeitet werden"}`);
       }
     }
-    await ladeBelegProtokoll(progress);
-    await belegNeuLaden({ action:"belegDrop", id:undefined });
+    result.laeuft = false;
+    if (!ws || belegWorkspace() === ws) await ladeBelegProtokoll(progress);
+    await belegNeuLaden({ action:"belegDrop" });
   });
 }
 
@@ -2219,7 +2330,7 @@ async function importiereBelegtabelle(id){
   await busy(async () => {
     const runId = crypto.randomUUID(), progress = belegLauf(runId, "Protokoll des Tabellenimports");
     try {
-      ui.belegImport = await run("receipt_import", { beleg:id, run:runId }, true);
+      ui.belegImport = { beleg:id, ...await run("receipt_import", { beleg:id, run:runId }, true) };
     } catch (error){
       toast(error.message || "Tabelle konnte nicht eingelesen werden.");
     } finally {
@@ -2228,6 +2339,77 @@ async function importiereBelegtabelle(id){
       await belegNeuLaden({ action:"belegTabelle", id });
     }
   });
+}
+
+function belegKiEinstellung(){
+  if (!canEdit() || typeof HOST?.ki !== "function" || !ui.kiInfo?.settings.enabled) return null;
+  const task = ui.kiInfo.tasks?.find(item => item.id === "reise.beleg");
+  if (!task) return null;
+  return { moeglich:true, model:ui.kiInfo.settings.model, provider:ui.kiInfo.settings.provider,
+    name:kiModelName(ui.kiInfo), maxCents:task.maxCents };
+}
+
+function belegWorkspace(){
+  try { return HOST?.workspaceId?.() ?? null; } catch { return null; }
+}
+function pruefeBelegWorkspace(ws){
+  if (ws && belegWorkspace() !== ws) throw new Error("Der Arbeitsbereich hat sich geändert.");
+}
+
+function belegAutoEinstellung(){
+  const ws = belegWorkspace();
+  const ki = belegKiEinstellung();
+  return ws && ki && typeof HOST?.upload === "function" ? { ...ki, ws } : null;
+}
+const belegAutoKey = ws => "reiserouten-beleg-auto:" + ws;
+function belegAutoAktiv(auto){
+  try {
+    const consent = auto && JSON.parse(localStorage.getItem(belegAutoKey(auto.ws)));
+    return !!consent && belegKiEinstellungGleich(auto, consent);
+  } catch { return false; }
+}
+
+function belegAutoDialog(){
+  const auto = belegAutoEinstellung();
+  if (!auto) return;
+  dialog(`<div class="stack" data-beleg-auto-confirm ${belegKiDaten(auto)} data-ws="${esc(auto.ws)}">
+    <h2>Belege automatisch mit KI lesen</h2>
+    <p>Geeignete Belege werden nach dem Hochladen ungeschwärzt an ${esc(auto.name)} gesendet.
+      Sie können Namen und andere personenbezogene Daten enthalten.</p>
+    <p>Höchstens ${esc(belegKiCent(auto.maxCents))} ct je Beleg. Je Ablage werden bis zu 20 Belege gelesen.</p>
+    <div class="row">
+      <button class="btn primary" data-act="belegAutoEin">Einschalten</button>
+      <button class="btn" data-act="dlgClose">Abbrechen</button>
+    </div>
+  </div>`);
+}
+
+async function belegAutoBestaetigen(button){
+  const confirm = button.closest("[data-beleg-auto-confirm]");
+  if (!confirm) return;
+  const visit = ui.belegVisit;
+  button.disabled = true;
+  try {
+    await loadKiInfo();
+    if (!belegAktiv(visit) || !button.isConnected || !qs("#dlg").open) return;
+    const auto = belegAutoEinstellung();
+    if (!auto || auto.ws !== confirm.dataset.ws || !belegKiEinstellungGleich(auto, confirm.dataset)){
+      closeDialog();
+      if (auto) belegAutoDialog();
+      return toast("Die KI-Einstellungen haben sich geändert. Bitte erneut bestätigen.");
+    }
+    try {
+      localStorage.setItem(belegAutoKey(auto.ws), JSON.stringify({ model:auto.model, provider:auto.provider, maxCents:auto.maxCents }));
+    } catch { toast("Die Einstellung konnte nicht gespeichert werden."); }
+    closeDialog();
+    redrawBelege({ action:"belegAuto" });
+  } finally { button.disabled = false; }
+}
+
+async function pruefeAutoVorLesen(auto){
+  await loadKiInfo();
+  const aktuell = belegAutoEinstellung();
+  return aktuell && aktuell.ws === auto.ws && belegAutoAktiv(aktuell) && belegKiEinstellungGleich(aktuell, auto);
 }
 
 function belegKiStatus(beleg){
@@ -2241,11 +2423,7 @@ function belegKiStatus(beleg){
     return { grund:pdf ? "Für KI darf ein PDF höchstens 11 MB groß sein." : "Für KI darf ein Bild höchstens 7 MB groß sein." };
   }
   if (!canEdit()) return { grund:"Zum Senden an die KI ist Schreibrecht nötig." };
-  const task = ui.kiInfo?.tasks?.find(t => t.id === "reise.beleg");
-  if (typeof HOST?.ki !== "function" || !task) return { grund:"KI-Beleglesen ist in der Shell nicht verfügbar." };
-  if (!ui.kiInfo.settings.enabled) return { grund:"KI ist in der Shell ausgeschaltet." };
-  const { model, provider } = ui.kiInfo.settings;
-  return { moeglich:true, model, provider, name:kiModelName(ui.kiInfo), maxCents:task.maxCents };
+  return belegKiEinstellung() ?? { grund:"KI-Beleglesen ist ausgeschaltet oder in der Shell nicht verfügbar." };
 }
 
 const belegKiCent = cents => Number(cents).toLocaleString("de-DE", { maximumFractionDigits:4 });
@@ -2263,15 +2441,14 @@ const BELEG_KI_LAUFLIMIT = 20;
 
 function belegKiUngelesen(){
   const mitPreis = new Set((ui.belege?.preise ?? []).map(f => f.beleg));
-  return (ui.belege?.belege ?? []).filter(beleg => beleg.status !== "verworfen" && belegKiMoeglich(beleg) && !mitPreis.has(beleg.id));
+  return (ui.belege?.belege ?? []).filter(beleg => belegAutoMoeglich(beleg, true, true) && !mitPreis.has(beleg.id));
 }
 
 function belegKiAlleButton(){
   const belege = belegKiUngelesen();
-  if (!canEdit() || typeof HOST?.ki !== "function" || !ui.kiInfo?.settings.enabled
-      || !ui.kiInfo.tasks?.some(task => task.id === "reise.beleg")) return "";
-  return `<button class="btn small" data-act="belegKiAlle"${belege.length ? "" : " disabled"}>
-    Alle ungelesenen Belege mit KI lesen (${esc(belege.length)})</button>`;
+  if (!belege.length || !belegKiEinstellung()) return "";
+  return `<button class="btn small" data-act="belegKiAlle">
+    ${esc(belege.length)} ${belege.length === 1 ? "ungelesenen Beleg" : "ungelesene Belege"} mit KI lesen</button>`;
 }
 
 function belegKiDaten(status){
@@ -2305,7 +2482,7 @@ function belegKiSammelPanel(){
   const sammel = ui.belegKiSammel;
   if (!sammel) return "";
   const summary = sammel.fertig
-    ? `${sammel.gelesen} Belege gelesen, ${sammel.preise} Preise in der Prüfliste, ${sammel.fehler} Fehler, Kosten ${belegKiCent(sammel.cents)} ct.`
+    ? `${sammel.gesamt} Belege · ${sammel.erledigt} erledigt · ${sammel.korrektur} brauchen Korrektur · Kosten ${belegKiCent(sammel.cents)} ct`
     : `${sammel.aktuell} von ${sammel.gesamt} …`;
   return `<section class="panel stack" aria-live="polite">
     <div class="row"><h2 class="grow">KI-Sammellauf</h2>
@@ -2314,8 +2491,7 @@ function belegKiSammelPanel(){
     <p>${esc(summary)}</p>
     ${sammel.stoppGrund ? `<p class="note warn">${esc(sammel.stoppGrund)}</p>`
       : sammel.gestoppt ? `<p class="src">${sammel.fertig ? "Sammellauf abgebrochen." : "Der Lauf endet nach dem laufenden Beleg."}</p>` : ""}
-    ${sammel.zeilen.length ? `<ul class="steps">${sammel.zeilen.map(zeile =>
-      `<li class="${zeile.fehler ? "bad" : ""}">${esc(zeile.bezeichnung)} · ${esc(zeile.meldung)}</li>`).join("")}</ul>` : ""}
+
   </section>`;
 }
 
@@ -2359,12 +2535,54 @@ async function belegKiAlleSenden(button){
   });
 }
 
+async function merkeBelegLesefehler(beleg, text, runId, ws){
+  if (ws && belegWorkspace() !== ws) return;
+  try { await run("receipt_update", { beleg, lesefehler:text, run:runId }, true); }
+  catch { toast("Der Lesefehler konnte nicht am Beleg gespeichert werden."); }
+}
+
+async function leseBelegEinmal(beleg, runId){
+  const ws = belegWorkspace();
+  let result;
+  try {
+    result = await HOST.ki("reise.beleg", { beleg });
+  } catch (error){
+    await merkeBelegLesefehler(beleg, error.code === "repeat" ? "Beleg bereits gelesen – erneut nur einzeln lesen."
+      : belegKiStoppFehler(error) ? "KI-Limit erreicht oder Einstellungen geändert." : "Der Beleg konnte von der KI nicht gelesen werden.", runId, ws);
+    throw error;
+  }
+  const gespeichert = await uebernehmeBelegKi(beleg, result, runId, ws);
+  if (!gespeichert.ids.length){
+    const info = "Keine verwendbaren Preise gelesen.";
+    await merkeBelegLesefehler(beleg, info, runId, ws);
+    return { zustand:"fehler", info, cents:result.cents };
+  }
+  try {
+    pruefeBelegWorkspace(ws);
+    const uebernahme = await run("fares_accept", { fares:gespeichert.ids, run:runId }, true);
+    const teilweise = gespeichert.errors.length || gespeichert.metaError;
+    if (teilweise){
+      pruefeBelegWorkspace(ws);
+      await run("receipt_update", { beleg, status:"pruefen", lesefehler:"Nicht alle Preisangaben konnten gespeichert werden.", run:runId }, true);
+    }
+    const zustand = uebernahme.accepted === gespeichert.ids.length && !teilweise ? "erledigt" : "pruefen";
+    return { zustand, info:`${uebernahme.accepted} von ${gespeichert.ids.length} Preisen übernommen`, cents:result.cents };
+  } catch {
+    await merkeBelegLesefehler(beleg, "Die gelesenen Preise konnten nicht übernommen werden.", runId, ws);
+    return { zustand:"pruefen", info:"Die gelesenen Preise konnten nicht übernommen werden.", cents:result.cents };
+  }
+}
+
 async function belegKiSammellauf(belege, einstellung){
-  const visit = ui.belegVisit;
-  const sammel = { gesamt:belege.length, aktuell:0, gelesen:0, preise:0, fehler:0, cents:0,
+  const visit = ui.belegVisit, runId = crypto.randomUUID(), ws = belegWorkspace();
+  const progress = belegLauf(runId, "Protokoll des KI-Sammellaufs");
+  ui.belegProgress = progress;
+  ui.belegResult = null;
+  const sammel = { gesamt:belege.length, aktuell:0, erledigt:0, korrektur:0, cents:0,
     gestoppt:false, fertig:false, stoppGrund:"", zeilen:[] };
   ui.belegKiSammel = sammel;
-  redrawBelegKiSammel(true);
+  zeichneBelegVerarbeitung();
+  qs("[data-act=belegKiStopp]")?.focus();
   for (const [index, b] of belege.entries()){
     if (sammel.gestoppt) break;
     if (index > 0){
@@ -2376,38 +2594,33 @@ async function belegKiSammellauf(belege, einstellung){
         break;
       }
     }
-    sammel.aktuell = index + 1;
-    redrawBelegKiSammel();
-    const zeile = { bezeichnung:b.bezeichnung, meldung:"", fehler:false };
-    try {
-      const result = await HOST.ki("reise.beleg", { beleg:b.id });
-      sammel.gelesen++;
-      sammel.cents += result.cents;
-      const gespeichert = await uebernehmeBelegKi(b.id, result);
-      sammel.preise += gespeichert.created;
-      zeile.fehler = gespeichert.errors.length > 0 || gespeichert.metaError;
-      zeile.meldung = `${gespeichert.created} Preise in der Prüfliste`;
-      if (gespeichert.errors.length) zeile.meldung += `, ${gespeichert.errors.length} nicht übernommen`;
-      if (gespeichert.metaError) zeile.meldung += " · Belegdaten konnten nicht aktualisiert werden";
-    } catch (error){
-      zeile.fehler = true;
-      zeile.meldung = error.code === "repeat" ? "Schon gelesen. Erneut lesen ist nur einzeln möglich."
-        : error.message || "Der Beleg konnte nicht gelesen werden.";
-      if (belegKiStoppFehler(error)) sammel.stoppGrund = zeile.meldung;
+    if (ws && belegWorkspace() !== ws){
+      sammel.stoppGrund = "Der Arbeitsbereich hat sich geändert. Der Lauf wurde beendet.";
+      break;
     }
-    if (zeile.fehler) sammel.fehler++;
-    sammel.zeilen.push(zeile);
-    redrawBelegKiSammel();
+    sammel.aktuell = index + 1;
+    ui.belegLeseId = b.id;
+    zeichneBelegVerarbeitung();
+    try {
+      const gelesen = await leseBelegEinmal(b.id, runId);
+      sammel.cents += gelesen.cents;
+      if (gelesen.zustand === "erledigt") sammel.erledigt++;
+      else sammel.korrektur++;
+      sammel.zeilen.push({ id:b.id, zustand:gelesen.zustand, info:gelesen.info });
+    } catch (error){
+      sammel.korrektur++;
+      const info = error.message || "Der Beleg konnte nicht gelesen werden.";
+      sammel.zeilen.push({ id:b.id, zustand:"fehler", info });
+      if (belegKiStoppFehler(error)) sammel.stoppGrund = info;
+    }
+    ui.belegLeseId = null;
+    zeichneBelegVerarbeitung();
     if (sammel.stoppGrund) break;
   }
   sammel.fertig = true;
-  redrawBelegKiSammel();
-  if (belegAktiv(visit)){
-    ui.belegVorlaeufig = true;
-    ui.belegTab = "auswertung";
-    ui.belegAuswahl = null;
-  }
-  await belegNeuLaden({ action:"belegTab", id:ui.belegTab });
+  if (!ws || belegWorkspace() === ws) await ladeBelegProtokoll(progress);
+  await belegNeuLaden({ action:"belegKiAlle" });
+  if (belegAktiv(visit)) zeichneBelegVerarbeitung();
 }
 
 function schalteBelegVorlaeufig(){
@@ -2418,14 +2631,6 @@ function schalteBelegVorlaeufig(){
   redrawBelege({ action:"belegVorlaeufig" });
   void loadBelegStats().catch(() => {}).then(() => {
     if (belegAktiv(visit) && ui.belegTab === "auswertung") redrawBelege({ action:"belegVorlaeufig" });
-  });
-}
-
-async function uebernehmeBelegpreise(){
-  await busy(async () => {
-    const { accepted, skipped } = await run("fares_accept");
-    toast(`${accepted} Preise übernommen${skipped.length ? ` · ${skipped.length} nicht übernommen` : ""}.`);
-    await belegNeuLaden({ action:"fareAcceptAll" });
   });
 }
 
@@ -2445,50 +2650,40 @@ function belegKiDialog(id){
   </div>`);
 }
 
-function belegKiErgebnis(){
-  const result = ui.belegKiResult;
-  if (!result) return "";
-  return `<section class="panel stack" data-beleg-ki-result aria-live="polite">
-    <div class="row"><h2 class="grow">KI-Leseschritt</h2>
-      <button class="btn small" data-act="belegKiErgebnisSchliessen">Schließen</button></div>
-    <p>${esc(result.summary)}</p>
-    ${result.metaError ? '<p class="note warn">Belegdaten konnten nicht aktualisiert werden.</p>' : ""}
-    ${result.errors.length ? `<ul class="steps">${result.errors.map(({ index, message }) =>
-      `<li class="bad">Preis ${esc(index)}: ${esc(message)}</li>`).join("")}</ul>` : ""}
-  </section>`;
-}
-
-async function uebernehmeBelegKi(beleg, { result, cents }){
+async function uebernehmeBelegKi(beleg, { result, cents }, runId, ws){
   let metaError = false;
   const changes = Object.fromEntries(["typ", "seiten", "summe", "waehrung", "abzug"]
     .filter(key => result[key] != null).map(key => [key, result[key]]));
   if (Object.keys(changes).length){
-    try { await run("receipt_update", { beleg, ...changes }, true); }
+    pruefeBelegWorkspace(ws);
+    try { await run("receipt_update", { beleg, ...changes, run:runId }, true); }
     catch { metaError = true; }
   }
   const errors = [];
   const zuordnung = result.zuordnung && Object.fromEntries(["ort", "land", "projekt", "anreisetag"]
     .filter(key => result.zuordnung[key] != null).map(key => [key, result.zuordnung[key]]));
-  let created = 0;
+  const ids = [];
   for (const [i, preis] of result.preise.entries()){
     const index = i + 1;
     if (!preis.reisedatum){
       errors.push({ index, message:"Reisedatum fehlt" });
       continue;
     }
+    pruefeBelegWorkspace(ws);
     try {
       const personenOffen = (preis.jugendliche ?? 0) + (preis.erwachsene ?? 0) === 0;
-      await run("fare_put", { ...fareFromKi(preis, beleg, result.waehrung), ...(zuordnung ? { zuordnung } : {}),
-        ...(personenOffen ? { personenOffen:true } : {}), ...(result.abzug == null ? {} : { abzug:result.abzug }) }, true);
-      created++;
+      const { fare } = await run("fare_put", { ...fareFromKi(preis, beleg, result.waehrung), run:runId,
+        ...(zuordnung ? { zuordnung } : {}), ...(personenOffen ? { personenOffen:true } : {}),
+        ...(result.abzug == null ? {} : { abzug:result.abzug }) }, true);
+      ids.push(fare.id);
     } catch (error){
       const message = error.status === 409 || error.code === "conflict" ? "Mögliche Dublette oder Konflikt"
         : error.status === 422 ? "Pflichtangaben fehlen oder sind ungültig" : "Preis konnte nicht gespeichert werden";
       errors.push({ index, message });
     }
   }
-  const summary = `KI: ${created} Preise in die Prüfliste gelegt, ${errors.length} nicht übernommen. Kosten ${belegKiCent(cents)} ct.`;
-  return { summary, errors, metaError, created };
+  const summary = `KI: ${ids.length} Preise gespeichert, ${errors.length} nicht übernommen. Kosten ${belegKiCent(cents)} ct.`;
+  return { summary, errors, metaError, ids };
 }
 
 function redrawBelegKiButtons(){
@@ -2519,15 +2714,14 @@ async function belegKiSenden(button){
         return toast("Die KI-Einstellungen haben sich geändert. Bitte erneut bestätigen.");
       }
       closeDialog();
-      const again = ui.belegKiAgain.delete(beleg);
+      const again = ui.belegKiAgain.delete(beleg), ws = belegWorkspace();
       const result = await HOST.ki("reise.beleg", { beleg }, again);
-      ui.belegKiResult = await uebernehmeBelegKi(beleg, result);
-      toast(ui.belegKiResult.summary, 9000);
-      if (belegAktiv(visit)){
-        ui.belegTab = "pruefen";
-        ui.belegAuswahl = null;
-      }
-      await belegNeuLaden({ action:"belegTab", id:ui.belegTab });
+      const gespeichert = await uebernehmeBelegKi(beleg, result, undefined, ws);
+      pruefeBelegWorkspace(ws);
+      if (!gespeichert.ids.length) await merkeBelegLesefehler(beleg, "Keine verwendbaren Preise gelesen.", undefined, ws);
+      else await run("receipt_update", { beleg, lesefehler:null }, true);
+      toast(gespeichert.summary, 9000);
+      await belegNeuLaden({ action:"belegKi", id:beleg });
     } catch (error){
       if (error.code === "repeat") ui.belegKiAgain.add(beleg);
       if (belegAktiv(visit)) redrawBelegKiButtons();
@@ -2538,121 +2732,177 @@ async function belegKiSenden(button){
   });
 }
 
-function belegEditDialog(beleg){
-  if (!beleg) return;
-  const select = (label, key, values) =>
-    belegField(label, `<select data-f="${key}">${belegSelect(Object.entries(values), beleg[key])}</select>`);
-  dialog(`<div class="stack" data-beleg-edit>
-    <h2>Beleg bearbeiten</h2><p class="src">Keine Personennamen eintragen.</p>
-    ${belegAbzug(beleg)}
-    ${belegField("Bezeichnung", belegInput("bezeichnung", beleg.bezeichnung, "text", 'maxlength="120"'))}
-    <div class="grid2">
-      ${select("Dokumenttyp", "typ", BELEG_TYP)}${select("Status", "status", BELEG_STATUS)}
-      ${belegField("Seiten", belegInput("seiten", beleg.seiten, "number", 'min="1" step="1"'))}
-      ${belegField("Summe", belegInput("summe", beleg.summe, "text", 'inputmode="decimal"'))}
-      ${belegField("Währung", belegInput("waehrung", beleg.waehrung, "text", 'maxlength="3"'))}
-    </div><div class="row">
-      <button class="btn primary" data-act="belegSave" data-id="${esc(beleg.id)}">Speichern</button>
-      <button class="btn" data-act="dlgClose">Abbrechen</button>
-    </div>
-  </div>`);
-}
 function belegFormValues(root){
-  return Object.fromEntries([...root.querySelectorAll("[data-f]")].map(input => [input.dataset.f, input.value]));
-}
-async function belegSave(button){
-  const values = belegFormValues(button.closest("[data-beleg-edit]"));
-  const summe = belegZahl(values.summe);
-  if (Number.isNaN(summe)) return toast("Bitte eine gültige Summe eintragen.");
-  const beleg = button.dataset.id;
-  await busy(async () => {
-    button.disabled = true;
-    try {
-      await run("receipt_update", { beleg, bezeichnung:values.bezeichnung.trim(), typ:values.typ, status:values.status,
-        seiten:belegZahl(values.seiten), summe, waehrung:values.waehrung.trim().toUpperCase() || null });
-      if (button.isConnected) closeDialog();
-      await belegNeuLaden({ action:"belegEdit", id:beleg });
-    } finally { button.disabled = false; }
-  });
+  return Object.fromEntries([...root.querySelectorAll("[data-f]")].map(input =>
+    [input.dataset.f, input.type === "checkbox" ? input.checked : input.value]));
 }
 
-function focusFare(id, beleg){
-  ui.belegTab = "pruefen";
-  ui.belegAuswahl = { id, beleg };
-  ui.belegConfirm = null;
-  if (fareById(id)?.geprueft) ui.belegGeprueft = true;
-  redrawBelege({ form:true });
-}
 function setBelegTab(tab){
   if (tab === ui.belegTab && tab !== "auswertung") return;
-  ui.belegAuswahl = null;
-  ui.belegConfirm = null;
   ui.belegTab = tab;
   redrawBelege({ action:"belegTab", id:tab });
   if (tab !== "auswertung") return;
   const visit = ui.belegVisit;
   void loadBelegStats().catch(() => {}).then(() => {
-    if (belegAktiv(visit) && ui.belegTab === tab) redrawBelege();
+    if (belegAktiv(visit) && !ui.id && ui.belegTab === tab) redrawBelege();
   });
 }
 
-function fareMeldung(form, message, duplicate, checked){
-  const error = qs("[data-fare-error]", form), retry = qs("[data-act=fareDuplicate]", form);
-  error.textContent = message;
-  error.hidden = !message;
-  retry.hidden = !duplicate;
-  retry.dataset.checked = String(checked);
+function belegMeldung(el, message){
+  el.textContent = message;
+  el.hidden = !message;
 }
-async function fareSpeichern(button){
-  const form = button.closest("[data-fare-form]"), old = fareById(form.dataset.id);
-  const a = button.dataset.act;
-  const checked = a === "fareDuplicate" ? button.dataset.checked === "true"
-    : a === "fareUnaccept" ? false : a === "fareAccept" || !!old?.geprueft;
-  const { fare, bookingNumber } = fareFromForm({ ...belegFormValues(form), id:form.dataset.id, beleg:form.dataset.beleg });
-  fare.geprueft = checked;
-  const week = ev(fare.event), visit = ui.belegVisit;
-  if (week) fare.ziel = { name:week.place, lat:week.lat, lon:week.lon };
-  if ([fare.betrag, fare.kurs, fare.seite, fare.jugendliche, fare.erwachsene, fare.ziel?.lat, fare.ziel?.lon].some(Number.isNaN)){
-    fareMeldung(form, "Bitte die Zahlenfelder prüfen. Dezimalzahlen können ein Komma enthalten.", false, checked);
-    return;
+
+function preisMeldung(card, message, duplicate = false){
+  belegMeldung(qs("[data-fare-error]", card), message);
+  qs("[data-act=fareDuplicate]", card).hidden = !duplicate;
+}
+
+function korrekturPreise(){
+  return [...document.querySelectorAll("[data-beleg-preise] [data-fare-form]")];
+}
+
+function synchronisierePreiskarten(){
+  const cards = korrekturPreise();
+  cards.forEach((card, index) => {
+    const title = qs("[data-preis-fokus]", card);
+    title.textContent = `Preis ${index + 1}${card.dataset.geprueft === "true" ? " · geprüft" : ""}`;
+  });
+  qs("[data-act=belegErledigt]").hidden = !cards.length;
+  qs("[data-act=belegOhnePreise]").hidden = !!cards.length;
+}
+
+function neuerBelegpreis(){
+  const root = qs("[data-beleg-preise]");
+  if (!root) return;
+  root.insertAdjacentHTML("beforeend", fareForm({}, belegById(ui.id), korrekturPreise().length + 1));
+  synchronisierePreiskarten();
+  qs("[data-preis-fokus]", root.lastElementChild).focus();
+}
+
+function korrekturPreisDaten(card){
+  const data = fareFromForm({ ...belegFormValues(card), id:card.dataset.id, beleg:card.dataset.beleg });
+  data.fare.geprueft = false;
+  const week = ev(data.fare.event);
+  if (week) data.fare.ziel = { name:week.place, lat:week.lat, lon:week.lon };
+  return data;
+}
+
+async function belegKorrekturSpeichern(action){
+  const beleg = ui.id, visit = ui.belegVisit, ws = belegWorkspace(), root = qs("[data-beleg-korrektur]");
+  if (!beleg || !root) return;
+  const kopf = belegFormValues(qs("[data-beleg-kopf]", root)), meldung = qs("[data-beleg-fehler]", root);
+  const summe = belegZahl(kopf.summe);
+  if (Number.isNaN(summe)) return belegMeldung(meldung, "Bitte eine gültige Summe eintragen.");
+  const cards = korrekturPreise().map(card => ({ card, data:korrekturPreisDaten(card) }));
+  if (action === "belegOhnePreise" && cards.length) return;
+  belegMeldung(meldung, "");
+  let ungueltig = null;
+  for (const { card, data:{ fare } } of cards){
+    const zahlen = [fare.betrag, fare.kurs, fare.seite, fare.jugendliche, fare.erwachsene, fare.ziel?.lat, fare.ziel?.lon];
+    const schlecht = zahlen.some(Number.isNaN);
+    preisMeldung(card, schlecht ? "Bitte die Zahlenfelder prüfen. Dezimalzahlen können ein Komma enthalten." : "");
+    if (schlecht && !ungueltig) ungueltig = card;
   }
+  if (ungueltig) return qs("[data-preis-fokus]", ungueltig).focus();
   await busy(async () => {
-    const inputs = qs("fieldset", form), controls = [...form.querySelectorAll("button")];
-    inputs.disabled = true;
-    controls.forEach(el => { el.disabled = true; });
-    fareMeldung(form, "", false, checked);
-    let saved;
+    let fehlerKarte;
+    root.inert = true;
     try {
-      const response = await run("fare_put", { fare, ...(bookingNumber ? { bookingNumber } : {}),
-        ...(a === "fareDuplicate" ? { allowDuplicate:true } : {}) }, true);
-      saved = response.fare;
+      for (const { card, data:{ fare, bookingNumber } } of cards){
+        pruefeBelegWorkspace(ws);
+        try {
+          const result = await run("fare_put", { fare, ...(bookingNumber ? { bookingNumber } : {}),
+            ...(card.dataset.allowDuplicate === "true" ? { allowDuplicate:true } : {}) }, true);
+          card.dataset.id = result.fare.id;
+          card.dataset.geprueft = "false";
+          qs("[data-f=bookingNumber]", card).value = "";
+          delete card.dataset.allowDuplicate;
+        } catch (error){
+          preisMeldung(card, error.message || "Der Preis konnte nicht gespeichert werden.",
+            (error.status === 409 || error.code === "conflict") && /Mögliche Dublette/i.test(error.message));
+          card.dataset.speicheraktion = action;
+          fehlerKarte = card;
+          return;
+        }
+      }
+      pruefeBelegWorkspace(ws);
+      await run("receipt_update", { beleg, anmerkung:kopf.anmerkung.trim(), bezeichnung:kopf.bezeichnung.trim(),
+        typ:kopf.typ, summe, waehrung:kopf.waehrung.trim().toUpperCase() || null, seiten:belegZahl(kopf.seiten) }, true);
+      if (action === "belegSpeichern"){
+        toast("Beleg zwischengespeichert.");
+        await belegNeuLaden({ action });
+      } else {
+        pruefeBelegWorkspace(ws);
+        await run("receipt_resolve", { beleg, ...(action === "belegOhnePreise" ? { ohnePreise:true } : {}) }, true);
+        toast("Beleg als erledigt gespeichert.");
+        if (belegAktiv(visit)){
+          ui.belegTab = "eingang";
+          go("belege");
+        }
+      }
     } catch (error){
-      fareMeldung(form, error.message || "Der Preis konnte nicht gespeichert werden.",
-        (error.status === 409 || error.code === "conflict") && /Mögliche Dublette/i.test(error.message), checked);
+      fehlerKarte = cards.find(({ card }) => card.dataset.id && error.message?.includes(`(${card.dataset.id})`))?.card;
+      if (fehlerKarte) preisMeldung(fehlerKarte, error.message);
+      else belegMeldung(meldung, error.message || "Der Beleg konnte nicht gespeichert werden.");
     } finally {
-      inputs.disabled = false;
-      controls.forEach(el => { el.disabled = false; });
+      root.inert = false;
+      if (root.isConnected){
+        synchronisierePreiskarten();
+        if (fehlerKarte) qs("[data-preis-fokus]", fehlerKarte).focus();
+      }
     }
-    if (!saved) return;
-    if (form.isConnected) qs("[data-f=bookingNumber]", form).value = "";
-    await belegNeuLaden({ form:form.isConnected }, () => {
-      if (belegAktiv(visit) && ui.belegTab === "pruefen") ui.belegAuswahl = { id:saved.id, beleg:saved.beleg };
-    });
   });
 }
-async function belegLoeschen(action, id){
-  if (ui.belegConfirm !== id){
-    ui.belegConfirm = id;
-    if (action === "fareDelete"){
-      qs("[data-act=fareDelete]").textContent = "Wirklich löschen?";
-    } else redrawBelege({ action, id });
+
+async function loescheBelegpreis(button){
+  const card = button.closest("[data-fare-form]"), id = card.dataset.id;
+  if (id && card.dataset.loeschen !== "true"){
+    card.dataset.loeschen = "true";
+    button.textContent = "Preis wirklich löschen?";
     return;
   }
   await busy(async () => {
+    if (id) await run("fare_delete", { fare:id });
+    if (!card.isConnected) return;
+    card.remove();
+    synchronisierePreiskarten();
+    qs("[data-act=fareNew]")?.focus();
+    if (id) await loadBelege();
+  });
+}
+
+async function belegLoeschen(action, button){
+  const beleg = ui.id, confirm = `${action}:${beleg}`;
+  if (ui.belegConfirm !== confirm){
+    const vorher = qs("[data-beleg-loeschtext]");
+    if (vorher) {
+      vorher.textContent = vorher.dataset.belegLoeschtext;
+      delete vorher.dataset.belegLoeschtext;
+    }
+    ui.belegConfirm = confirm;
+    button.dataset.belegLoeschtext = button.textContent;
+    button.textContent = action === "belegDateiLoeschen" ? "Nur Datei wirklich löschen?" : "Beleg und Datei wirklich löschen?";
+    return;
+  }
+  return busy(async () => {
+    if (action === "belegDateiLoeschen"){
+      await run("receipt_file_delete", { beleg });
+      await loadBelege();
+      if (ui.id === beleg){
+        clearBelegPreview();
+        void showBelegPreview();
+        qs("[data-beleg-aufbewahrung]").textContent = "Datei gelöscht";
+        button.remove();
+        for (const control of document.querySelectorAll("[data-beleg-ki-action], [data-act=belegTabelle]")) control.remove();
+      }
+    } else {
+      await run("receipt_delete", { beleg });
+      if (ui.belegResult) ui.belegResult.rows = ui.belegResult.rows.filter(row => row.beleg?.id !== beleg);
+      ui.belegTab = "eingang";
+      go("belege");
+    }
     ui.belegConfirm = null;
-    if (action === "belegDelete") await run("receipt_delete", { beleg:id });
-    else await run("fare_delete", { fare:id });
-    await belegNeuLaden({ action:"belegTab", id:ui.belegTab }, () => { ui.belegAuswahl = null; });
   });
 }
 
@@ -2660,7 +2910,7 @@ function belegClick(button){
   const { act, id } = button.dataset;
   if (act === "progressClose" && ui.belegProgress){
     ui.belegProgress = null;
-    redrawBelege({ action:"belegTab", id:"eingang" });
+    zeichneBelegVerarbeitung();
     return true;
   }
   if (!act?.startsWith("beleg") && !act?.startsWith("fare")) return false;
@@ -2674,11 +2924,11 @@ function belegClick(button){
   if (act === "belegVorlaeufig") schalteBelegVorlaeufig();
   if (act === "belegKiSammelSchliessen"){
     ui.belegKiSammel = null;
-    redrawBelegKiSammel();
-    belegFocus(qs("#view"), "belegTab", ui.belegTab)?.focus();
+    redrawBelege({ action:"belegTab", id:ui.belegTab });
   }
   if (act === "belegRetry") void loadBelegeOnOpen();
-  if (act === "belegAnsehen") void belegAnsehen(id);
+  if (act === "belegOeffnen"){ ui.belegTab = "eingang"; go("belege", id); }
+  if (act === "belegFilter"){ ui.belegFilter = id; zeichneBelegVerarbeitung(); }
   if (act === "belegDownload") void downloadBeleg().catch(() => toast("Datei konnte nicht heruntergeladen werden."));
   if (act === "belegDrop") qs("#belegFiles").click();
   if (act === "belegOrdner") qs("#belegFolder").click();
@@ -2686,45 +2936,31 @@ function belegClick(button){
     const { csv } = await run("receipt_template");
     download(new Blob([csv], { type:"text/csv;charset=utf-8" }), "belegpreise-vorlage.csv");
   });
-  if (act === "fareOpen"){
-    const fare = fareById(id);
-    if (fare) focusFare(fare.id, fare.beleg);
-  }
-  if (act === "fareShowChecked"){
-    ui.belegGeprueft = !ui.belegGeprueft;
-    if (!ui.belegGeprueft && fareById(ui.belegAuswahl?.id)?.geprueft){
-      ui.belegAuswahl = null;
-      redrawBelege({ action:act });
-    } else {
-      qs("[data-fare-list]").outerHTML = belegPreisListe();
-      qs("[data-act=fareShowChecked]").focus();
-    }
-  }
   if (!canEdit()) return true;
+  if (act === "belegAutoEin") void belegAutoBestaetigen(button);
   if (act === "belegKi") belegKiDialog(id);
   if (act === "belegKiAlle") belegKiAlleDialog();
   if (act === "belegKiAlleGo") void belegKiAlleSenden(button);
-  if (act === "fareAcceptAll") void uebernehmeBelegpreise();
   if (act === "belegKiGo") void belegKiSenden(button);
-  if (act === "belegKiErgebnisSchliessen"){
-    ui.belegKiResult = null;
-    button.closest("[data-beleg-ki-result]").remove();
-    belegFocus(qs("#view"), "belegTab", "pruefen")?.focus();
-  }
   if (act === "belegTabelle") void importiereBelegtabelle(id);
-  if (act === "belegEdit") belegEditDialog(belegById(id));
-  if (act === "belegSave") void belegSave(button);
-  if (act === "belegDelete" || act === "fareDelete") void belegLoeschen(act, id);
-  if (act === "fareNew") focusFare(null, id);
-  if (["fareSave", "fareAccept", "fareUnaccept", "fareDuplicate"].includes(act)) void fareSpeichern(button);
+  if (act === "fareNew") neuerBelegpreis();
+  if (act === "fareDelete") void loescheBelegpreis(button);
+  if (act === "fareDuplicate"){
+    const card = button.closest("[data-fare-form]");
+    card.dataset.allowDuplicate = "true";
+    void belegKorrekturSpeichern(card.dataset.speicheraktion);
+  }
+  if (["belegErledigt", "belegSpeichern", "belegOhnePreise"].includes(act)) void belegKorrekturSpeichern(act);
+  if (act === "belegDelete" || act === "belegDateiLoeschen") void belegLoeschen(act, button);
+  if (act === "belegWiederOeffnen") void busy(async () => {
+    await run("receipt_update", { beleg:ui.id, status:"pruefen" });
+    await belegNeuLaden({ form:true });
+  });
   return true;
 }
 
 function bindBelege(){
-  const view = qs("#view"), dlg = qs("#dlg");
-  dlg.addEventListener("close", () => {
-    if (!dlg.open || !qs("[data-beleg-original-dialog]", dlg)) clearBelegDialogPreview();
-  });
+  const view = qs("#view");
   for (const id of ["#belegFiles", "#belegFolder"]){
     qs(id).addEventListener("change", event => {
       const files = Array.from(event.target.files);
@@ -2748,6 +2984,16 @@ function bindBelege(){
     void belegAblegen(Array.from(event.dataTransfer.files));
   });
   view.addEventListener("change", event => {
+    if (event.target.dataset.act === "belegAuto"){
+      const auto = belegAutoEinstellung(), einschalten = event.target.checked;
+      if (auto && !einschalten){
+        try { localStorage.removeItem(belegAutoKey(auto.ws)); } catch { /* Kein gespeicherter Zustand verfügbar. */ }
+      } else if (auto){
+        event.target.checked = false;
+        belegAutoDialog();
+      }
+      return;
+    }
     const form = event.target.closest("[data-fare-form]");
     if (!form) return;
     if (event.target.dataset.f === "event"){
@@ -2756,7 +3002,12 @@ function bindBelege(){
       label.hidden = !week;
       label.textContent = week?.place ?? "";
     }
-    if (event.target.dataset.f === "seite") void showBelegPreview();
+    if (event.target.dataset.f === "besonderheit" && event.target.value === "lehrerwechsel") qs("[data-f=zaehlt]", form).checked = false;
+    if (event.target.dataset.f === "seite") void showBelegPreview(event.target.value);
+  });
+  view.addEventListener("focusin", event => {
+    const card = event.target.closest("[data-fare-form]");
+    if (card && !card.contains(event.relatedTarget)) void showBelegPreview(qs("[data-f=seite]", card).value);
   });
   addEventListener("pageshow", event => { if (event.persisted && ui.view === "belege") void showBelegPreview(); });
 }
@@ -2974,8 +3225,6 @@ async function init(){
   addEventListener("pagehide", () => {
     stopPolling(ui.progress);
     clearBelegPreview();
-    if (ui.belegDialogPreview && qs("#dlg").open) closeDialog();
-    clearBelegDialogPreview();
   });
   document.addEventListener("change", e => {
     const select = e.target;
