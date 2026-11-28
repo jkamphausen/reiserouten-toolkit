@@ -221,3 +221,48 @@ test('Originalbeleg geht erst nach ausdrücklicher Bestätigung an die feste KI-
  assert.match(html, /ungeschwärzt an/);
  assert.match(html, /Reisedatum fehlt/);
 });
+
+test('fareFromKi ergänzt fehlende Personen und Währung mit einem Prüfhinweis', () => {
+ const fareFromKi = belegFunktion('fareFromKi');
+ const felder = {
+  jugendliche:{ fundstelle:'Seite 1', konfidenz:0.7 },
+  erwachsene:{ fundstelle:'Seite 2', konfidenz:0.9 },
+  waehrung:{ fundstelle:'Seite 3', konfidenz:0.8 }
+ };
+ const pruefen = { fundstelle:'nicht im Beleg – bitte prüfen', konfidenz:0 };
+ const fehlend = fareFromKi({ jugendliche:null, erwachsene:null, waehrung:null, felder }, 'blg-1', 'RON').fare;
+ assert.deepEqual([fehlend.jugendliche, fehlend.erwachsene, fehlend.waehrung], [0, 1, 'RON']);
+ assert.deepEqual(JSON.parse(JSON.stringify(fehlend.felder)), { jugendliche:pruefen, erwachsene:pruefen, waehrung:pruefen });
+ const einzeln = fareFromKi({ jugendliche:null, erwachsene:2, felder }, 'blg-1').fare;
+ assert.deepEqual([einzeln.jugendliche, einzeln.erwachsene, einzeln.waehrung], [0, 2, 'EUR']);
+ assert.equal(einzeln.felder.jugendliche.konfidenz, 0);
+ assert.equal(einzeln.felder.erwachsene.konfidenz, 0.9);
+ const nullSumme = fareFromKi({ jugendliche:0, erwachsene:0, waehrung:'EUR', felder }, 'blg-1', 'RON').fare;
+ assert.deepEqual([nullSumme.jugendliche, nullSumme.erwachsene, nullSumme.waehrung], [0, 1, 'EUR']);
+ assert.equal(nullSumme.felder.jugendliche.konfidenz, 0.7);
+ assert.equal(nullSumme.felder.erwachsene.konfidenz, 0);
+ assert.equal(nullSumme.felder.waehrung.konfidenz, 0.8);
+ assert.equal(felder.erwachsene.konfidenz, 0.9);
+ assert.match(html, /fareFromKi\(preis, beleg, result\.waehrung\)/);
+});
+
+test('Belegauswertung beugt Preise und Belege und zeigt Ausreißer in Euro je Person', () => {
+ const source = html.slice(html.indexOf('function belegAuswertung(){'), html.indexOf('function viewBelege(){'));
+ const price = { id:'bp-1', beleg:'blg-1', geprueft:true, proPersonEur:500, reisedatum:'2027-03-11' };
+ const ui = { belegStats:{ geprueft:1, laender:[], relationen:[], vorlauf:[], ausreisser:['bp-1'] }, belege:{ preise:[price] } };
+ const render = vm.runInNewContext(`(() => { ${rein[1]} ${source}; return belegAuswertung; })()`, {
+  ui, esc:String, fareById:() => price, belegById:() => ({ bezeichnung:'Test' }),
+  belegTeiltabelle:() => '', dmy:() => '11.03.2027', eur:n => n + ' €'
+ });
+ assert.match(render(), /1 geprüfter Preis aus 1 Beleg<\/h2>/);
+ assert.match(render(), /500,00 € je Person/);
+ ui.belegStats.geprueft = 6;
+ assert.match(render(), /6 geprüfte Preise aus 1 Beleg<\/h2>/);
+ ui.belege.preise.push({ ...price, id:'bp-2', beleg:'blg-2' });
+ assert.match(render(), /6 geprüfte Preise aus 2 Belegen<\/h2>/);
+});
+
+test('Tabellen der Belegansicht ziehen Zellen und Köpfe mit gleichem Innenabstand ein', () => {
+ assert.match(html, /<table class="list receipt-rows">/);
+ assert.match(html, /table\.list th,\s*table\.list\.receipt-rows td\s*\{[^}]*padding:\s*8px/);
+});

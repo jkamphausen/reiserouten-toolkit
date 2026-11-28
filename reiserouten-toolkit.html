@@ -111,7 +111,8 @@
 
   /* ---------- Listen ---------- */
   table.list{ width:100%; border-collapse:collapse; font-size:13px; }
-  table.list th{ text-align:left; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:600; padding:8px; border-bottom:1px solid var(--line); white-space:nowrap; position:sticky; top:0; background:var(--panel); }
+  table.list th, table.list.receipt-rows td{ padding:8px; }
+  table.list th{ text-align:left; font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:600; border-bottom:1px solid var(--line); white-space:nowrap; position:sticky; top:0; background:var(--panel); }
   .syncst{ width:36px; height:28px; display:none; align-items:center; justify-content:center; border-radius:10px; cursor:default; }
   body.online .syncst{ display:flex; }
   .syncst i{ width:9px; height:9px; border-radius:50%; background:var(--dash); transition:background .2s; }
@@ -553,12 +554,21 @@ function fareFromForm(values){
   if (!event) fare.ziel = ownTarget ? { name:text("zielName"), lat:num("zielLat"), lon:num("zielLon") } : null;
   return { fare, bookingNumber:text("bookingNumber") || null };
 }
-function fareFromKi(preis, beleg){
+function fareFromKi(preis, beleg, waehrungBeleg){
+  const felder = { ...preis.felder };
+  const fehlt = { fundstelle:"nicht im Beleg – bitte prüfen", konfidenz:0 };
+  const jugendliche = preis.jugendliche ?? 0;
+  let erwachsene = preis.erwachsene ?? 0;
+  if (jugendliche + erwachsene === 0) erwachsene = 1;
+  const waehrung = preis.waehrung ?? waehrungBeleg ?? "EUR";
+  if (jugendliche !== preis.jugendliche) felder.jugendliche = fehlt;
+  if (erwachsene !== preis.erwachsene) felder.erwachsene = fehlt;
+  if (preis.waehrung == null) felder.waehrung = fehlt;
   const fare = {
     beleg, dir:preis.richtung, mode:preis.verkehrsmittel, von:preis.von, nach:preis.nach, betrag:preis.betrag,
-    waehrung:preis.waehrung, jugendliche:preis.jugendliche, erwachsene:preis.erwachsene, tarif:preis.tarif,
+    waehrung, jugendliche, erwachsene, tarif:preis.tarif,
     gruppentarif:preis.gruppentarif, buchungsdatum:preis.buchungsdatum, reisedatum:preis.reisedatum, seite:preis.seite,
-    herkunft:"ki", geprueft:false, felder:preis.felder
+    herkunft:"ki", geprueft:false, felder
   };
   return { fare, ...(preis.buchungsnummer ? { bookingNumber:preis.buchungsnummer } : {}) };
 }
@@ -1861,7 +1871,9 @@ function belegAuswertung(){
     ? '<section class="panel"><button class="btn small" data-act="belegRetry">Auswertung erneut laden</button></section>'
     : '<section class="panel"><p class="src">Auswertung wird geladen …</p></section>';
   if (!stats.geprueft) return '<section class="panel"><p>Noch keine geprüften Belegpreise.</p></section>';
-  const m = new Set(ui.belege.preise.filter(f => f.geprueft).map(f => f.beleg)).size;
+  const belege = new Set(ui.belege.preise.filter(f => f.geprueft).map(f => f.beleg)).size;
+  const preisText = stats.geprueft === 1 ? "geprüfter Preis" : "geprüfte Preise";
+  const belegText = belege === 1 ? "Beleg" : "Belegen";
   const rate = n => n == null ? "–" : belegDezimal(n, 3) + " €/km";
   const landRows = stats.laender.map(r => {
     const zuWenig = r.anzahl < BELEG_MIN_ANZAHL;
@@ -1883,7 +1895,7 @@ function belegAuswertung(){
   const vorlaufRows = stats.vorlauf.map(r =>
     `<tr><td>${esc(r.klasse)}</td><td>${esc(r.anzahl)}</td><td>${esc(rate(r.medianJeKm))}</td></tr>`).join("");
   const outliers = stats.ausreisser.map(fareById).filter(Boolean);
-  return `<section class="panel stack"><h2>${esc(stats.geprueft)} geprüfte Preise aus ${esc(m)} Belegen</h2>
+  return `<section class="panel stack"><h2>${esc(stats.geprueft)} ${preisText} aus ${esc(belege)} ${belegText}</h2>
     <p class="src">Stand ${esc(stamp(stats.stand))} · Werkzeug Beleghistorie · intern</p></section>
     ${belegTeiltabelle("Land × Verkehrsmittel",
       ["Land", "Verkehrsmittel", "Anzahl", "Median €/km je Person (25.–75. Perzentil)", "Formel", "Abweichung", "Ältestes Jahr"], landRows)}
@@ -1893,7 +1905,7 @@ function belegAuswertung(){
     <section class="panel stack"><h2>Ausreißer</h2>
       <p class="src">Ausreißer bleiben gespeichert, zählen aber nicht in Median und Spanne.</p>
       ${outliers.length ? `<ul class="steps">${outliers.map(f => `<li><button class="back-link" data-act="fareOpen" data-id="${esc(f.id)}">
-        ${esc(belegById(f.beleg)?.bezeichnung || "Belegpreis")} · ${esc(dmy(f.reisedatum))} · ${esc(eur(f.proPersonEur))}
+        ${esc(belegById(f.beleg)?.bezeichnung || "Belegpreis")} · ${esc(dmy(f.reisedatum))} · ${esc(belegDezimal(f.proPersonEur))} € je Person
       </button></li>`).join("")}</ul>` : '<p class="src">Keine Ausreißer.</p>'}</section>`;
 }
 
@@ -2178,7 +2190,7 @@ async function uebernehmeBelegKi(beleg, { result, cents }){
       continue;
     }
     try {
-      await run("fare_put", fareFromKi(preis, beleg), true);
+      await run("fare_put", fareFromKi(preis, beleg, result.waehrung), true);
       created++;
     } catch (error){
       const message = error.status === 409 || error.code === "conflict" ? "Mögliche Dublette oder Konflikt"
