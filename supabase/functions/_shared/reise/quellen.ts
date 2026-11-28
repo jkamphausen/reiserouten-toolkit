@@ -16,6 +16,8 @@ export interface QCfg {
 	abstand_ms: number; tageslimit: number | null; monatslimit: number | null; cache_stunden: number;
 	kosten_cent_je_aufruf: number; monatsdeckel_cent: number | null;
 	basis?: string; basis_env?: string; nachweis?: string; bedingungen?: string; buchungsfenster_tage?: number;
+	/** Seite, auf der man den Schlüssel bekommt, und ein Satz dazu */
+	schluessel_url?: string; schluessel_hinweis?: string;
 }
 export const Q: Record<string, QCfg> = QUELLEN.quellen;
 
@@ -189,20 +191,32 @@ const capMessage = (c: QCfg, cents: number) => {
 };
 const limitMessage = (c: QCfg, month: boolean) => `${c.name}: ${month ? 'Monatslimit' : 'Tageslimit'} erreicht.`;
 
+/** Name im Tresor: Der Präfix trennt die Schlüssel der Werkzeuge von allen anderen Geheimnissen des Arbeitsbereichs. */
+export const tresorName = (c: QCfg) => `REISE_${c.schluessel}`;
+/** Der Tresor geht vor; die Umgebung der Function bleibt als Rückfall für lokale Läufe. */
+async function schluessel(env: Env, c: QCfg): Promise<string | null> {
+	if (!c.schluessel) return null;
+	return (await env.store.keyGet?.(tresorName(c))) || (await env.secret(c.schluessel)) || null;
+}
+
 export async function statusSnapshot(env: Env, event?: string) {
-	const [states, global, local, costs] = await Promise.all([
-		env.store.states(), env.store.switches(), event ? env.store.switches(event) : Promise.resolve<Record<string, boolean>>({}), env.store.monthCosts()
+	const [states, global, local, costs, keys] = await Promise.all([
+		env.store.states(), env.store.switches(), event ? env.store.switches(event) : Promise.resolve<Record<string, boolean>>({}), env.store.monthCosts(),
+		env.store.keyNames?.() ?? Promise.resolve<Record<string, string>>({})
 	]);
-	return { states, global, local, costs };
+	return { states, global, local, costs, keys };
 }
 
 export async function providerInfo(env: Env, id: string, event?: string, snapshot?: Awaited<ReturnType<typeof statusSnapshot>>) {
 	const c = Q[id], now = utc(env);
-	const { states, global, local, costs } = snapshot ?? await statusSnapshot(env, event);
+	const { states, global, local, costs, keys } = snapshot ?? await statusSnapshot(env, event);
 	const state = states[id], globalSwitch = global[id] ?? null, override = local[id] ?? null;
 	const enabled = override ?? globalSwitch ?? c.an;
 	const required = !!c.schluessel;
-	const secret = c.schluessel ? (await env.secret(c.schluessel)) || null : null;
+	// Für die Anzeige reicht, dass ein Schlüssel da ist; der Wert wird hier nicht aus dem Tresor geholt.
+	const updatedAt = required ? keys[tresorName(c)] ?? null : null;
+	const source = updatedAt ? 'tresor' as const : required && (await env.secret(c.schluessel!)) ? 'umgebung' as const : null;
+	const secret = source !== null;
 	const limit = limits(c, state, now), monthCents = costs[id] ?? 0;
 	let off: string | null = null;
 	if (c.nur_auf_klick) off = 'läuft nur auf Klick über die KI-Anbindung der Shell';
@@ -221,7 +235,7 @@ export async function providerInfo(env: Env, id: string, event?: string, snapsho
 	else if (c.monatsdeckel_cent !== null && monthCents + c.kosten_cent_je_aufruf > c.monatsdeckel_cent) off = capMessage(c, monthCents);
 	return { state, switch: globalSwitch, override, enabled, limit, cost: {
 		perCallCents: c.kosten_cent_je_aufruf, monthCapCents: c.monatsdeckel_cent, monthCents
-	}, key: { required, set: !!secret }, off };
+	}, key: { required, set: secret, source, updatedAt, url: c.schluessel_url ?? null, hint: c.schluessel_hinweis ?? null }, off };
 }
 
 class ToolStop extends Error {
@@ -352,7 +366,7 @@ async function execute(
 	env: Env, id: string, input: unknown, lauf: Lauf, invoke: ((ctx: ModulCtx) => Promise<ModulResult>) | undefined, network: boolean
 ): Promise<Ergebnis> {
 	const c = Q[id], started = +env.now();
-	const keyValue = c.schluessel ? await env.secret(c.schluessel) : null;
+	const keyValue = await schluessel(env, c);
 	const log = (state: LogState, summary: string, cached: boolean, costCents = 0, final?: Ergebnis) =>
 		env.store.log({
 			run: lauf.run, event: lauf.event ?? null, group: lauf.group ?? null, provider: id, job: String(redact(lauf.job ?? c.name, keyValue)).slice(0, 200),

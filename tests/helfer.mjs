@@ -7,7 +7,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function memoryStore(clock) {
 	const docs = { event: new Map(), school: new Map(), group: new Map(), option: new Map(), beleg: new Map(), belegpreis: new Map() };
-	const cache = new Map(), states = {}, logs = [], overrides = new Map();
+	const cache = new Map(), states = {}, logs = [], overrides = new Map(), keys = new Map(), korrekturen = [];
 	let nextId = 1;
 	const st = (id) => (states[id] ??= { enabled: true, blockedAt: null, reason: null, day: null, count: 0, lastAt: null, lastError: null });
 	return {
@@ -74,7 +74,15 @@ export function memoryStore(clock) {
 			if (e.state === 'fehler') state.lastError = e.summary.slice(0, 200);
 			else if (['ok', 'leer'].includes(e.state) && !e.cached) state.lastError = null;
 		},
-		async logs(n) { return logs.slice(-n); }
+		async logs(n) { return logs.slice(-n); },
+		keys,
+		async keyNames() { return Object.fromEntries([...keys].map(([name, key]) => [name, key.at])); },
+		async keyGet(name) { return keys.get(name)?.value ?? null; },
+		async keySet(name, value) { keys.set(name, { value, at: clock().toISOString() }); },
+		async keyDelete(name) { keys.delete(name); },
+		korrekturen,
+		async correctionAdd(list) { for (const e of list) korrekturen.push({ ...clone(e), id: korrekturen.length + 1, at: clock().toISOString() }); },
+		async corrections(limit) { return korrekturen.slice(-limit).reverse().map(clone); }
 	};
 }
 

@@ -275,6 +275,11 @@ export interface Store {
 	runLog(run: string, after: number): Promise<LogEvent[]>;
 	logDetail(id: number): Promise<{ input: unknown; output: unknown } | null>;
 	runs(event: string, limit: number): Promise<RunSummary[]>;
+	/** Schlüssel der Werkzeuge liegen im Tresor des Arbeitsbereichs. Namen und Zeitpunkt sind lesbar, Werte nur für den Abruf. */
+	keyNames?(): Promise<Record<string, string>>;
+	keyGet?(name: string): Promise<string | null>;
+	keySet?(name: string, value: string): Promise<void>;
+	keyDelete?(name: string): Promise<void>;
 }
 export interface DateiToken { bucket: string; path: string; token: string }
 export interface Files {

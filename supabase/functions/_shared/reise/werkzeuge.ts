@@ -10,7 +10,7 @@ import {
 	type Leg, type LogState, type Option, type Price, type School, type Station
 } from './modell.ts';
 import {
-	bookingLinks, geocode, isRailStop, MODULE, providerInfo, Q, runId, runTool, startRun, statusSnapshot,
+	bookingLinks, geocode, isRailStop, MODULE, providerInfo, Q, runId, runTool, startRun, statusSnapshot, tresorName,
 	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf, type Referenzkurs
 } from './quellen.ts';
 import {
@@ -1430,6 +1430,27 @@ export const TOOLS: Record<string, Tool> = {
 			const event = p.event === undefined ? null : (await eventOf(await open(env), p)).id;
 			await env.store.setProvider(id, enabled, event ?? undefined);
 			return { provider: id, enabled, event };
+		}
+	},
+	set_provider_key: {
+		min: 'owner', writes: true,
+		run: async (env, p) => {
+			const id = S(p.provider, 'provider', 40);
+			if (!Object.hasOwn(Q, id)) throw new Fail('Werkzeug unbekannt.');
+			const c = Q[id];
+			if (!c.schluessel) throw new Fail(`${c.name} braucht keinen Schlüssel.`);
+			if (!env.store.keySet || !env.store.keyDelete) throw new Fail('Der Tresor ist nicht eingerichtet.', 500);
+			if (p.value === null) {
+				await env.store.keyDelete(tresorName(c));
+				return { provider: id, set: false };
+			}
+			// Der Wert steht nie in einer Fehlermeldung, einem Protokoll oder einer Antwort.
+			const value = typeof p.value === 'string' ? p.value.trim() : '';
+			if (value.length < 8 || value.length > 500 || /[\s\p{Cc}]/u.test(value)) {
+				throw new Fail('Der Schlüssel braucht 8 bis 500 Zeichen ohne Leerzeichen.');
+			}
+			await env.store.keySet(tresorName(c), value);
+			return { provider: id, set: true };
 		}
 	},
 	log: { min: 'viewer', writes: false, run: async (env, p) => ({ entries: await env.store.logs(p.limit == null ? 100 : N(p.limit, 'limit', 1, 500)) }) },

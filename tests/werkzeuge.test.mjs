@@ -91,6 +91,38 @@ test('Schlüssel werden geprüft und nie in Ergebnissen oder Protokollen ausgege
 		assert.ok(!JSON.stringify([r, t.store.entries, [...t.store.cache.values()]]).includes(key));
 	});
 });
+test('Schlüssel liegen im Tresor: der Owner setzt und löscht sie, niemand liest sie zurück', async () => {
+	await priced(async () => {
+		const key = 'duffel_test_wegwerf-4711', sent = [];
+		const t = makeEnv({ fetch: async (_url, init) => { sent.push(new Headers(init.headers).get('Authorization')); return Response.json({ ok: true }); } });
+		const status = async () => (await run(t.env, 'provider_status')).providers.find(p => p.id === 'duffel').key;
+		assert.equal(TOOLS.set_provider_key.min, 'owner');
+		assert.deepEqual([(await status()).set, (await status()).source], [false, null]);
+		await assert.rejects(run(t.env, 'set_provider_key', { provider: 'duffel', value: 'kurz' }), /Schlüssel/);
+		await assert.rejects(run(t.env, 'set_provider_key', { provider: 'duffel', value: 'mit leer zeichen' }), /Schlüssel/);
+		await assert.rejects(run(t.env, 'set_provider_key', { provider: 'formel', value: key }), /braucht keinen Schlüssel/);
+		await assert.rejects(run(t.env, 'set_provider_key', { provider: 'gibtsnicht', value: key }), /unbekannt/);
+		const saved = await run(t.env, 'set_provider_key', { provider: 'duffel', value: `  ${key}\n` });
+		assert.deepEqual(saved, { provider: 'duffel', set: true });
+		assert.deepEqual([...t.store.keys.keys()], ['REISE_DUFFEL_API_KEY']);
+		const key1 = await status();
+		assert.deepEqual([key1.set, key1.source, key1.updatedAt], [true, 'tresor', '2026-11-27T10:00:00.000Z']);
+		const r = await q.runTool(t.env, 'duffel', input, { run: id });
+		assert.equal(r.status, 'ok');
+		assert.deepEqual(sent, [key]);
+		assert.ok(!JSON.stringify([saved, r, await run(t.env, 'provider_status'), t.store.entries]).includes(key));
+		assert.deepEqual(await run(t.env, 'set_provider_key', { provider: 'duffel', value: null }), { provider: 'duffel', set: false });
+		assert.equal((await status()).set, false);
+		assert.match((await q.runTool(t.env, 'duffel', input, { run: id })).grund, /nicht hinterlegt/);
+	});
+});
+test('Jedes Werkzeug mit Schlüssel nennt die Seite, auf der man ihn bekommt', async () => {
+	const t = makeEnv();
+	for (const p of (await run(t.env, 'provider_status')).providers) {
+		if (p.key.required) assert.match(p.key.url, /^https:\/\//, p.id);
+		else assert.equal(p.key.url, null);
+	}
+});
 test('Monatsdeckel und Monatslimit stoppen weitere Aufrufe', async () => {
 	await priced(async () => {
 		const t = fake();
@@ -188,7 +220,7 @@ test('Status zeigt Register, Überschreibung, Schlüsselstatus und Monatskosten'
 		await run(t.env, 'set_provider', { provider: 'duffel', enabled: false, event });
 		const p = (await run(t.env, 'provider_status', { event })).providers.find(p => p.id === 'duffel');
 		assert.deepEqual([p.category, p.legal, p.override, p.enabled, p.cost.monthCents], ['preis', 'offiziell', false, false, 500]);
-		assert.deepEqual(p.key, { required: true, set: true });
+		assert.deepEqual([p.key.required, p.key.set, p.key.source], [true, true, 'umgebung']);
 	});
 });
 

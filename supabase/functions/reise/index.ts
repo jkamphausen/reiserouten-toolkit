@@ -14,6 +14,8 @@
  *
  * Geheimnisse: REISE_CONTACT (Kontaktadresse für den User-Agent) kommt aus der
  * Umgebung der Function (lokal supabase/functions/.env), nie aus dem Code.
+ * Schlüssel der Werkzeuge liegen verschlüsselt im Vault des Arbeitsbereichs (Namen REISE_…);
+ * der Owner trägt sie ein, gelesen werden sie nur hier für den Abruf. Kein Wert geht an den Browser.
  */
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
 import { BELEG_BUCKET, belegHash, Fail, type AnyDoc, type Beleg, type Env, type Files, type Kind, type Store } from '../_shared/reise/modell.ts';
@@ -111,7 +113,11 @@ function makeStore(user: string, ws: string): Store {
 		async prune(days) { await rpc('reise_tool_prune', { ...who, p_days: days }); },
 		runLog: (run, after) => rpc('reise_tool_run_log', { ...who, p_run: run, p_after: after }),
 		logDetail: (id) => rpc('reise_tool_log_detail', { ...who, p_id: id }),
-		runs: (event, limit) => rpc('reise_tool_runs', { ...who, p_event: event, p_limit: limit })
+		runs: (event, limit) => rpc('reise_tool_runs', { ...who, p_event: event, p_limit: limit }),
+		keyNames: () => rpc('reise_key_names', who),
+		keyGet: (name) => rpc('reise_key_get', { ...who, p_name: name }),
+		async keySet(name, value) { await rpc('reise_key_set', { ...who, p_name: name, p_value: value }); },
+		async keyDelete(name) { await rpc('reise_key_delete', { ...who, p_name: name }); }
 	};
 }
 
