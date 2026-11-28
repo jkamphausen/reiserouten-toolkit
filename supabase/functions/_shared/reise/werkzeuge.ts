@@ -425,12 +425,16 @@ function belegHinweise(fare: Belegpreis, beleg: Beleg, preise: readonly Belegpre
 
 async function aktualisiereBeleg(db: Db, beleg: Beleg, statusNeu = true) {
 	const preise = (await db.all<Belegpreis>('belegpreis')).filter((f) => f.beleg === beleg.id);
-	const status = preise.length === 0 ? 'neu' : preise.every((f) => f.geprueft) ? 'fertig' : 'pruefen';
+	const verworfen = beleg.status === 'verworfen';
 	for (const f of preise) {
+		if (verworfen) f.geprueft = false;
 		f.hinweise = belegHinweise(f, beleg, preise);
 		await db.save('belegpreis', f);
 	}
-	if (statusNeu) await db.save('beleg', { ...beleg, status });
+	if (statusNeu && !verworfen) {
+		const status = preise.length === 0 ? 'neu' : preise.every((f) => f.geprueft) ? 'fertig' : 'pruefen';
+		await db.save('beleg', { ...beleg, status });
+	}
 }
 
 async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf) {
@@ -461,6 +465,7 @@ async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: L
 		} as Belegpreis;
 		geprueft = fare.geprueft;
 		if (typeof geprueft !== 'boolean') throw new Fail('geprueft muss ein Schalter sein.');
+		if (geprueft && beleg.status === 'verworfen') throw new Fail('Der Beleg ist verworfen.');
 		fare.geprueft = false;
 		const why = validate('belegpreis', fare);
 		if (why) throw new Fail(why);
@@ -727,10 +732,12 @@ export const TOOLS: Record<string, Tool> = {
 				throw err;
 			}
 			await stufe(env, { run }, beleg)('Felder', 'ok', 'Beleg geändert', start);
-			if (beleg.summe !== old.summe || beleg.waehrung !== old.waehrung) {
+			const verworfen = beleg.status === 'verworfen';
+			if (verworfen || beleg.summe !== old.summe || beleg.waehrung !== old.waehrung) {
 				const pruefung = Date.now();
 				await aktualisiereBeleg(db, beleg, false);
-				await stufe(env, { run }, beleg)('Plausibilität', 'ok', 'Teilbeträge geprüft', pruefung);
+				const message = verworfen ? 'Teilbeträge geprüft und Freigaben zurückgenommen' : 'Teilbeträge geprüft';
+				await stufe(env, { run }, beleg)('Plausibilität', 'ok', message, pruefung);
 			}
 			return { beleg, run };
 		}

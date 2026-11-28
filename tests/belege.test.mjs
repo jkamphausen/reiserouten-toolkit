@@ -225,3 +225,32 @@ test('Löschfrist ist ein Kalenderdatum drei oder fünf Jahre nach der Schlussza
 	await run(t.env, 'upsert_event', { id:t.event, name:'Neuer Name' });
 	assert.equal((await run(t.env, 'list_events'))[0].loeschfrist, '2030-03-10');
 });
+
+test('Verworfene Belege verlieren ihre Freigaben und bleiben bis zur Wiederöffnung verworfen', async () => {
+	const t = await setup(), { beleg } = await t.add();
+	const fare = payload({ beleg:beleg.id, school:t.school, geprueft:true });
+	const erste = await run(t.env, 'fare_put', { fare });
+	await run(t.env, 'fare_put', { fare:{ ...fare, betrag:105 } });
+	assert.equal((await run(t.env, 'receipt_stats')).geprueft, 2);
+
+	await run(t.env, 'receipt_update', { beleg:beleg.id, status:'verworfen' });
+	const verworfen = await run(t.env, 'receipts');
+	assert.equal(verworfen.belege[0].status, 'verworfen');
+	assert.deepEqual(verworfen.preise.map(p => p.geprueft), [false, false]);
+	assert.equal((await run(t.env, 'receipt_stats')).geprueft, 0);
+	assert.deepEqual((await run(t.env, 'receipt_stats')).relationen, []);
+	await assert.rejects(run(t.env, 'fare_put', { fare:{ id:erste.fare.id, geprueft:true } }),
+		error => error.status === 422 && error.message === 'Der Beleg ist verworfen.');
+	await assert.rejects(run(t.env, 'fare_put', { fare }), error => error.status === 422 && error.message === 'Der Beleg ist verworfen.');
+
+	const bearbeitet = await run(t.env, 'fare_put', { fare:{ id:erste.fare.id, tarif:'Bearbeitet' } });
+	assert.equal(bearbeitet.fare.geprueft, false);
+	await run(t.env, 'fare_delete', { fare:erste.fare.id });
+	assert.equal((await run(t.env, 'receipts')).belege[0].status, 'verworfen');
+
+	await run(t.env, 'receipt_update', { beleg:beleg.id, status:'pruefen' });
+	const erneut = await run(t.env, 'receipts');
+	assert.equal(erneut.preise[0].geprueft, false);
+	await run(t.env, 'fare_put', { fare:{ id:erneut.preise[0].id, geprueft:true } });
+	assert.equal((await run(t.env, 'receipt_stats')).geprueft, 1);
+});
