@@ -630,3 +630,10 @@ test('Das Werkzeugprotokoll steht in der rechten Leiste und rollt in sich', () =
  assert.match(html, /if \(ui\.view === "quellen"\) return sideQuellen\(\)/);
  assert.match(html, /\.side-log-list\s*\{[^}]*overflow-y\s*:\s*auto/);
 });
+
+test('Die Schulansicht zeigt Strecke und Fahrzeit auf der Straße mit Quelle und Stand', () => {
+ const start = html.indexOf('function schoolOverview');
+ const view = html.slice(start, html.indexOf('\nfunction ', start + 10));
+ assert.match(view, /g\.road/);
+ assert.match(view, /Quelle: \$\{esc\(r\.source\)\} · Stand \$\{esc\(stamp\(r\.at\)\)\}/);
+});

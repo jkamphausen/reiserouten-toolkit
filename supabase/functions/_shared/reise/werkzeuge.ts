@@ -5,13 +5,13 @@
  * Keine KI: Auswahl, Sortierung, Schätzung und Texte folgen den Regeln in config/*.json.
  */
 import {
-	BELEG_DATEIBYTES, BELEG_MODES, BELEG_STANDARD, BELEGPREIS_STANDARD, BELEG_XLSX, belegDatum, belegHash, bestPrice, Fail, mitStandard, validate,
-	type AnyDoc, type Beleg, type Belegpreis, type Env, type Event, type Group, type Kind,
-	type Leg, type LogState, type Option, type Price, type School, type Station
+	BELEG_DATEIBYTES, BELEG_MODES, BELEG_STANDARD, BELEGPREIS_STANDARD, BELEG_XLSX, belegDatum, belegHash, bestPrice, Fail, FAHRZEUGE, mitStandard, validate,
+	type AnyDoc, type Beleg, type Belegpreis, type Env, type Event, type Fahrzeug, type Group, type Kind,
+	type Leg, type LogState, type Option, type Price, type Road, type School, type Station
 } from './modell.ts';
 import {
 	bookingLinks, geocode, isRailStop, MODULE, providerInfo, Q, runId, runTool, startRun, statusSnapshot, tresorName,
-	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf, type Referenzkurs
+	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf, type Referenzkurs, type Strasse
 } from './quellen.ts';
 import {
 	addDays, airport, airportsNear, budget, budgetVerlauf, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, flightRestriction, hash, haversine,
@@ -333,6 +333,46 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode, lauf: La
 	}
 	await retireOptions(db, old, fresh);
 	return done(fresh.length ? 'ok' : 'leer', fresh.length, message, note);
+}
+
+// ---------- Straße: Strecke und Fahrzeit für Pkw und Reisebus ----------
+const FAHRZEUG_NAME: Record<Fahrzeug, string> = { pkw: 'Pkw', reisebus: 'Reisebus' };
+/** Mit Schlüssel rechnet openrouteservice die Route; sonst bleibt die Abschätzung aus der Luftlinie. */
+async function roadFor(db: Db, env: Env, g: Group, s: School, e: Event, lauf: Lauf, only?: string) {
+	const steps: { step: string; ok: boolean; message: string; provider: string; state: Abschluss }[] = [];
+	for (const fahrzeug of FAHRZEUGE) {
+		const modell = `${fahrzeug}_modell`;
+		if (only && only !== 'ors_strasse' && only !== modell) continue;
+		const step = `strasse.${fahrzeug}`;
+		if (s.lat == null || s.lon == null) {
+			steps.push({ step, ok: false, message: 'Ort nicht zugeordnet.', state: 'uebersprungen', provider: only ?? modell });
+			continue;
+		}
+		const input: Eingabe = { von: { lat: s.lat, lon: s.lon }, nach: { lat: e.lat, lon: e.lon }, datum: e.arrivalDate, fahrzeug };
+		const job = `Straße ${FAHRZEUG_NAME[fahrzeug]}`;
+		let tool = 'ors_strasse', result: Ergebnis | null = null;
+		if (only !== modell && (only === 'ors_strasse' || !(await providerInfo(env, 'ors_strasse', e.id)).off)) {
+			result = await runTool(env, 'ors_strasse', input, { ...lauf, job });
+		}
+		if (result?.status !== 'ok' && only !== 'ors_strasse') {
+			tool = modell;
+			result = await runTool(env, modell, input, { ...lauf, job });
+		}
+		const data = result!.status === 'ok' ? result!.daten as Strasse | null : null;
+		if (data) {
+			const road: Road = {
+				km: data.km, minutes: data.gesamtMin, breakMinutes: data.pausenMin, basis: data.grundlage,
+				source: result!.quelle, at: result!.stand, notes: data.hinweise.slice(0, 5)
+			};
+			// gleiche Werte → alter Stand bleibt (Wiederholbarkeit)
+			const prev = g.road?.[fahrzeug];
+			if (prev && JSON.stringify({ ...prev, at: '' }) === JSON.stringify({ ...road, at: '' })) road.at = prev.at;
+			g.road = { ...g.road, [fahrzeug]: road };
+			await db.save('group', g);
+		}
+		steps.push({ step, ok: !!data, message: result!.grund ?? result!.kurz, state: result!.status, provider: tool });
+	}
+	return steps;
 }
 
 // ---------- Werkzeuge ----------
@@ -1344,7 +1384,8 @@ export const TOOLS: Record<string, Tool> = {
 			const run = p.after != null && p.run !== undefined ? runId(p.run) : await startRun(env, p.run);
 			if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw new Fail('fresh muss ein Schalter sein.');
 			const only = p.only;
-			if (only !== undefined && only !== 'transitous' && only !== 'formel' && only !== 'tarifregel' && only !== 'belege_historie') throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
+			const strassenLauf = only === 'pkw_modell' || only === 'reisebus_modell' || only === 'ors_strasse';
+			if (only !== undefined && !strassenLauf && only !== 'transitous' && only !== 'formel' && only !== 'tarifregel' && only !== 'belege_historie') throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
 			const limit = p.budgetMs == null ? 40000 : N(p.budgetMs, 'budgetMs', 1000, 100000);
 			const groups = p.group === undefined ? await groupsOf(db, e) : [await db.get<Group>('group', p.group, 'Gruppe')];
 			if (groups.some((g) => g.event !== e.id)) throw new Fail('Gruppe gehört nicht zur Projektwoche.');
@@ -1357,7 +1398,9 @@ export const TOOLS: Record<string, Tool> = {
 				const g = groups[i], lauf = { run, event: e.id, group: g.id, fresh: p.fresh === true };
 				const steps: { step: string; ok: boolean; message: string; provider: string; state: Abschluss }[] = [];
 				const s = await db.get<School>('school', g.school, 'Schule');
-				if (only === 'tarifregel') {
+				if (strassenLauf) {
+					steps.push(...await roadFor(db, env, g, s, e, lauf, only as string));
+				} else if (only === 'tarifregel') {
 					for (const dir of DIRS) steps.push(await tariffsForDirection(db, env, g, s, e, dir, lauf));
 				} else if (only === 'belege_historie') {
 					for (const dir of DIRS) for (const mode of MODES) {
@@ -1386,6 +1429,7 @@ export const TOOLS: Record<string, Tool> = {
 					if (!only) {
 						const b = s.lat == null || s.lon == null ? { ok: false, message: 'Budget noch nicht berechnet.' } : await budgetFor(db, env, g, 0, lauf);
 						steps.push({ step: 'budget', ok: b.ok, message: b.message, state: b.ok ? 'ok' : 'uebersprungen', provider: 'formel' });
+						steps.push(...await roadFor(db, env, g, s, e, lauf));
 					}
 					for (const d of DIRS) for (const m of only ? ['bahn', 'fernbus'] as const : MODES) {
 						const r = await search(db, env, g, d, m, lauf);

@@ -24,7 +24,13 @@ export interface School {
 export interface Group {
 	id: string; event: string; school: string; students: number; adults: number; ages: string; extraDay: number;
 	budget: Budget | null; substitute: Partial<Record<Dir, string>>; notes: Partial<Record<string, string>>;
+	/** Strecke und Fahrzeit auf der Straße, je Fahrzeug mit Quelle und Stand */
+	road?: Partial<Record<Fahrzeug, Road>>;
 }
+export const FAHRZEUGE = ['pkw', 'reisebus'] as const;
+export type Fahrzeug = (typeof FAHRZEUGE)[number];
+/** `minutes` enthält die Pausen; `basis` sagt, ob die Strecke geroutet oder aus der Luftlinie geschätzt ist. */
+export interface Road { km: number; minutes: number; breakMinutes: number; basis: 'schaetzung' | 'route'; source: string; at: string; notes: string[] }
 /** Kein Preis ohne Quelle, Abfragezeit und Status. */
 export interface Price { total: number | null; perPerson: number | null; currency: 'EUR'; source: string; at: string; status: Status; tool?: string; link?: string; note?: string }
 export interface Leg { kind: 'bahn' | 'fernbus' | 'nahverkehr' | 'flug' | 'zubringer'; line: string; agency: string; from: string; to: string; dep: string | null; arr: string | null; fromTz?: string; toTz?: string; fromStop?: string; toStop?: string; product?: string; minutes?: number }
@@ -215,6 +221,14 @@ export function validate(kind: Kind, d: unknown): string | null {
 		if (!str(g.event, 120, 1) || !str(g.school, 120, 1)) return 'Gruppe braucht Projektwoche und Schule';
 		if (!int(g.students, 0, 60) || !int(g.adults, 0, 20) || g.students + g.adults < 1) return 'Personenzahlen ungültig';
 		if (!str(g.ages, 60) || !int(g.extraDay, 0, 1)) return 'Altersgruppen oder Zusatztag ungültig';
+		if (g.road !== undefined) {
+			if (!object(g.road) || Object.keys(g.road).some((key) => !FAHRZEUGE.some((f) => f === key))) return 'Straßenangaben ungültig';
+			for (const r of Object.values(g.road)) {
+				if (!object(r) || !num(r.km, 0, 20000) || !int(r.minutes, 0, 100000) || !int(r.breakMinutes, 0, 100000)
+					|| (r.basis !== 'schaetzung' && r.basis !== 'route') || !str(r.source, 200, 1) || !iso(r.at)
+					|| !Array.isArray(r.notes) || r.notes.length > 5 || !r.notes.every((n) => str(n, 300))) return 'Straßenangabe ohne Strecke, Quelle oder Stand';
+			}
+		}
 		if (g.budget !== null && (!num(g.budget?.green, 0, 1e7) || !num(g.budget?.nonGreen, 0, 1e7) || !str(g.budget?.source, 400, 1) || !iso(g.budget?.at))) return 'Budget ohne Betrag, Quelle oder Zeit';
 	} else if (kind === 'option') {
 		const p = d as Option;

@@ -1781,6 +1781,12 @@ function schoolOverview(){
       <div><span class="lbl">Ort und Startbahnhof</span><p><strong>${s.confirmed ? "bestätigt" : "offen"}</strong> · ${s.station ? esc(s.station.name) : "kein Startbahnhof"}</p>
         <p class="src">${s.lat == null ? "keine Koordinaten" : `${esc(s.lat.toFixed(4))}, ${esc(s.lon.toFixed(4))}`}${s.airports.length ? ` · ${esc(s.airports.join(", "))}` : ""}</p></div>
       <div><span class="lbl">Luftlinie</span><p><strong>${b ? esc(b.km.toLocaleString("de-DE")) + " km" : "–"}</strong>${b ? ` <span class="src">${b.band ? `Band ${esc(b.band.fromKm)}–${esc(b.band.toKm ?? "…")} km` : "unter 10 km"}</span>` : ""}</p></div>
+      ${g.road ? `<div><span class="lbl">Straße</span>${["pkw", "reisebus"].filter(key => g.road[key]).map(key => {
+        const r = g.road[key];
+        return `<p><strong>${key === "pkw" ? "Pkw" : "Reisebus"}</strong> ${esc(r.km.toLocaleString("de-DE"))} km · ${esc(dur(r.minutes))}${r.breakMinutes ? ` <span class="src">davon ${esc(r.breakMinutes)} min Pause</span>` : ""}</p>
+          ${r.notes.map(note => `<p class="src">${esc(note)}</p>`).join("")}
+          <p class="src">${r.basis === "route" ? "Route auf der Straße" : "Schätzung aus der Luftlinie"} · Quelle: ${esc(r.source)} · Stand ${esc(stamp(r.at))}</p>`;
+      }).join("")}</div>` : ""}
       <div><span class="lbl">Erasmus-Budget</span>${b ? `<p class="row"><span><strong>${esc(eur(b.green))}</strong> ${budgetMark(b, true, false)}</span>
         <span><strong>${esc(eur(b.nonGreen))}</strong> ${budgetMark(b, false, false)}</span></p><p class="src">Quelle: ${esc(budgetMeta(b))}</p>` : `<p class="src">noch nicht berechnet</p>`}</div>
     </div>

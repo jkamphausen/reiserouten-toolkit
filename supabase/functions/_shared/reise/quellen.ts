@@ -3,7 +3,7 @@
  * 429 und Serverfehler erlauben einen Wiederholungsversuch; 403, 451 und Sperrseiten
  * blockieren sofort. Bot-Schutz wird nie umgangen.
  */
-import { Fail, isCurrency, type Env, type Leg, type Option, type LogState, type Belegpreis, type School } from './modell.ts';
+import { Fail, FAHRZEUGE, isCurrency, type Env, type Fahrzeug, type Leg, type Option, type LogState, type Belegpreis, type School } from './modell.ts';
 import { addDays, DIRS, EINST, estimate, hash, haversine, isDate, isTime, MODES, QUELLEN, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
 
 import { tarif, type Verbindung, type TarifAbschnitt } from './tarif.ts';
@@ -26,6 +26,8 @@ export interface Eingabe {
 	nach: { lat: number; lon: number; name?: string; land?: string };
 	datum: string; zeit?: string; richtung?: Dir; verkehrsmittel?: Mode;
 	personen?: { jugendliche: number; erwachsene: number }; zeitzone?: string; verbindung?: Verbindung; waehrung?: string;
+	/** nur für die Straße: Pkw oder Reisebus */
+	fahrzeug?: Fahrzeug;
 }
 export type Abschluss = 'ok' | 'leer' | 'fehler' | 'uebersprungen';
 export interface Ergebnis<T = unknown> {
@@ -70,6 +72,7 @@ export function eingabeError(value: unknown): string | null {
 		return 'Ungültige Personenzahlen.';
 	}
 	if (value.waehrung !== undefined && !isCurrency(value.waehrung)) return 'Ungültiger Währungscode.';
+	if (value.fahrzeug !== undefined && !FAHRZEUGE.some((f) => f === value.fahrzeug)) return 'Ungültiges Fahrzeug.';
 	if (value.verbindung !== undefined && !validConnection(value.verbindung)) return 'Ungültige Verbindung: Zeiten oder Abschnitte prüfen.';
 	if (value.zeitzone !== undefined) {
 		if (typeof value.zeitzone !== 'string' || !value.zeitzone || value.zeitzone.length > 60) return 'Ungültige Zeitzone.';
@@ -166,7 +169,40 @@ const belege_historie: Modul = {
 			+ `${stats.anzahl} Belege ab ${stats.aeltestesJahr}, ${level}` };
 	}
 };
-export const MODULE: Record<string, Modul> = { transitous, formel, tarifregel, ezb_kurs, belege_historie };
+
+// =====================================================================
+// Straße: Strecke und Fahrzeit für Pkw und Reisebus. Kosten rechnet das Toolkit hier nicht.
+// =====================================================================
+export interface Strasse { km: number; fahrzeitMin: number; pausenMin: number; gesamtMin: number; grundlage: 'schaetzung' | 'route'; hinweise: string[] }
+const stunden = (min: number) => `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
+/**
+ * Fahrzeit mit Pausen. Ohne gemessene Fahrzeit zählt die Durchschnittsgeschwindigkeit aus den Einstellungen.
+ * Reisebus: 45 Minuten Pause nach 4,5 Stunden, höchstens 9 Stunden Lenkzeit am Tag (VO (EG) 561/2006).
+ */
+export function strasse(km: number, fahrzeug: Fahrzeug, grundlage: Strasse['grundlage'], fahrMin?: number): Strasse {
+	const bus = fahrzeug === 'reisebus';
+	const fahrzeitMin = Math.round(fahrMin ?? km / (bus ? EINST.reisebus_kmh : EINST.pkw_kmh) * 60);
+	const block = (bus ? EINST.reisebus_pause_nach_h : EINST.pkw_pause_nach_h) * 60;
+	const pausenMin = Math.max(0, Math.ceil(fahrzeitMin / block) - 1) * (bus ? EINST.reisebus_pause_min : EINST.pkw_pause_min);
+	const hinweise = bus && fahrzeitMin > EINST.reisebus_lenkzeit_max_h * 60
+		? [`über ${EINST.reisebus_lenkzeit_max_h} h Lenkzeit: zweite Fahrerin, zweiter Fahrer oder Übernachtung nötig`] : [];
+	return { km: Math.round(km), fahrzeitMin, pausenMin, gesamtMin: fahrzeitMin + pausenMin, grundlage, hinweise };
+}
+export const strasseKurz = (r: Strasse) => `ca. ${r.km.toLocaleString('de-DE')} km, ${stunden(r.gesamtMin)}`
+	+ (r.pausenMin ? ` (davon ${r.pausenMin} min Pause)` : '')
+	+ (r.grundlage === 'schaetzung' ? ` · geschätzt aus der Luftlinie × ${decimal(EINST.strasse_umweg_faktor, 1, 2)}` : ' · Route auf der Straße');
+const strassenModell = (fahrzeug: Fahrzeug): Modul => ({
+	beispiel: EXAMPLE,
+	async run(_ctx, input) {
+		const luft = haversine(input.von, input.nach);
+		const daten = strasse(luft * EINST.strasse_umweg_faktor, fahrzeug, 'schaetzung');
+		return { daten: { ...daten, luftlinieKm: Math.round(luft) }, leer: false, kurz: strasseKurz(daten) };
+	}
+});
+
+export const MODULE: Record<string, Modul> = {
+	transitous, formel, tarifregel, ezb_kurs, belege_historie, pkw_modell: strassenModell('pkw'), reisebus_modell: strassenModell('reisebus')
+};
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function runId(value: unknown): string {
@@ -258,6 +294,7 @@ function queued<T>(id: string, fn: () => Promise<T>): Promise<T> {
 function normalized(input: Eingabe, id: string): Eingabe {
 	if (id === 'ezb_kurs') return { von: { lat: 0, lon: 0 }, nach: { lat: 0, lon: 0 }, datum: input.datum, waehrung: input.waehrung };
 	const pos = (p: Eingabe['von']) => ({ lat: Number(p.lat.toFixed(5)), lon: Number(p.lon.toFixed(5)) });
+	if (id === 'pkw_modell' || id === 'reisebus_modell') return { von: pos(input.von), nach: pos(input.nach), datum: input.datum };
 	const mode = input.verkehrsmittel ?? 'bahn';
 	if (id === 'transitous') return {
 		von: pos(input.von), nach: pos(input.nach), datum: input.datum, verkehrsmittel: mode,
