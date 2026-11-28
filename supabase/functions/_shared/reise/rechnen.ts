@@ -3,6 +3,7 @@
  * Reine Funktionen ohne Netz und ohne Datenbank; die Regeln stehen in config/*.json.
  */
 import ERASMUS_2027 from './config/erasmus_2027.json' with { type: 'json' };
+import ERASMUS_VERLAUF from './config/erasmus_verlauf.json' with { type: 'json' };
 import REGELN from './config/preisregeln.json' with { type: 'json' };
 import QUELLEN from './config/quellen.json' with { type: 'json' };
 import FLUGHAEFEN from './config/flughaefen.json' with { type: 'json' };
@@ -67,6 +68,23 @@ export function flightRestriction(year: number, school: { lat: number | null; lo
 	const kmMin = ERASMUS[year]?.flug_ab_km;
 	if (kmMin == null || school.lat == null || school.lon == null || target.lat == null || target.lon == null) return null;
 	return haversine({ lat: school.lat, lon: school.lon }, target) < kmMin ? `Flug entfällt: unter ${kmMin} km Luftlinie` : null;
+}
+
+/** Pauschalen aller belegten Programmjahre für die Analyse; gerechnet wird weiter nur mit ERASMUS. */
+export function budgetVerlauf() {
+	type Band = { ab_km: number; bis_km: number | null; gruen: number | null; nicht_gruen: number };
+	const stufen = (baender: Band[]) => baender.map((b) => ({ vonKm: b.ab_km, bisKm: b.bis_km, green: b.gruen, nonGreen: b.nicht_gruen }));
+	const staende = ERASMUS_VERLAUF.staende as Record<string, Band[]>;
+	return [
+		...ERASMUS_VERLAUF.jahre.map((j) => ({
+			jahr: j.programmjahr, quelle: j.quelle, quelleUrl: j.quelle_url, geprueftAm: ERASMUS_VERLAUF.geprueft_am,
+			status: 'amtlich', hinweis: j.hinweis ?? null, stufen: stufen(staende[j.stand])
+		})),
+		...Object.values(ERASMUS).map((c) => ({
+			jahr: c.programmjahr, quelle: c.quelle, quelleUrl: c.quelle_url, geprueftAm: c.geprueft_am,
+			status: 'amtlich', hinweis: null as string | null, stufen: stufen(c.baender)
+		}))
+	].sort((a, b) => a.jahr - b.jahr);
 }
 
 export function isGreen(parts: readonly { dir?: Dir; mode: Mode }[]): boolean {

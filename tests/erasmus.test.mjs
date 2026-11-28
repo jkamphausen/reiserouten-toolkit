@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import * as calc from '../supabase/functions/_shared/reise/rechnen.ts';
-import { compare, exportTable, proposal } from '../supabase/functions/_shared/reise/vergleich.ts';
+import { compare, exportTable, prognose, proposal } from '../supabase/functions/_shared/reise/vergleich.ts';
 import { TOOLS } from '../supabase/functions/_shared/reise/werkzeuge.ts';
 import rules from '../supabase/functions/_shared/reise/config/erasmus_2027.json' with { type: 'json' };
 import { makeEnv } from './helfer.mjs';
@@ -118,4 +118,66 @@ test('Reisevorschlag und Excel weisen auf bis zu vier zusätzliche Reisetage hin
 	assert.match(p.text(), /gewählte Reise.*Green Travel.*100 €/i);
 	const [header, row] = exportTable(p.cmp);
 	assert.ok(row[header.indexOf('Hinweise')].includes(greenHint));
+});
+
+test('Budgetverlauf nennt jedes Programmjahr 2021–2027 mit Quelle, Prüfdatum, Status und sieben Bändern', () => {
+	const verlauf = calc.budgetVerlauf();
+	assert.deepEqual(verlauf.map(j => j.jahr), [2021, 2022, 2023, 2024, 2025, 2026, 2027]);
+	for (const j of verlauf) {
+		assert.match(j.quelle, new RegExp(`Programme Guide.*${j.jahr}|${j.jahr}.*Programme Guide`), String(j.jahr));
+		assert.match(j.quelleUrl, /^https:\/\/erasmus-plus\.ec\.europa\.eu\//);
+		assert.match(j.geprueftAm, /^\d{4}-\d{2}-\d{2}$/);
+		assert.equal(j.status, 'amtlich');
+		assert.deepEqual(j.stufen.map(s => s.vonKm), [10, 100, 500, 2000, 3000, 4000, 8000]);
+	}
+	const band = (jahr, vonKm) => verlauf.find(j => j.jahr === jahr).stufen.find(s => s.vonKm === vonKm);
+	assert.deepEqual(band(2023, 500), { vonKm: 500, bisKm: 1999, green: 320, nonGreen: 275 });
+	assert.deepEqual(band(2024, 500), { vonKm: 500, bisKm: 1999, green: 417, nonGreen: 309 });
+	assert.deepEqual(band(2021, 10), { vonKm: 10, bisKm: 99, green: null, nonGreen: 23 });
+	assert.equal(band(2022, 4000).green, null);
+	assert.deepEqual(band(2026, 8000), { vonKm: 8000, bisKm: null, green: 1735, nonGreen: 1735 });
+	assert.deepEqual(verlauf[6].stufen, verlauf[5].stufen);
+	assert.match(verlauf[0].hinweis, /0–99 km/);
+});
+
+test('Prognose je Projektwoche stellt die empfohlenen Reisen dem passenden Budget gegenüber', () => {
+	const spaeter = { ...event, id: 'f', name: 'Später', arrivalDate: '2028-05-02', departureDate: '2028-05-06' };
+	const zweite = { ...school, id: 's2', name: 'Zweite Schule' };
+	const budget = { ...calc.budget(700, 2, 2027, at), green: 100, nonGreen: 60 };
+	const groups = [
+		{ id: 'g', event: 'e', school: 's', students: 1, adults: 1, budget },
+		{ id: 'g2', event: 'e', school: 's2', students: 2, adults: 0, budget }
+	];
+	const stand = '2026-11-20T08:00:00Z';
+	const options = ['hin', 'rueck'].map(dir => ({
+		id: dir, dir, mode: 'bahn', group: 'g', rank: 1, selected: false,
+		requestedDate: dir === 'hin' ? event.arrivalDate : event.departureDate,
+		legs: [], hints: [], links: [], source: { name: 'Test', at }, minutes: 100, transfers: 0,
+		prices: [{ status: dir === 'hin' ? 'tarif' : 'schaetzung', total: 45, perPerson: 22.5, source: 'Test', at: dir === 'hin' ? stand : at }]
+	}));
+	const wochen = prognose([spaeter, event], [school, zweite], groups, options);
+	assert.deepEqual(wochen.map(w => w.event.id), ['e', 'f']);
+	assert.deepEqual(wochen[0], {
+		event: { id: 'e', name: 'Projektwoche', place: 'Berlin', arrivalDate: '2027-03-11', departureDate: '2027-03-13', programYear: 2027 },
+		jahr: 2027, schulen: 2, personen: 4, mitPrognose: 1, prognose: 90, budget: 100, differenz: 10, anteil: 0.9,
+		ampel: { gruen: 1, gelb: 0, rot: 0, offen: 1 }, status: { schaetzung: 1 }, stand: at
+	});
+	assert.deepEqual({ ...wochen[1], event: null }, {
+		event: null, jahr: 2028, schulen: 0, personen: 0, mitPrognose: 0, prognose: null, budget: null, differenz: null, anteil: null,
+		ampel: { gruen: 0, gelb: 0, rot: 0, offen: 0 }, status: {}, stand: null
+	});
+});
+
+test('analysis liefert Prognose und Budgetverlauf nur lesend', async () => {
+	const { env, store } = makeEnv();
+	await store.put('event', { ...event, tz: 'Europe/Berlin', flightFromHours: 12 });
+	assert.equal(TOOLS.analysis.min, 'viewer');
+	assert.equal(TOOLS.analysis.writes, false);
+	const writes = store.writes;
+	const result = await run(env, 'analysis', {});
+	assert.equal(store.writes, writes);
+	assert.deepEqual(result.prognose.map(w => [w.event.id, w.jahr, w.prognose]), [['e', 2027, null]]);
+	assert.equal(result.budgetVerlauf.length, 7);
+	assert.equal(result.stand, '2026-11-27T10:00:00.000Z');
+	assert.match(result.quelle, /Vergleich/);
 });

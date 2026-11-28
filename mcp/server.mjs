@@ -153,6 +153,7 @@ const TOOLS = [
 		inputSchema: obj({ fares: { type: 'array', items: FARE } }) },
 	{ name: 'receipt_stats', writes: false, description: 'Liefert die Belegpreisauswertung und den Stand.',
 		inputSchema: obj({ vorlaeufig: { type: 'boolean', description: 'Auch ungeprüfte vollständige Preise auswerten' } }) },
+	{ name: 'analysis', writes: false, description: 'Liefert die Analyse: je Projektwoche die Summe der empfohlenen Reisen gegen das passende Erasmus-Budget (mit Preisstatus und Stand) und die Reisepauschalen aller belegten Programmjahre mit Quelle. Ändert nichts.', inputSchema: obj({}) },
 	{ name: 'provider_status', writes: false, description: 'Listet Werkzeuge, ihren Status, Schalter, Verbrauch und Beispiele.',
 		inputSchema: obj({ event: EVENT }) },
 	{ name: 'set_provider', writes: true, description: 'Setzt den Schalter des Arbeitsbereichs oder der Projektwoche. null löscht den Schalter.',

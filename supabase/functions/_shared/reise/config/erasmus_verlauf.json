@@ -1,0 +1,63 @@
+{
+  "hinweis": "Reisepauschalen früherer Programmjahre – nur für die Analyse (Budgetentwicklung). Gerechnet wird mit config/erasmus_<jahr>.json. Betrag pro Person für Hin- und Rückreise zusammen; „nicht_gruen“ hieß bis 2023 „Standard travel“. gruen: null = kein Green-Travel-Betrag in diesem Band.",
+  "geprueft_am": "2026-11-28",
+  "staende": {
+    "2021": [
+      { "ab_km": 10, "bis_km": 99, "gruen": null, "nicht_gruen": 23 },
+      { "ab_km": 100, "bis_km": 499, "gruen": 210, "nicht_gruen": 180 },
+      { "ab_km": 500, "bis_km": 1999, "gruen": 320, "nicht_gruen": 275 },
+      { "ab_km": 2000, "bis_km": 2999, "gruen": 410, "nicht_gruen": 360 },
+      { "ab_km": 3000, "bis_km": 3999, "gruen": 610, "nicht_gruen": 530 },
+      { "ab_km": 4000, "bis_km": 7999, "gruen": null, "nicht_gruen": 820 },
+      { "ab_km": 8000, "bis_km": null, "gruen": null, "nicht_gruen": 1500 }
+    ],
+    "2024": [
+      { "ab_km": 10, "bis_km": 99, "gruen": 56, "nicht_gruen": 28 },
+      { "ab_km": 100, "bis_km": 499, "gruen": 285, "nicht_gruen": 211 },
+      { "ab_km": 500, "bis_km": 1999, "gruen": 417, "nicht_gruen": 309 },
+      { "ab_km": 2000, "bis_km": 2999, "gruen": 535, "nicht_gruen": 395 },
+      { "ab_km": 3000, "bis_km": 3999, "gruen": 785, "nicht_gruen": 580 },
+      { "ab_km": 4000, "bis_km": 7999, "gruen": 1188, "nicht_gruen": 1188 },
+      { "ab_km": 8000, "bis_km": null, "gruen": 1735, "nicht_gruen": 1735 }
+    ]
+  },
+  "jahre": [
+    {
+      "programmjahr": 2021,
+      "stand": "2021",
+      "quelle": "Erasmus+ Programme Guide 2021, Version 3 vom 12.05.2021, Abschnitt „Mobility projects for young people – Youth Exchanges“, Tabelle Travel, PDF-Seite 132",
+      "quelle_url": "https://erasmus-plus.ec.europa.eu/sites/default/files/2021-09/2021-erasmusplus-programme-guide_v3_en.pdf",
+      "hinweis": "Der Leitfaden 2021 weist das unterste Band als 0–99 km aus (ab 2022: 10–99 km)."
+    },
+    {
+      "programmjahr": 2022,
+      "stand": "2021",
+      "quelle": "Erasmus+ Programme Guide 2022, Version 2 vom 26.01.2022, Abschnitt „Mobility projects for young people – Youth Exchanges“, Tabelle Travel, PDF-Seite 145",
+      "quelle_url": "https://erasmus-plus.ec.europa.eu/sites/default/files/2022-01/2022-erasmusplus-programme-guide-v2_en_0.pdf"
+    },
+    {
+      "programmjahr": 2023,
+      "stand": "2021",
+      "quelle": "Erasmus+ Programme Guide 2023, Version 3 vom 04.04.2023, Abschnitt „Mobility projects for young people – Youth Exchanges“, Tabelle Travel, PDF-Seite 152",
+      "quelle_url": "https://erasmus-plus.ec.europa.eu/sites/default/files/2023-04/ErasmusplusProgramme-Guide2023-v3_en.pdf"
+    },
+    {
+      "programmjahr": 2024,
+      "stand": "2024",
+      "quelle": "Erasmus+ Programme Guide 2024, Version 1 vom 28.11.2023, Abschnitt „Mobility projects for young people – Youth Exchanges“, Tabelle Travel, PDF-Seite 161",
+      "quelle_url": "https://erasmus-plus.ec.europa.eu/sites/default/files/2023-11/2024-Erasmus%2BProgramme-Guide_EN.pdf"
+    },
+    {
+      "programmjahr": 2025,
+      "stand": "2024",
+      "quelle": "Erasmus+ Programme Guide 2025, Version 2 vom 20.01.2025, Abschnitt „Mobility projects for young people – Youth Exchanges“, Tabelle Travel, PDF-Seite 158",
+      "quelle_url": "https://erasmus-plus.ec.europa.eu/sites/default/files/2025-01/erasmus-programme-guide-v2.2025_en.pdf"
+    },
+    {
+      "programmjahr": 2026,
+      "stand": "2024",
+      "quelle": "Erasmus+ Programme Guide 2026, Version 1 vom 12.11.2025, Abschnitt „Mobility projects for young people – Youth Exchanges“, Tabelle Travel, PDF-Seite 161",
+      "quelle_url": "https://erasmus-plus.ec.europa.eu/sites/default/files/2025-11/programme-guide-2026_en.pdf"
+    }
+  ]
+}

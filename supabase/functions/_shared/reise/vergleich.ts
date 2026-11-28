@@ -138,6 +138,35 @@ export function compare(event: Event, schools: School[], groups: Group[], option
 }
 export type Comparison = ReturnType<typeof compare>;
 
+/** Je Projektwoche: Summe der empfohlenen Reisen gegen das dazu passende Budget (nur Schulen mit Preis). */
+export function prognose(events: Event[], schools: School[], groups: Group[], options: Option[]) {
+	return [...events].sort((a, b) => a.arrivalDate.localeCompare(b.arrivalDate) || a.name.localeCompare(b.name, 'de')).map((event) => {
+		const { rows } = compare(event, schools, groups, options);
+		const mit = rows.filter((r) => r.recommended);
+		const ampel = { gruen: 0, gelb: 0, rot: 0, offen: 0 };
+		for (const r of rows) ampel[r.light]++;
+		const status: Partial<Record<Status, number>> = {};
+		let stand: string | null = null;
+		for (const r of mit) {
+			const mode = r.recommended!.mode;
+			const parts = mode === 'gemischt'
+				? DIRS.map((dir) => r.modes[r.chosen!.modes[dir]].parts.find((p) => p.dir === dir))
+				: r.modes[mode as Mode].parts;
+			const s = mode === 'gemischt' ? r.chosen!.status : r.modes[mode as Mode].status;
+			if (s) status[s] = (status[s] ?? 0) + 1;
+			for (const part of parts) if (part?.price && (!stand || part.price.at > stand)) stand = part.price.at;
+		}
+		const summe = mit.length ? mit.reduce((sum, r) => sum + r.recommended!.total, 0) : null;
+		const budget = mit.length ? mit.reduce((sum, r) => sum + r.recommended!.budget, 0) : null;
+		return {
+			event: { id: event.id, name: event.name, place: event.place, arrivalDate: event.arrivalDate, departureDate: event.departureDate, programYear: event.programYear },
+			jahr: Number(event.arrivalDate.slice(0, 4)), schulen: rows.length, personen: rows.reduce((sum, r) => sum + r.persons, 0),
+			mitPrognose: mit.length, prognose: summe, budget, differenz: summe == null ? null : budget! - summe,
+			anteil: summe == null || !budget ? null : summe / budget, ampel, status, stand
+		};
+	});
+}
+
 // ---------- Text ----------
 export const fmtDur = (min: number) => `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
 export const fmtDate = (d: string) => `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;

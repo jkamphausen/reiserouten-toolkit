@@ -14,11 +14,11 @@ import {
 	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf, type Referenzkurs
 } from './quellen.ts';
 import {
-	addDays, airport, airportsNear, budget, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, flightRestriction, hash, haversine,
+	addDays, airport, airportsNear, budget, budgetVerlauf, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, flightRestriction, hash, haversine,
 	isDate, isTime, localDay, MODES, REGELN, slug, travelDates, violations, zonedToUtc, type Airport, type Dir, type Mode, type Pos
 } from './rechnen.ts';
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
-import { compare, exportTable, fmtDate, MODE_NAME, proposal } from './vergleich.ts';
+import { compare, exportTable, fmtDate, MODE_NAME, prognose, proposal } from './vergleich.ts';
 
 import { belegAuswertung, belegDateiMedia, belegpreisVollstaendig, belegPunkte, belegStatistik, dublette, findeSchule, findeZiel, loeschfrist, pruefeBelegpreis, rechneBelegpreis } from './belege.ts';
 
@@ -1253,6 +1253,18 @@ export const TOOLS: Record<string, Tool> = {
 			}
 			await db.save('option', o);
 			return { option: o.id, prices: o.prices, effective: bestPrice(o) };
+		}
+	},
+
+	analysis: {
+		min: 'viewer', writes: false,
+		run: async (env) => {
+			const db = await open(env);
+			return {
+				prognose: prognose(await db.all<Event>('event'), await db.all<School>('school'), await db.all<Group>('group'), await db.all<Option>('option')),
+				budgetVerlauf: budgetVerlauf(), stand: env.now().toISOString(),
+				quelle: 'Vergleich der Projektwochen (empfohlene Reise je Schule) · Erasmus+ Programme Guides'
+			};
 		}
 	},
 

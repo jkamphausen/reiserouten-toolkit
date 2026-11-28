@@ -87,7 +87,12 @@ sind im privaten Speicher nur für Mitglieder des Arbeitsbereichs abrufbar.
 
 ### Belege
 
-Unter „Belege“ lassen sich PDF, Bild, E-Mail, CSV und XLSX mit bis zu 11 MiB je Datei ablegen. Die Function
+Drei getrennte Bereiche: „Belege ablegen“ (`#/ablage`) nimmt Dateien an und zeigt nur, was noch läuft oder
+Korrektur braucht. Die „Belegsuche“ (`#/belege`) listet alle erfassten Belege mit ihren gespeicherten Preisen.
+Die „Analyse“ (`#/analyse`) zeigt die Prognose je Projektwoche gegen das Budget, die Auswertung der Belegpreise
+und die Entwicklung der Erasmus-Pauschalen (`config/erasmus_verlauf.json`, Programme Guides 2021–2026).
+
+Abgelegt werden PDF, Bild, E-Mail, CSV und XLSX mit bis zu 11 MiB je Datei. Die Function
 prüft Größe, Signatur und Prüfsumme des Uploads, bevor ein Beleg entsteht. Derselbe Hash wird wiedererkannt.
 Abruf-Token für Originale gelten fünf Minuten. Tabellen lassen sich aus dem Speicher einlesen, Preise werden
 in der Prüfliste freigegeben. „Beleg und Datei löschen“ entfernt auch zugehörige Belegpreise. In der
@@ -129,6 +134,7 @@ tut, prüft die Edge Function wie bei jedem anderen Nutzer.
 | `fetch_prices` | Preise für eine Option bei einer Quelle abrufen | ja |
 | `set_manual_price` | Preis von Hand eintragen | ja |
 | `compare_event` | Vergleichsliste einer Projektwoche liefern | nein |
+| `analysis` | Prognose je Projektwoche gegen das Budget und Entwicklung der Erasmus-Pauschalen | nein |
 | `select_option` | Option als Vorschlag markieren | ja |
 | `render_proposal` | Reisevorschlag für eine Schule als Text erzeugen | nein |
 | `export_event` | Vergleichsliste als Excel schreiben | nein |
