@@ -545,3 +545,43 @@ test('Ablage, Belegsuche und Analyse sind getrennte Bereiche mit eigener Adresse
  assert.match(out, /data-act="belegOeffnen" data-id="b1"/);
  assert.match(tabelle([]), /Keine Belege/);
 });
+
+test('chartPrognose zeigt je Projektwoche einen Balken gegen die Budgetobergrenze', () => {
+ const chart = belegFunktion('chartPrognose');
+ const wochen = [
+  { event:{ id:'a', name:'SB 03 <Lübeck>' }, prognose:900, budget:1000, anteil:0.9 },
+  { event:{ id:'b', name:'SB 05' }, prognose:2400, budget:1200, anteil:2 },
+  { event:{ id:'c', name:'SB 09' }, prognose:null, budget:null, anteil:null }
+ ];
+ const svg = chart(wochen);
+ assert.equal((svg.match(/class="chart-balken"/g) ?? []).length, 2);
+ assert.match(svg, /role="img"/);
+ assert.match(svg, /data-budgetgrenze="100"/);
+ assert.match(svg, /SB 03 &lt;Lübeck&gt;/);
+ assert.match(svg, /2\.400 € von 1\.200 € · 200 %/);
+ assert.match(chart([wochen[2]]), /Noch keine Prognose/);
+});
+
+test('verlaufPerioden fasst Programmjahre mit gleichen Pauschalen zusammen', () => {
+ const stufe = (green, nonGreen) => [{ vonKm:500, bisKm:1999, green, nonGreen }];
+ const verlauf = [...[2021, 2022].map(jahr => ({ jahr, stufen:stufe(320, 275) })), ...[2024, 2025].map(jahr => ({ jahr, stufen:stufe(417, 309) }))];
+ const perioden = JSON.parse(JSON.stringify(belegFunktion('verlaufPerioden')(verlauf)));
+ assert.deepEqual(perioden.map(p => [p.von, p.bis, p.stufen[0].green]), [[2021, 2022, 320], [2024, 2025, 417]]);
+});
+
+test('chartVerlauf zeichnet Green und Non-Green eines Bandes über die Programmjahre', () => {
+ const chart = belegFunktion('chartVerlauf');
+ const jahr = (jahr, kurzGreen, green, nonGreen) => ({ jahr, stufen:[
+  { vonKm:10, bisKm:99, green:kurzGreen, nonGreen:23 }, { vonKm:500, bisKm:1999, green, nonGreen }] });
+ const verlauf = [jahr(2022, null, 320, 275), jahr(2023, null, 320, 275), jahr(2024, 56, 417, 309), jahr(2025, 56, 417, 309)];
+ const svg = chart(verlauf, 500);
+ assert.match(svg, /role="img"/);
+ assert.equal((svg.match(/class="chart-treppe"/g) ?? []).length, 2);
+ assert.match(svg, /data-budget="nonGreen"/);
+ for (const j of [2022, 2023, 2024, 2025]) assert.ok(svg.includes(`>${j}<`), String(j));
+ for (const betrag of ['320 €', '275 €', '417 €', '309 €']) assert.ok(svg.includes(betrag), betrag);
+ assert.equal((svg.match(/data-reihe="green"/g) ?? []).length, 4);
+ assert.equal((chart(verlauf, 10).match(/data-reihe="green"/g) ?? []).length, 2);
+ assert.match(html, /run\("analysis"/);
+ for (const marke of ['data-analyse-jahr', 'data-analyse-band']) assert.ok(html.includes(marke), marke);
+});

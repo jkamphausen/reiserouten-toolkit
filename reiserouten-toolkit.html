@@ -254,7 +254,9 @@
   .chart-filter{ display:flex; align-items:flex-start; flex-wrap:wrap; gap:12px 22px; }
   .chart-filter fieldset{ border:0; padding:0; margin:0; min-width:0; }
   .chart-filter legend{ font-size:12px; color:var(--muted); padding:0 0 4px; }
-  .chart-ergebnisse, .beleg-chart, [data-beleg-chart-tabelle]{ min-width:0; }
+  .chart-ergebnisse, .beleg-chart, [data-beleg-chart-tabelle], [data-analyse-prognose], [data-analyse-budget],
+  [data-analyse-prognose] > section, [data-analyse-budget] > section{ min-width:0; }
+  table .back-link{ text-align:left; }
   .chart-legende{ display:flex; flex-wrap:wrap; gap:4px 16px; list-style:none; margin:0; padding:0; }
   .chart-legende li{ display:flex; gap:5px; align-items:center; }
   .chart-scroll{ overflow-x:auto; }
@@ -267,6 +269,9 @@
   .chart-treppe[data-budget="nonGreen"]{ stroke-dasharray:7 4; }
   .chart-spannweite{ fill:none; stroke:var(--muted); stroke-width:4px; stroke-linecap:round; }
   .chart-budgetgrenze{ stroke:var(--muted); }
+  .chart-balken{ fill:var(--muted); }
+  .chart-verlaufspunkt{ fill:var(--text); stroke:var(--panel); stroke-width:2px; }
+  .chart-verlaufspunkt[data-reihe="nonGreen"]{ fill:var(--panel); stroke:var(--text); }
   .chart-ueber-budget{ fill:var(--active); opacity:.6; }
   .mode-bahn{ --chart-mode:var(--mode-bahn); }
   .mode-fernbus{ --chart-mode:var(--mode-fernbus); }
@@ -950,6 +955,74 @@ function chartBudget(punkte, opts = {}){
     <text x="${grenze}" y="${oben - 9}" text-anchor="middle">Budgetobergrenze</text>
     ${inhalt}${chartAchseX(x, links, rechts, unten, max, "Preis in % des Budgets", wert => chartZahl(wert * 100, 1) + " %")}`);
 }
+/* Prognose je Projektwoche: Balken = Summe der empfohlenen Reisen in % des passenden Budgets. */
+function chartPrognose(wochen, opts = {}){
+  const zeilen = wochen.filter(w => Number.isFinite(w.anteil));
+  if (!zeilen.length) return '<p class="src">Noch keine Prognose: Für diese Projektwochen fehlen Preise oder Budgets.</p>';
+  const links = 230, rechts = 610, oben = 35, hoehe = 44, unten = oben + zeilen.length * hoehe;
+  const max = zeilen.reduce((m, w) => Math.max(m, w.anteil), 1.5);
+  const x = skala(max, links, rechts), grenze = x(1);
+  const kurz = name => name.length > 26 ? name.slice(0, 25) + "…" : name;
+  const inhalt = zeilen.map((w, index) => {
+    const y = oben + hoehe / 2 + index * hoehe;
+    const text = `${chartZahl(w.prognose)} € von ${chartZahl(w.budget)} € · ${chartZahl(w.anteil * 100)} %`;
+    return `<text x="${links - 12}" y="${y + 4}" text-anchor="end">${esc(kurz(w.event.name))}</text>
+      <rect class="chart-balken" data-anteil="${esc(w.anteil)}" x="${links}" y="${y - 9}" width="${esc(Math.max(2, x(w.anteil) - links))}"
+        height="18" rx="3"><title>${esc(w.event.name)}: ${esc(text)}</title></rect>
+      <text x="${esc(Math.max(x(w.anteil), grenze) + 12)}" y="${y + 4}">${esc(text)}</text>`;
+  }).join("");
+  const ueber = zeilen.filter(w => w.anteil > 1).length;
+  return chartSvg(unten + 54, opts.label ?? `Prognose der Reisekosten je Projektwoche in Prozent des Budgets. ${ueber} von ${zeilen.length} Projektwochen liegen über dem Budget.`, `
+    <rect class="chart-ueber-budget" x="${grenze}" y="${oben}" width="${rechts - grenze}" height="${unten - oben}"/>
+    ${inhalt}
+    <line class="chart-budgetgrenze" data-budgetgrenze="100" x1="${grenze}" y1="${oben}" x2="${grenze}" y2="${unten}"/>
+    <text x="${grenze}" y="${oben - 9}" text-anchor="middle">Budgetobergrenze</text>
+    ${chartAchseX(x, links, rechts, unten, max, "Prognose in % des Budgets", wert => chartZahl(wert * 100, 1) + " %")}`);
+}
+/* Aufeinanderfolgende Programmjahre mit denselben Pauschalen bilden eine Periode. */
+function verlaufPerioden(verlauf){
+  const perioden = [];
+  for (const jahr of verlauf){
+    const letzte = perioden.at(-1);
+    if (letzte && JSON.stringify(letzte.stufen) === JSON.stringify(jahr.stufen)) letzte.bis = jahr.jahr;
+    else perioden.push({ von:jahr.jahr, bis:jahr.jahr, stufen:jahr.stufen });
+  }
+  return perioden;
+}
+/* Pauschale eines Entfernungsbands je Programmjahr: Green durchgezogen, Non-Green gestrichelt. */
+function chartVerlauf(verlauf, vonKm, opts = {}){
+  const jahre = verlauf.map(j => ({ jahr:j.jahr, stufe:j.stufen.find(st => st.vonKm === vonKm) })).filter(j => j.stufe);
+  if (jahre.length < 2) return '<p class="src">Für dieses Band liegen zu wenige Programmjahre vor.</p>';
+  const links = 70, rechts = 720, oben = 30, unten = 250;
+  const max = jahre.reduce((m, j) => Math.max(m, j.stufe.green ?? 0, j.stufe.nonGreen ?? 0), 0) * 1.2;
+  const x = index => Math.round(links + 30 + (rechts - links - 60) * index / (jahre.length - 1));
+  const y = skala(max, unten, oben);
+  const reihe = (key, name, versatz) => {
+    const punkte = jahre.map((j, index) => ({ jahr:j.jahr, wert:j.stufe[key], x:x(index) })).filter(pt => pt.wert != null);
+    if (!punkte.length) return "";
+    const pfad = punkte.map((pt, index) => `${index ? "L" : "M"}${pt.x} ${y(pt.wert)}`).join(" ");
+    const marken = punkte.map((pt, index) => {
+      const neu = index === 0 || punkte[index - 1].wert !== pt.wert; // Betrag nur dort nennen, wo er sich ändert
+      return `<circle class="chart-verlaufspunkt" data-reihe="${key}" data-jahr="${esc(pt.jahr)}" cx="${pt.x}" cy="${y(pt.wert)}" r="5">
+          <title>${esc(name)} ${esc(pt.jahr)}: ${esc(chartZahl(pt.wert))} €</title></circle>
+        ${neu ? `<text x="${pt.x}" y="${y(pt.wert) + versatz}" text-anchor="middle">${esc(chartZahl(pt.wert))} €</text>` : ""}`;
+    }).join("");
+    const ende = punkte.at(-1);
+    return `<path class="chart-treppe" data-budget="${key}" d="${pfad}"/>${marken}
+      <text x="${ende.x + 14}" y="${y(ende.wert) + (versatz < 0 ? -2 : 12)}">${esc(name)}</text>`;
+  };
+  const erste = jahre[0].stufe, letzte = jahre.at(-1).stufe;
+  const wandel = key => erste[key] != null && letzte[key] != null && erste[key] > 0
+    ? `${chartZahl(erste[key])} € auf ${chartZahl(letzte[key])} €` : `${chartZahl(letzte[key] ?? 0)} €`;
+  const band = letzte.bisKm == null ? `ab ${vonKm} km` : `${vonKm} bis ${letzte.bisKm} km`;
+  return chartSvg(unten + 44, opts.label ?? `Erasmus-Reisepauschale je Person für ${band}, ${jahre[0].jahr} bis ${jahre.at(-1).jahr}: Green Travel ${wandel("green")}, Non-Green Travel ${wandel("nonGreen")}.`, `
+    ${ticks(max, 4).map(wert => `<path class="chart-linie" d="M${links} ${y(wert)}H${rechts}"/>
+      <text class="chart-achse" text-anchor="end" x="${links - 8}" y="${y(wert) + 4}">${esc(chartZahl(wert))}</text>`).join("")}
+    <text class="chart-achse" x="${links - 8}" y="${oben - 12}" text-anchor="end">€</text>
+    ${jahre.map((j, index) => `<text class="chart-achse" text-anchor="middle" x="${x(index)}" y="${unten + 18}">${esc(j.jahr)}</text>`).join("")}
+    <text x="${(links + rechts) / 2}" y="${unten + 40}" text-anchor="middle">Programmjahr</text>
+    ${reihe("nonGreen", "Non-Green Travel", 20)}${reihe("green", "Green Travel", -12)}`);
+}
 
 /* REIN-END */
 
@@ -966,7 +1039,7 @@ const ui = {
   view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false,
   progress: null, weekTools: null, weekToolsFor: null, history: null, historyFor: null, historyCounts: new Map(), importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(),
   kiAgain: null, kiInfo: null, mapAll: false, budgetTried: new Set(), budgetPending: new Set(),
-  belegTab:"suche", belegSuchText:"", belegSuchZustand:"", belege:null, belegStats:null, belegVisit:0, belegResult:null,
+  belegTab:"suche", belegSuchText:"", belegSuchZustand:"", analyse:null, analyseJahr:null, analyseBand:500, belege:null, belegStats:null, belegVisit:0, belegResult:null,
   belegImport:null, belegProgress:null, belegConfirm:null, belegPreview:null, belegLoadFailed:false, belegStatsFailed:false,
   belegKiAgain:new Set(), belegKiSammel:null, belegVorlaeufig:false, belegLeseId:null,
   belegChartModi:new Set(Object.keys(chartModi)), belegChartLand:""
@@ -2441,6 +2514,85 @@ function belegChartTooltip(marke, event){
   tooltip.style.top = Math.max(8, Math.min(y + 12, innerHeight - tooltip.offsetHeight - 8)) + "px";
 }
 
+function analyseKopf(titel, text){
+  return `<section class="panel stack"><h2>${esc(titel)}</h2><p class="muted">${esc(text)}</p></section>`;
+}
+function analyseJahr(wochen){
+  const jahre = [...new Set(wochen.map(w => w.jahr))].sort(), heute = new Date().getFullYear();
+  const jahr = jahre.includes(ui.analyseJahr) ? ui.analyseJahr : jahre.includes(heute) ? heute
+    : jahre.find(j => j > heute) ?? jahre.at(-1) ?? heute;
+  return { jahre, jahr };
+}
+function analysePrognose(data){
+  const { jahre, jahr } = analyseJahr(data.prognose);
+  const wochen = data.prognose.filter(w => w.jahr === jahr);
+  if (!jahre.length) return `<section class="panel"><p class="src">Noch keine Projektwochen angelegt.</p></section>`;
+  const summe = key => wochen.reduce((sum, w) => sum + (w[key] ?? 0), 0);
+  const mit = summe("mitPrognose"), schulen = summe("schulen"), hat = mit > 0;
+  const kpis = [
+    [wochen.length, wochen.length === 1 ? "Projektwoche" : "Projektwochen"],
+    [hat ? eur(summe("prognose")) : "–", "Prognose (empfohlene Reisen)"],
+    [hat ? eur(summe("budget")) : "–", "Budget dieser Schulen"],
+    [`${mit} von ${schulen}`, "Schulen mit Preis"]
+  ];
+  const grundlage = w => Object.entries(w.status).map(([status, anzahl]) => `${anzahl} × ${STATUS[status] ?? status}`).join(", ") || "–";
+  const rows = wochen.map(w => `<tr><td><button class="back-link" data-act="open" data-id="${esc(w.event.id)}">${esc(w.event.name)}</button>
+      <div class="src">${esc(w.event.place)} · ${esc(dmy(w.event.arrivalDate))} – ${esc(dmy(w.event.departureDate))}</div></td>
+    <td class="num">${esc(w.mitPrognose)} von ${esc(w.schulen)}</td><td class="num">${esc(w.personen)}</td>
+    <td class="num">${esc(eur(w.prognose))}</td><td class="num">${esc(eur(w.budget))}</td>
+    <td class="num">${esc(w.differenz == null ? "–" : (w.differenz < 0 ? "−" : "+") + eur(Math.abs(w.differenz)))}</td>
+    <td>${esc(grundlage(w))}</td><td>${esc(w.stand ? stamp(w.stand) : "–")}</td></tr>`).join("");
+  return `<section class="panel stack">
+    <div class="row">${belegField("Jahr der Anreise", `<select data-analyse-jahr>${belegSelect(jahre.map(j => [j, j]), jahr)}</select>`)}</div>
+    <div class="kpis chart-kpis">${kpis.map(([wert, label]) =>
+      `<div class="kpi"><b>${esc(wert)}</b><span class="src">${esc(label)}</span></div>`).join("")}</div>
+    <div class="chart-scroll">${chartPrognose(wochen)}</div>
+    <div class="scroll"><table class="list receipt-rows"><thead><tr><th scope="col">Projektwoche</th>
+      <th scope="col" class="num">Schulen mit Preis</th><th scope="col" class="num">Personen</th><th scope="col" class="num">Prognose</th>
+      <th scope="col" class="num">Budget</th><th scope="col" class="num">Budget − Prognose</th><th scope="col">Preisgrundlage</th>
+      <th scope="col">Stand der Preise</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="src">Prognose: Summe der empfohlenen Reise je Schule aus dem Vergleich der Projektwoche (Hin- und Rückreise, alle Personen).
+      Budget: Erasmus-Pauschale passend zur empfohlenen Reise; Schulen ohne Preis zählen in beiden Summen nicht.
+      Preisgrundlage nennt je Schule den schwächsten Preisstatus. Berechnet ${esc(stamp(data.stand))}.</p>
+  </section>`;
+}
+function analyseBudget(data){
+  const verlauf = data.budgetVerlauf, perioden = verlaufPerioden(verlauf), baender = verlauf.at(-1).stufen;
+  const band = baender.some(st => st.vonKm === ui.analyseBand) ? ui.analyseBand : baender[0].vonKm;
+  const bandName = st => st.bisKm == null ? `ab ${st.vonKm.toLocaleString("de-DE")} km` : `${st.vonKm.toLocaleString("de-DE")}–${st.bisKm.toLocaleString("de-DE")} km`;
+  const zeitraum = pe => pe.von === pe.bis ? pe.von : `${pe.von}–${pe.bis}`;
+  const wandel = (alt, neu) => alt == null || neu == null || !alt ? "–" : `${neu >= alt ? "+" : "−"}${chartZahl(Math.abs(neu / alt - 1) * 100, 1)} %`;
+  const vor = perioden.at(-2), nach = perioden.at(-1);
+  const rows = baender.map(st => {
+    const in_ = pe => pe.stufen.find(x => x.vonKm === st.vonKm);
+    return `<tr><td>${esc(bandName(st))}</td>${perioden.map(pe =>
+      `<td class="num">${esc(eur(in_(pe)?.nonGreen))}</td><td class="num">${esc(in_(pe)?.green == null ? "kein Betrag" : eur(in_(pe).green))}</td>`).join("")}
+      ${vor ? `<td class="num">${esc(wandel(in_(vor)?.nonGreen, in_(nach)?.nonGreen))}</td><td class="num">${esc(wandel(in_(vor)?.green, in_(nach)?.green))}</td>` : ""}</tr>`;
+  }).join("");
+  const quellen = verlauf.map(j => `<li><strong>${esc(j.jahr)}:</strong> <a href="${esc(j.quelleUrl)}" target="_blank" rel="noopener noreferrer">${esc(j.quelle)}</a>
+    · ${esc(j.status)} · geprüft am ${esc(dmy(j.geprueftAm))}${j.hinweis ? ` · ${esc(j.hinweis)}` : ""}</li>`).join("");
+  return `<section class="panel stack">
+    <div class="row">${belegField("Entfernung (Luftlinie)", `<select data-analyse-band>${belegSelect(baender.map(st => [st.vonKm, bandName(st)]), band)}</select>`)}</div>
+    <div class="chart-scroll">${chartVerlauf(verlauf, band)}</div>
+    <p class="src">Betrag je Person für Hin- und Rückreise zusammen. „Non-Green Travel“ hieß bis 2023 „Standard travel“.</p>
+    <div class="scroll"><table class="list receipt-rows"><thead>
+      <tr><th scope="col" rowspan="2">Band</th>${perioden.map(pe => `<th scope="colgroup" colspan="2">${esc(zeitraum(pe))}</th>`).join("")}
+        ${vor ? `<th scope="colgroup" colspan="2">Veränderung ${esc(zeitraum(vor))} → ${esc(zeitraum(nach))}</th>` : ""}</tr>
+      <tr>${perioden.map(() => '<th scope="col" class="num">Non-Green</th><th scope="col" class="num">Green</th>').join("")}
+        ${vor ? '<th scope="col" class="num">Non-Green</th><th scope="col" class="num">Green</th>' : ""}</tr>
+    </thead><tbody>${rows}</tbody></table></div>
+    <details><summary>Quellen je Programmjahr</summary><ul class="steps">${quellen}</ul></details>
+  </section>`;
+}
+function belegAnalyse(){
+  const historie = (ui.belegStats?.kennzahlen ? belegDiagramme(ui.belegStats) : "") + belegAuswertung();
+  return `${analyseKopf("Prognose für die Projektwochen", "Was die bisher gerechneten Reisen kosten würden – gegen das Erasmus-Budget.")}
+    <div class="stack" data-analyse-prognose>${ui.analyse ? analysePrognose(ui.analyse) : '<section class="panel"><p class="src">Prognose wird geladen …</p></section>'}</div>
+    ${analyseKopf("Rückblick aus den Belegen", "Was Reisen tatsächlich gekostet haben: erfasste Belegpreise je Person und Richtung.")}
+    ${historie}
+    ${analyseKopf("Budget und Budgetentwicklung", "Die Erasmus-Reisepauschalen je Entfernungsband über die Programmjahre.")}
+    <div class="stack" data-analyse-budget>${ui.analyse ? analyseBudget(ui.analyse) : '<section class="panel"><p class="src">Pauschalen werden geladen …</p></section>'}</div>`;
+}
 function belegSuchErgebnis(){
   const zeilen = belegSuche(ui.belege.belege, ui.belege.preise, D.schools, D.events,
     { text:ui.belegSuchText, zustand:ui.belegSuchZustand });
@@ -2466,10 +2618,9 @@ function viewBelege(){
   const kopf = {
     eingang:["Belege ablegen", "Dateien ablegen; rechts steht, was noch läuft oder deine Korrektur braucht."],
     suche:["Belegsuche", "Alle erfassten Belege mit ihren gespeicherten Preisen."],
-    auswertung:["Analyse", "Was die Belege über Reisekosten und Budget zeigen."]
+    auswertung:["Analyse", "Prognose, Rückblick aus den Belegen und Entwicklung der Budgets."]
   }[tab];
-  const inhalt = { eingang:belegEingang, suche:belegSuchAnsicht,
-    auswertung:() => (ui.belegStats?.kennzahlen ? belegDiagramme(ui.belegStats) : "") + belegAuswertung() }[tab];
+  const inhalt = { eingang:belegEingang, suche:belegSuchAnsicht, auswertung:belegAnalyse }[tab];
   return `<section class="panel stack receipt-head"><h1>${esc(kopf[0])}</h1><p class="muted">${esc(kopf[1])}</p></section>
   ${tab === "auswertung" && ui.belegKiSammel ? `<div data-beleg-ki-sammel>${belegKiSammelPanel()}</div>` : ""}
   ${ui.belege ? inhalt() : ui.belegLoadFailed
@@ -2582,12 +2733,17 @@ async function loadBelegStats(){
     ui.belegStatsFailed = false;
   }
 }
+async function loadAnalyse(){
+  const visit = ui.belegVisit;
+  const data = await run("analysis", {});
+  if (belegAktiv(visit)) ui.analyse = data;
+}
 async function loadBelegeOnOpen(){
   const visit = ui.belegVisit;
   const ki = loadKiInfo();
   try {
     await loadBelege();
-    if (belegAktiv(visit) && !ui.id && ui.belegTab === "auswertung") await loadBelegStats();
+    if (belegAktiv(visit) && !ui.id && ui.belegTab === "auswertung") await Promise.all([loadBelegStats(), loadAnalyse()]);
   } catch {
     // run zeigt den Serverfehler.
   }
@@ -3362,6 +3518,14 @@ function bindBelege(){
     qs("[data-beleg-suchergebnis]", view).innerHTML = belegSuchErgebnis();
   });
   view.addEventListener("change", event => {
+    if (event.target.hasAttribute("data-analyse-jahr") || event.target.hasAttribute("data-analyse-band")){
+      const jahr = event.target.hasAttribute("data-analyse-jahr");
+      if (jahr) ui.analyseJahr = Number(event.target.value); else ui.analyseBand = Number(event.target.value);
+      const bereich = qs(jahr ? "[data-analyse-prognose]" : "[data-analyse-budget]", view);
+      bereich.innerHTML = jahr ? analysePrognose(ui.analyse) : analyseBudget(ui.analyse);
+      qs(jahr ? "[data-analyse-jahr]" : "[data-analyse-band]", bereich).focus({ preventScroll:true });
+      return;
+    }
     if (event.target.hasAttribute("data-beleg-suchzustand")){
       ui.belegSuchZustand = event.target.value;
       qs("[data-beleg-suchergebnis]", view).innerHTML = belegSuchErgebnis();
