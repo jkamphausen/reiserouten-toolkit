@@ -181,18 +181,22 @@ test('priceLabel unterscheidet Belegpreise und Tarifregeln', () => {
  assert.equal(priceLabel({ status:'tarif' }, []).kind, 'Tarifregel');
 });
 
-test('Belege haben eigene Navigation und senden nur für den Tabellenimport Dateiinhalte', () => {
+test('Belege senden Dateien nur über den signierten Upload und zeigen gespeicherte Originale', () => {
  assert.match(html, /href="#\/belege"/);
  for (const act of ['belegDrop', 'belegOrdner', 'belegTabelle', 'belegVorlage', 'belegEdit',
-  'belegDelete', 'fareNew', 'fareSave', 'fareAccept', 'fareDelete']) {
+  'belegDelete', 'belegAnsehen', 'fareNew', 'fareSave', 'fareAccept', 'fareDelete']) {
   assert.ok(html.includes(`data-act="${act}"`), act);
  }
- for (const action of ['receipt_add', 'receipt_import', 'fare_put', 'receipts', 'receipt_stats']) {
+ for (const action of ['receipt_upload', 'receipt_add', 'receipt_file', 'receipt_import', 'fare_put', 'receipts', 'receipt_stats']) {
   assert.ok(html.includes(`run("${action}"`), action);
  }
  assert.match(html, /run\("receipt_add",\s*\{\s*sha256,\s*art,\s*run:\s*\w+\s*\}/);
- const runsOutsideImport = Array.from(html.matchAll(/\brun\((?!["']receipt_import["'])[^;]+/g), m => m[0]);
- assert.ok(runsOutsideImport.every(call => !/\b(?:file|blob|arrayBuffer|filename)\b/.test(call.split('\n')[0])));
+ const ablage = html.slice(html.indexOf('async function belegAblegen('), html.indexOf('async function importiereBelegtabelle('));
+ const upload = ablage.indexOf('HOST.upload(');
+ assert.ok(upload > ablage.indexOf('run("receipt_upload"') && upload < ablage.indexOf('run("receipt_add"'));
+ assert.match(html, /HOST\.file\(/);
+ assert.match(html, /run\("receipt_import",\s*\{\s*beleg:\s*id(?:,\s*run:\s*\w+)?\s*\}/);
+ assert.doesNotMatch(html, /ui\.belegFiles|Original in dieser Sitzung geladen/);
 });
 
 test('fareFromKi übernimmt feste Preisfelder ungeprüft und trennt die Buchungsnummer ab', () => {
@@ -217,7 +221,9 @@ test('fareFromKi übernimmt feste Preisfelder ungeprüft und trennt die Buchungs
 
 test('Originalbeleg geht erst nach ausdrücklicher Bestätigung an die feste KI-Aufgabe', () => {
  for (const act of ['belegKi', 'belegKiGo']) assert.ok(html.includes(`data-act="${act}"`), act);
- assert.match(html, /HOST\.ki\("reise\.beleg",\s*\{\s*beleg(?:\s*:\s*\w+)?\s*,\s*media(?:\s*:\s*\w+)?\s*,\s*data\s*\}/);
+ const senden = html.slice(html.indexOf('async function belegKiSenden('), html.indexOf('function belegEditDialog('));
+ assert.match(senden, /HOST\.ki\("reise\.beleg",\s*\{\s*beleg\s*\},\s*again\)/);
+ assert.doesNotMatch(senden, /btoa\(|Base64|arrayBuffer\(/);
  assert.match(html, /ungeschwärzt an/);
  assert.match(html, /Reisedatum fehlt/);
 });
@@ -265,4 +271,14 @@ test('Belegauswertung beugt Preise und Belege und zeigt Ausreißer in Euro je Pe
 test('Tabellen der Belegansicht ziehen Zellen und Köpfe mit gleichem Innenabstand ein', () => {
  assert.match(html, /<table class="list receipt-rows">/);
  assert.match(html, /table\.list th,\s*table\.list\.receipt-rows td\s*\{[^}]*padding:\s*8px/);
+});
+
+test('belegKiMoeglich prüft gespeicherten Medientyp und die Größenlimits für PDF und Bild', () => {
+ const moeglich = belegFunktion('belegKiMoeglich');
+ assert.equal(moeglich({ datei:null }), false);
+ for (const [media, bytes, expected] of [
+  ['application/pdf', 11534336, true], ['application/pdf', 11534337, false],
+  ['image/png', 7e6, true], ['image/jpeg', 7e6 + 1, false], ['image/webp', 1, true],
+  ['image/heic', 300, false], ['text/csv', 400, false], ['application/pdf', 0, false]
+ ]) assert.equal(moeglich({ datei:{ media, bytes } }), expected, media + ' ' + bytes);
 });

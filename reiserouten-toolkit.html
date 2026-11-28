@@ -554,6 +554,12 @@ function fareFromForm(values){
   if (!event) fare.ziel = ownTarget ? { name:text("zielName"), lat:num("zielLat"), lon:num("zielLon") } : null;
   return { fare, bookingNumber:text("bookingNumber") || null };
 }
+function belegKiMoeglich(beleg){
+  const datei = beleg?.datei;
+  if (!datei || !Number.isInteger(datei.bytes) || datei.bytes < 1) return false;
+  if (datei.media === "application/pdf") return datei.bytes <= 11 * 1024 * 1024;
+  return ["image/png", "image/jpeg", "image/webp"].includes(datei.media) && datei.bytes <= 7e6;
+}
 function fareFromKi(preis, beleg, waehrungBeleg){
   const felder = { ...preis.felder };
   const fehlt = { fundstelle:"nicht im Beleg – bitte prüfen", konfidenz:0 };
@@ -644,8 +650,8 @@ const ui = {
   view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false,
   progress: null, weekTools: null, weekToolsFor: null, history: null, historyFor: null, historyCounts: new Map(), importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(),
   kiAgain: null, kiInfo: null, mapAll: false, budgetTried: new Set(), budgetPending: new Set(),
-  belegFiles:new Map(), belegTab:"eingang", belege:null, belegStats:null, belegVisit:0, belegResult:null,
-  belegImport:null, belegProgress:null, belegAuswahl:null, belegGeprueft:false, belegConfirm:null, belegPreview:null, belegLoadFailed:false, belegStatsFailed:false,
+  belegTab:"eingang", belege:null, belegStats:null, belegVisit:0, belegResult:null,
+  belegImport:null, belegProgress:null, belegAuswahl:null, belegGeprueft:false, belegConfirm:null, belegPreview:null, belegDialogPreview:null, belegLoadFailed:false, belegStatsFailed:false,
   belegKiAgain:new Set(), belegKiResult:null
 };
 const registeredTools = () => ui.status?.providers ?? [];
@@ -718,7 +724,7 @@ function applyRoute(){
     ui.belegAuswahl = null;
     ui.belegConfirm = null;
     const dialog = qs("#dlg");
-    if (dialog.open && qs("[data-beleg-edit], [data-beleg-ki-confirm]", dialog)) closeDialog();
+    if (dialog.open && qs("[data-beleg-edit], [data-beleg-ki-confirm], [data-beleg-original-dialog]", dialog)) closeDialog();
   }
   ui.resolve = null;
   render();
@@ -1687,12 +1693,14 @@ function proposalHtml(text){
 
 /* ---------- Belege ---------- */
 const BELEG_ART = { pdf:"PDF", bild:"Bild", email:"E-Mail", excel:"Tabelle", sonstig:"Sonstiges" };
-const BELEG_TYP = { ticket:"Ticket", rechnung:"Rechnung", buchung:"Buchung", angebot:"Angebot", liste:"Liste", unbekannt:"Unbekannt" };
+const BELEG_TYP = { ticket:"Ticket", rechnung:"Rechnung", buchung:"Buchung", angebot:"Angebot", liste:"Liste", abrechnung:"Reisekostenabrechnung", unbekannt:"Unbekannt" };
 const BELEG_STATUS = { neu:"Neu", pruefen:"Zu prüfen", fertig:"Fertig", verworfen:"Verworfen" };
 const BELEG_MODE = { ...MODE, reisebus:"Reisebus", pkw:"Pkw", sonstig:"Sonstiges" };
 const BELEG_HERKUNFT = { hand:"Von Hand", tabelle:"Tabelle", ki:"KI" };
 const BELEG_KONFIDENZ_MIN = 0.8, BELEG_MIN_ANZAHL = 5;
-const BELEG_FILE_LIMIT = 200, BELEG_FILE_BYTES = 25e6, BELEG_TABLE_BYTES = 3e6;
+const BELEG_FILE_LIMIT = 200, BELEG_FILE_BYTES = 11 * 1024 * 1024;
+const BELEG_XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const BELEG_BILDER = ["image/png", "image/jpeg", "image/webp", "image/heic"];
 const belegById = id => ui.belege?.belege.find(beleg => beleg.id === id);
 const fareById = id => ui.belege?.preise.find(fare => fare.id === id);
 const belegAktiv = visit => ui.view === "belege" && ui.belegVisit === visit;
@@ -1713,9 +1721,22 @@ function belegTeiltabelle(title, headings, rows){
   </div></section>`;
 }
 function importBelegButton(beleg){
-  return canEdit() && beleg?.art === "excel" && ui.belegFiles.has(beleg.sha256)
+  return canEdit() && beleg?.art === "excel" && beleg.datei
     ? `<button class="btn small" data-act="belegTabelle" data-id="${esc(beleg.id)}">Als Tabelle einlesen</button>` : "";
 }
+function belegDateigroesse(bytes){
+  return bytes < 1024 * 1024 ? belegDezimal(Math.max(1, Math.round(bytes / 1024)), 0) + " KB"
+    : belegDezimal(bytes / (1024 * 1024), 1) + " MB";
+}
+
+function belegAblageErgebnis(result){
+  if (!result) return "";
+  return `<h2>Ergebnis der Ablage</h2>
+    <ul class="receipt-files">${result.rows.map((row, i) => `<li><strong>${esc(row.name)}</strong> ·
+      <span data-beleg-upload-row="${esc(i)}">${esc(row.message)}</span>${importBelegButton(belegById(row.beleg))}</li>`).join("")}</ul>
+    ${result.extra ? `<p class="src">${esc(result.extra)} weitere übersprungen. Pro Vorgang sind 200 Dateien möglich.</p>` : ""}`;
+}
+
 function belegEingang(){
   const result = ui.belegResult, tableImport = ui.belegImport;
   const recent = new Set(result?.rows.filter(row => row.beleg).map(row => row.beleg) ?? []);
@@ -1727,34 +1748,37 @@ function belegEingang(){
     preise.set(f.beleg, count);
   }
   const rows = (ui.belege?.belege ?? []).map(b => {
-    const count = preise.get(b.id), geladen = ui.belegFiles.has(b.sha256);
+    const count = preise.get(b.id);
     return `<tr><td><strong>${esc(b.bezeichnung)}</strong></td><td>${esc(BELEG_ART[b.art] ?? b.art)}</td>
       <td>${esc(BELEG_TYP[b.typ] ?? b.typ)}</td><td>${esc(BELEG_STATUS[b.status] ?? b.status)}</td>
       <td>${esc(count?.total ?? 0)} (${esc(count?.checked ?? 0)} geprüft)</td>
-      <td>${esc(stamp(b.eingang))}</td><td>${geladen ? "ja" : "nein"}${belegKiButton(b)}</td>
+      <td>${esc(stamp(b.eingang))}</td><td>
+        ${b.datei ? `<div class="row"><span class="src">${esc(belegDateigroesse(b.datei.bytes))}</span>
+          ${typeof HOST?.file === "function" ? `<button class="btn small" data-act="belegAnsehen" data-id="${esc(b.id)}">Ansehen</button>`
+            : '<span class="src">Abruf braucht die aktuelle Shell.</span>'}</div>` : "Datei fehlt – erneut ablegen"}
+        ${belegKiButton(b)}</td>
       ${canEdit() ? `<td><div class="row">
         <button class="btn small" data-act="belegEdit" data-id="${esc(b.id)}">Bearbeiten</button>
         <button class="btn small" data-act="fareNew" data-id="${esc(b.id)}">Preis erfassen</button>
         <button class="btn small danger" data-act="belegDelete" data-id="${esc(b.id)}">
-          ${ui.belegConfirm === b.id ? "Wirklich löschen?" : "Löschen"}</button>${recent.has(b.id) ? "" : importBelegButton(b)}
+          ${ui.belegConfirm === b.id ? "Beleg und Datei löschen?" : "Löschen"}</button>${recent.has(b.id) ? "" : importBelegButton(b)}
       </div></td>` : ""}</tr>`;
   }).join("");
-  const headings = ["Bezeichnung", "Art", "Dokumenttyp", "Status", "Preise", "Eingang", "Original in dieser Sitzung geladen"];
+  const headings = ["Bezeichnung", "Art", "Dokumenttyp", "Status", "Preise", "Eingang", "Original"];
   if (canEdit()) headings.push("Aktionen");
   return `<section class="panel stack">
-    <button class="btn receipt-drop" data-act="belegDrop" aria-describedby="beleg-privat">Dateien ablegen oder auswählen</button>
-    <p id="beleg-privat">Beim Ablegen bleiben die Dateien auf diesem Rechner. Gespeichert werden nur eine Prüfsumme und die Preisfelder.</p>
+    ${canEdit() && typeof HOST?.upload === "function" ? `<button class="btn receipt-drop" data-act="belegDrop"
+      aria-describedby="beleg-privat">Dateien ablegen oder auswählen</button>`
+      : `<p class="src">${canEdit() ? "Für die Belegablage ist die aktuelle Toolkits-Shell nötig." : "Zum Ablegen ist Schreibrecht nötig."}</p>`}
+    <p id="beleg-privat">Die Dateien werden im geschützten Speicher dieses Arbeitsbereichs abgelegt (nicht öffentlich).
+      Löschst du einen Beleg, wird auch die Datei gelöscht. Höchstens 11 MB je Datei.</p>
     <div class="row">
-      <button class="btn small" data-act="belegOrdner">Ordner wählen</button>
+      ${canEdit() && typeof HOST?.upload === "function" ? '<button class="btn small" data-act="belegOrdner">Ordner wählen</button>' : ""}
       <button class="back-link small" data-act="belegVorlage">Vorlage herunterladen</button>
     </div>
-    <p class="src">Tabellen werden erst beim Einlesen übertragen. Belege gehen erst nach deiner Bestätigung ungeschwärzt an das KI-Modell.</p>
     <p class="src">Ordner erneut wählen liest nur neue Dateien ein – schon bekannte erkennt die Prüfsumme.</p>
-    <div class="stack" aria-live="polite">
-      ${result ? `<h2>Ergebnis der Ablage</h2>
-        <ul class="receipt-files">${result.rows.map(row => `<li><strong>${esc(row.name)}</strong> · ${esc(row.message)}
-          ${importBelegButton(belegById(row.beleg))}</li>`).join("")}</ul>
-        ${result.extra ? `<p class="src">${esc(result.extra)} weitere übersprungen. Pro Vorgang sind 200 Dateien möglich.</p>` : ""}` : ""}
+    <div class="stack" aria-live="polite" aria-relevant="additions text">
+      <div class="stack" data-beleg-upload-results>${belegAblageErgebnis(result)}</div>
       ${tableImport ? `<h2>${esc(tableImport.created)} Preise angelegt</h2>
         ${tableImport.errors.length ? `<ul class="steps">${tableImport.errors.map(error =>
           `<li class="bad">Zeile ${esc(error.line)}: ${esc(error.message)}</li>`).join("")}</ul>` : ""}` : ""}
@@ -1922,43 +1946,87 @@ function viewBelege(){
     : '<section class="panel"><p class="src">Belege werden geladen …</p></section>'}`;
 }
 
+function releaseBelegPreview(preview){
+  if (preview?.url) URL.revokeObjectURL(preview.url);
+}
 function clearBelegPreview(){
-  if (ui.belegPreview?.url) URL.revokeObjectURL(ui.belegPreview.url);
+  releaseBelegPreview(ui.belegPreview);
   ui.belegPreview = null;
 }
+function clearBelegDialogPreview(){
+  releaseBelegPreview(ui.belegDialogPreview);
+  ui.belegDialogPreview = null;
+}
 
-async function showBelegPreview(){
-  clearBelegPreview();
-  const root = qs("[data-beleg-preview]");
-  if (!root) return;
-  const beleg = belegById(ui.belegAuswahl?.beleg), file = ui.belegFiles.get(beleg?.sha256);
-  if (!file){
-    root.textContent = "Original nicht geladen. Lege die Datei noch einmal im Eingang ab – sie wird wiedererkannt.";
+async function ladeBelegOriginal(beleg){
+  const target = await run("receipt_file", { beleg:beleg.id }, true);
+  return { blob:await HOST.file(target), media:target.media };
+}
+
+async function renderBelegOriginal(root, preview, aktiv, page = 1, imDialog = false){
+  root.textContent = "Original wird geladen …";
+  try {
+    const { blob, media } = await preview.original;
+    if (!aktiv()) return;
+    if (media === "application/pdf"){
+      preview.url ??= URL.createObjectURL(blob.slice(0, blob.size, "application/pdf"));
+      const target = `${preview.url}#page=${Number.isInteger(page) && page > 0 ? page : 1}`;
+      root.innerHTML = `<iframe src="${esc(target)}" title="Originalbeleg als PDF"></iframe>`;
+    } else if (BELEG_BILDER.includes(media)){
+      preview.url ??= URL.createObjectURL(blob.slice(0, blob.size, media));
+      root.innerHTML = `<img src="${esc(preview.url)}" alt="Originalbeleg als Bild">`;
+      qs("img", root).addEventListener("error", () => {
+        if (aktiv()) root.textContent = "Dieses Bildformat kann der Browser hier nicht anzeigen.";
+      }, { once:true });
+    } else if (media === "message/rfc822" || media === "text/csv"){
+      preview.text ??= blob.slice(0, 80_000).text();
+      const content = (await preview.text).slice(0, 20_000);
+      if (aktiv()) root.innerHTML = `<pre class="draft">${esc(content)}</pre>`;
+    } else {
+      root.innerHTML = `<p>Vorschau nicht möglich.</p>${imDialog && media === BELEG_XLSX
+        ? '<button class="btn small" data-act="belegDownload">Datei herunterladen</button>' : ""}`;
+    }
+  } catch {
+    if (aktiv()) root.textContent = "Das Original konnte nicht geladen werden.";
+  }
+}
+
+function showBelegPreview(){
+  const root = qs("[data-beleg-preview]"), beleg = belegById(ui.belegAuswahl?.beleg);
+  if (!root || !beleg?.datei || typeof HOST?.file !== "function"){
+    clearBelegPreview();
+    if (root) root.textContent = beleg?.datei ? "Für den Dateiabruf ist die aktuelle Toolkits-Shell nötig."
+      : "Datei fehlt – erneut ablegen.";
     return;
   }
-  const preview = { url:null };
-  ui.belegPreview = preview;
-  if (beleg.art === "pdf"){
-    const page = belegZahl(qs("[data-fare-form] [data-f=seite]")?.value);
-    preview.url = URL.createObjectURL(new Blob([file], { type:"application/pdf" }));
-    const target = `${preview.url}#page=${Number.isInteger(page) && page > 0 ? page : 1}`;
-    root.innerHTML = `<iframe src="${esc(target)}" title="Originalbeleg als PDF"></iframe>`;
-  } else if (beleg.art === "bild"){
-    preview.url = URL.createObjectURL(file);
-    root.innerHTML = `<img src="${esc(preview.url)}" alt="Originalbeleg als Bild">`;
-    qs("img", root).addEventListener("error", () => {
-      if (ui.belegPreview === preview) root.textContent = "Dieses Bildformat kann der Browser hier nicht anzeigen.";
-    }, { once:true });
-  } else if (beleg.art === "email"){
-    try {
-      const content = await file.slice(0, 80_000).text();
-      if (ui.belegPreview === preview) root.innerHTML = `<pre class="draft">${esc(content.slice(0, 20_000))}</pre>`;
-    } catch {
-      if (ui.belegPreview === preview) root.textContent = "Die E-Mail konnte nicht gelesen werden.";
-    }
-  } else {
-    root.textContent = "Original in dieser Sitzung geladen. Tabellen lassen sich im Eingang einlesen.";
+  if (ui.belegPreview?.id !== beleg.id){
+    clearBelegPreview();
+    ui.belegPreview = { id:beleg.id, original:ladeBelegOriginal(beleg), url:null, sequence:0 };
   }
+  const preview = ui.belegPreview, next = ++preview.sequence;
+  const page = belegZahl(qs("[data-fare-form] [data-f=seite]")?.value);
+  return renderBelegOriginal(root, preview, () => ui.belegPreview === preview && preview.sequence === next && root.isConnected, page);
+}
+
+function belegAnsehen(id){
+  const beleg = belegById(id);
+  if (!beleg?.datei || typeof HOST?.file !== "function") return;
+  clearBelegDialogPreview();
+  const preview = { original:ladeBelegOriginal(beleg), url:null };
+  ui.belegDialogPreview = preview;
+  dialog(`<div class="stack receipt-preview" data-beleg-original-dialog>
+    <h2>${esc(beleg.bezeichnung)}</h2><div class="stack" data-beleg-original></div>
+    <div class="row"><button class="btn" data-act="dlgClose">Schließen</button></div>
+  </div>`);
+  const root = qs("[data-beleg-original]"), dlg = qs("#dlg");
+  return renderBelegOriginal(root, preview, () => ui.belegDialogPreview === preview && root.isConnected && dlg.open, 1, true);
+}
+
+async function downloadBeleg(){
+  const preview = ui.belegDialogPreview;
+  if (!preview) return;
+  const { blob, media } = await preview.original;
+  if (ui.belegDialogPreview === preview && media === BELEG_XLSX) download(blob, "beleg.xlsx");
 }
 
 function belegFocus(root, act, id){
@@ -1970,7 +2038,6 @@ function redrawBelege({ action, id, form = false } = {}){
   const act = action ?? (root.contains(active) ? active.dataset?.act : null);
   const key = action ? id : active?.dataset?.id;
   const runFocus = focusedRunKey(root);
-  clearBelegPreview();
   root.innerHTML = viewBelege();
   const focus = (form ? qs("[data-fare-focus]", root) : belegFocus(root, act, key))
     ?? (action ? belegFocus(root, "belegTab", ui.belegTab) : null);
@@ -2040,58 +2107,81 @@ async function ladeBelegProtokoll(progress){
   catch (error){ toast(error.message || "Laufprotokoll konnte nicht geladen werden."); }
 }
 
+function belegUploadMedia(file, art){
+  const ext = /\.([^.]+)$/.exec(file.name)?.[1]?.toLowerCase();
+  if (art === "pdf") return "application/pdf";
+  if (art === "email") return "message/rfc822";
+  if (art === "excel") return ext === "xlsx" || (!ext && file.type === BELEG_XLSX) ? BELEG_XLSX : "text/csv";
+  const images = { png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg", webp:"image/webp", heic:"image/heic" };
+  if (ext && Object.hasOwn(images, ext)) return images[ext];
+  if (file.type === "image/heif") return "image/heic";
+  return BELEG_BILDER.includes(file.type) ? file.type : "application/octet-stream";
+}
+
+function zeigeUploadStatus(result, index, message){
+  result.rows[index].message = message;
+  if (ui.view !== "belege" || ui.belegResult !== result) return;
+  const status = qs(`[data-beleg-upload-row="${index}"]`);
+  if (status) status.textContent = message;
+}
+
 async function belegAblegen(files){
-  if (ui.view !== "belege" || ui.busy || !files.length) return;
-  const editor = canEdit();
-  const batch = files.slice(0, BELEG_FILE_LIMIT);
+  if (ui.view !== "belege" || ui.busy || !files.length || !canEdit() || typeof HOST?.upload !== "function") return;
+  const batch = files.slice(0, BELEG_FILE_LIMIT), limit = ui.belege?.limits?.bytes ?? BELEG_FILE_BYTES;
   await busy(async () => {
-    const runId = editor ? crypto.randomUUID() : null;
-    const result = { rows:[], extra:files.length - batch.length };
+    const runId = crypto.randomUUID();
+    const result = { rows:batch.map(file => ({ name:file.name, message:"wartet" })), extra:files.length - batch.length };
     ui.belegResult = result;
     ui.belegImport = null;
     ui.belegConfirm = null;
-    const progress = runId ? belegLauf(runId, "Protokoll der Ablage") : null;
+    const progress = belegLauf(runId, "Protokoll der Ablage");
     ui.belegProgress = progress;
-    for (const file of batch){
-      const row = { name:file.name, message:"" };
-      result.rows.push(row);
+    const display = qs("[data-beleg-upload-results]");
+    if (display) display.innerHTML = belegAblageErgebnis(result);
+    for (const [index, file] of batch.entries()){
+      const show = message => zeigeUploadStatus(result, index, message);
+      const art = belegArt(file.name, file.type);
+      if (art === "sonstig"){
+        show("übersprungen: Dateiformat nicht unterstützt");
+        continue;
+      }
+      if (file.size > limit){
+        show("übersprungen: größer als 11 MB");
+        continue;
+      }
       try {
-        const art = belegArt(file.name, file.type);
-        if (art === "sonstig") row.message = "übersprungen: Dateiformat nicht unterstützt";
-        else if (file.size > BELEG_FILE_BYTES) row.message = "übersprungen: größer als 25 MB";
-        else {
-          const sha256 = await sha256Hex(await file.arrayBuffer());
-          const assigned = editor ? await run("receipt_add", { sha256, art, run:runId }, true)
-            : { duplicate:true, beleg:ui.belege?.belege.find(b => b.sha256 === sha256) };
-          if (!assigned.beleg){
-            row.message = "übersprungen: Zum Anlegen eines neuen Belegs ist Schreibrecht nötig";
-            continue;
-          }
-          ui.belegFiles.set(sha256, file);
-          row.beleg = assigned.beleg.id;
-          row.message = assigned.duplicate ? `schon vorhanden (${assigned.beleg.bezeichnung})` : "neu angelegt";
+        show("Prüfsumme wird berechnet …");
+        const sha256 = await sha256Hex(await file.arrayBuffer());
+        const ticket = await run("receipt_upload", { sha256, art, bytes:file.size }, true);
+        if (ticket.duplicate){
+          result.rows[index].beleg = ticket.beleg.id;
+          show(`schon vorhanden (${ticket.beleg.bezeichnung})`);
+          continue;
         }
+        show("lädt hoch …");
+        await HOST.upload(ticket.upload, file, belegUploadMedia(file, art));
+        show("wird geprüft …");
+        const assigned = await run("receipt_add", { sha256, art, run:runId }, true);
+        result.rows[index].beleg = assigned.beleg.id;
+        show(assigned.duplicate ? `schon vorhanden (${assigned.beleg.bezeichnung})`
+          : assigned.attached ? "hochgeladen und nachgetragen" : "hochgeladen und angelegt");
       } catch (error){
-        row.message = `übersprungen: ${error.message || "Datei konnte nicht verarbeitet werden"}`;
+        show(`nicht angelegt: ${error.message || "Datei konnte nicht verarbeitet werden"}`);
       }
     }
-    if (progress) await ladeBelegProtokoll(progress);
+    await ladeBelegProtokoll(progress);
     await belegNeuLaden({ action:"belegDrop", id:undefined });
   });
 }
 
 async function importiereBelegtabelle(id){
   if (!canEdit() || ui.busy) return;
-  const beleg = belegById(id), file = ui.belegFiles.get(beleg?.sha256);
-  if (beleg?.art !== "excel" || !file) return toast("Lege die Tabelle zuerst im Eingang ab.");
-  if (file.size > BELEG_TABLE_BYTES) return toast("Die Tabelle darf höchstens 3 MB groß sein.");
+  const beleg = belegById(id);
+  if (beleg?.art !== "excel" || !beleg.datei) return toast("Zu diesem Beleg ist keine Tabelle gespeichert.");
   await busy(async () => {
     const runId = crypto.randomUUID(), progress = belegLauf(runId, "Protokoll des Tabellenimports");
     try {
-      const xlsx = /\.xlsx$/i.test(file.name) || file.type === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
-      const content = xlsx ? { xlsx:btoa(Array.from(new Uint8Array(await file.arrayBuffer()), c => String.fromCharCode(c)).join("")) }
-        : { csv:await file.text() };
-      ui.belegImport = await run("receipt_import", { beleg:id, ...content, run:runId }, true);
+      ui.belegImport = await run("receipt_import", { beleg:id, run:runId }, true);
     } catch (error){
       toast(error.message || "Tabelle konnte nicht eingelesen werden.");
     } finally {
@@ -2102,35 +2192,30 @@ async function importiereBelegtabelle(id){
   });
 }
 
-function belegKiMedientyp(file, art){
-  if (art === "pdf") return "application/pdf";
-  if (art !== "bild") return null;
-  const ext = /\.([^.]+)$/.exec(file.name)?.[1]?.toLowerCase();
-  const imageMedia = { png:"image/png", jpg:"image/jpeg", jpeg:"image/jpeg", webp:"image/webp" };
-  if (ext) return Object.hasOwn(imageMedia, ext) ? imageMedia[ext] : null;
-  return Object.values(imageMedia).includes(file.type) ? file.type : null;
-}
-
 function belegKiStatus(beleg){
-  const file = ui.belegFiles.get(beleg?.sha256);
-  if (!file) return {};
-  const media = belegKiMedientyp(file, beleg.art);
-  if (!media) return { grund:"KI liest nur PDF, PNG, JPEG und WebP." };
-  if (file.size > BELEG_TABLE_BYTES) return { grund:"Für KI darf der Beleg höchstens 3 MB groß sein." };
+  if (!beleg?.datei) return {};
+  const { media } = beleg.datei;
+  const pdf = media === "application/pdf";
+  if (!pdf && !["image/png", "image/jpeg", "image/webp"].includes(media)){
+    return { grund:"KI liest nur PDF, PNG, JPEG und WebP." };
+  }
+  if (!belegKiMoeglich(beleg)){
+    return { grund:pdf ? "Für KI darf ein PDF höchstens 11 MB groß sein." : "Für KI darf ein Bild höchstens 7 MB groß sein." };
+  }
   if (!canEdit()) return { grund:"Zum Senden an die KI ist Schreibrecht nötig." };
   const task = ui.kiInfo?.tasks?.find(t => t.id === "reise.beleg");
   if (typeof HOST?.ki !== "function" || !task) return { grund:"KI-Beleglesen ist in der Shell nicht verfügbar." };
   if (!ui.kiInfo.settings.enabled) return { grund:"KI ist in der Shell ausgeschaltet." };
   const { model, provider } = ui.kiInfo.settings;
-  return { file, media, model, provider, name:kiModelName(ui.kiInfo), maxCents:task.maxCents };
+  return { moeglich:true, model, provider, name:kiModelName(ui.kiInfo), maxCents:task.maxCents };
 }
 
 const belegKiCent = cents => Number(cents).toLocaleString("de-DE", { maximumFractionDigits:4 });
 function belegKiButton(beleg){
   const status = belegKiStatus(beleg);
-  if (!status.file && !status.grund) return "";
+  if (!status.moeglich && !status.grund) return "";
   return `<div class="stack" data-beleg-ki-action="${esc(beleg.id)}">
-    ${status.file ? `<button class="btn small" data-act="belegKi" data-id="${esc(beleg.id)}">
+    ${status.moeglich ? `<button class="btn small" data-act="belegKi" data-id="${esc(beleg.id)}">
       ${ui.belegKiAgain.has(beleg.id) ? "Erneut mit KI lesen (ungeschwärzt)" : "Mit KI lesen (ungeschwärzt)"}
     </button>` : `<p class="src">${esc(status.grund)}</p>`}
   </div>`;
@@ -2138,12 +2223,12 @@ function belegKiButton(beleg){
 
 function belegKiDialog(id){
   const status = belegKiStatus(belegById(id));
-  if (!status.file) return toast(status.grund || "Original nicht geladen.");
+  if (!status.moeglich) return toast(status.grund || "Zu diesem Beleg ist keine Datei gespeichert.");
   dialog(`<div class="stack" data-beleg-ki-confirm data-model="${esc(status.model)}"
     data-provider="${esc(status.provider)}" data-max-cents="${esc(status.maxCents)}">
     <h2>Beleg mit KI lesen</h2>
     <p>Die Datei wird ungeschwärzt an ${esc(status.name)} gesendet. Sie kann Namen und andere personenbezogene Daten enthalten.
-      Das Toolkit speichert die Datei nicht. Gespeichert werden nur die Preisfelder.</p>
+      Das Original liegt im geschützten Speicher. Aus der KI-Antwort werden nur die Preisfelder gespeichert.</p>
     <p>Kosten: höchstens ${esc(belegKiCent(status.maxCents))} ct.</p>
     ${ui.belegKiAgain.has(id) ? '<p class="note warn">Erneut senden kostet erneut.</p>' : ""}
     <div class="row">
@@ -2164,13 +2249,6 @@ function belegKiErgebnis(){
     ${result.errors.length ? `<ul class="steps">${result.errors.map(({ index, message }) =>
       `<li class="bad">Preis ${esc(index)}: ${esc(message)}</li>`).join("")}</ul>` : ""}
   </section>`;
-}
-
-async function belegBase64(file){
-  const bytes = new Uint8Array(await file.arrayBuffer());
-  const chunks = [];
-  for (let i = 0; i < bytes.length; i += 8192) chunks.push(String.fromCharCode(...bytes.subarray(i, i + 8192)));
-  return btoa(chunks.join(""));
 }
 
 async function uebernehmeBelegKi(beleg, { result, cents }){
@@ -2219,11 +2297,11 @@ async function belegKiSenden(button){
       // Einstellungen können sich ändern, während der Bestätigungsdialog offen ist.
       await loadKiInfo();
       if (!belegAktiv(visit) || !button.isConnected || !qs("#dlg").open) return;
-      const { file, media, model, provider, maxCents, grund } = belegKiStatus(belegById(beleg));
-      if (!file){
+      const { moeglich, model, provider, maxCents, grund } = belegKiStatus(belegById(beleg));
+      if (!moeglich){
         closeDialog();
         redrawBelegKiButtons();
-        return toast(grund || "Original nicht geladen.");
+        return toast(grund || "Zu diesem Beleg ist keine Datei gespeichert.");
       }
       if (model !== confirm.dataset.model || (provider ?? "") !== confirm.dataset.provider || String(maxCents) !== confirm.dataset.maxCents){
         belegKiDialog(beleg);
@@ -2231,8 +2309,7 @@ async function belegKiSenden(button){
       }
       closeDialog();
       const again = ui.belegKiAgain.delete(beleg);
-      const data = await belegBase64(file);
-      const result = await HOST.ki("reise.beleg", { beleg, media, data }, again);
+      const result = await HOST.ki("reise.beleg", { beleg }, again);
       ui.belegKiResult = await uebernehmeBelegKi(beleg, result);
       toast(ui.belegKiResult.summary, 9000);
       if (belegAktiv(visit)){
@@ -2361,11 +2438,8 @@ async function belegLoeschen(action, id){
   }
   await busy(async () => {
     ui.belegConfirm = null;
-    if (action === "belegDelete"){
-      const beleg = belegById(id);
-      await run("receipt_delete", { beleg:id });
-      if (beleg) ui.belegFiles.delete(beleg.sha256);
-    } else await run("fare_delete", { fare:id });
+    if (action === "belegDelete") await run("receipt_delete", { beleg:id });
+    else await run("fare_delete", { fare:id });
     await belegNeuLaden({ action:"belegTab", id:ui.belegTab }, () => { ui.belegAuswahl = null; });
   });
 }
@@ -2381,6 +2455,8 @@ function belegClick(button){
   if (ui.busy) return true;
   if (act === "belegTab") setBelegTab(id);
   if (act === "belegRetry") void loadBelegeOnOpen();
+  if (act === "belegAnsehen") void belegAnsehen(id);
+  if (act === "belegDownload") void downloadBeleg().catch(() => toast("Datei konnte nicht heruntergeladen werden."));
   if (act === "belegDrop") qs("#belegFiles").click();
   if (act === "belegOrdner") qs("#belegFolder").click();
   if (act === "belegVorlage") void busy(async () => {
@@ -2419,7 +2495,10 @@ function belegClick(button){
 }
 
 function bindBelege(){
-  const view = qs("#view");
+  const view = qs("#view"), dlg = qs("#dlg");
+  dlg.addEventListener("close", () => {
+    if (!dlg.open || !qs("[data-beleg-original-dialog]", dlg)) clearBelegDialogPreview();
+  });
   for (const id of ["#belegFiles", "#belegFolder"]){
     qs(id).addEventListener("change", event => {
       const files = Array.from(event.target.files);
@@ -2666,7 +2745,12 @@ async function init(){
   bindBelege();
   document.addEventListener("click", e => { onClick(e).catch(() => {}); });
   document.addEventListener("toggle", trackRunDetails, true);
-  addEventListener("pagehide", () => { stopPolling(ui.progress); clearBelegPreview(); });
+  addEventListener("pagehide", () => {
+    stopPolling(ui.progress);
+    clearBelegPreview();
+    if (ui.belegDialogPreview && qs("#dlg").open) closeDialog();
+    clearBelegDialogPreview();
+  });
   document.addEventListener("change", e => {
     const select = e.target;
     if (select.dataset?.act !== "toolEvent" || !isOwner() || ui.busy) return;
