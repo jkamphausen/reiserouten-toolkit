@@ -1,81 +1,337 @@
 /**
- * Datenquellen. Jede Quelle ist ein Modul mit gleicher Schnittstelle, eigenem Ausschalter
- * (config/quellen.json und Schalter in der Datenbank) und eigenem Abfragelimit.
- *
- * Regeln für alle Module:
- *  - Jede Antwort landet mit Zeitstempel im Zwischenspeicher, jede Abfrage im Protokoll.
- *  - Kein Umgehen von Bot-Schutz: Antwortet eine Quelle mit 403/429 oder einer Sperrseite,
- *    schaltet sich das Modul ab und meldet das. Wieder einschalten geht nur von Hand.
- *  - Ohne Netz (oder Quelle aus) gilt der Zwischenspeicher, auch wenn er abgelaufen ist;
- *    das wird am Ergebnis vermerkt.
- *
- * Stufe 2 und 3 fügen hier nur neue Einträge in MODULE hinzu.
+ * Werkzeuge und ihre gemeinsame Netzabfrage. Ein Modul erhält nur den eigenen Zugang.
+ * 429 und Serverfehler erlauben einen Wiederholungsversuch; 403, 451 und Sperrseiten
+ * blockieren sofort. Bot-Schutz wird nie umgangen.
  */
-import type { Env, Leg, Option, Price } from './modell.ts';
-import { EINST, estimate, hash, QUELLEN, REGELN, type Mode } from './rechnen.ts';
+import { Fail, type Env, type Leg, type Option, type LogState } from './modell.ts';
+import { DIRS, EINST, estimate, hash, haversine, isDate, isTime, MODES, QUELLEN, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
 
-type QCfg = { name: string; stufe: number; an: boolean; inoffiziell: boolean; modul: boolean; liefert: string; basis?: string; abstand_ms?: number; tageslimit?: number; nachweis?: string; buchungsfenster_tage?: number };
-export const Q = QUELLEN.quellen as Record<string, QCfg>;
+export interface QCfg {
+	name: string; kategorie: string; rechtsstatus: string; liefert: string; reihenfolge: number;
+	an: boolean; modul: boolean; lauf: boolean; nur_auf_klick: boolean; schluessel: string | null;
+	abstand_ms: number; tageslimit: number | null; monatslimit: number | null; cache_stunden: number;
+	kosten_cent_je_aufruf: number; monatsdeckel_cent: number | null;
+	basis?: string; basis_env?: string; nachweis?: string; bedingungen?: string; buchungsfenster_tage?: number;
+}
+export const Q: Record<string, QCfg> = QUELLEN.quellen;
 
-export class SourceError extends Error {}
-export interface Answer<T> { data: T; at: string; cached: boolean; stale: boolean; note: string | null }
+export interface Eingabe {
+	von: { lat: number; lon: number; name?: string; land?: string };
+	nach: { lat: number; lon: number; name?: string; land?: string };
+	datum: string; zeit?: string; richtung?: Dir; verkehrsmittel?: Mode;
+	personen?: { jugendliche: number; erwachsene: number }; zeitzone?: string;
+}
+export type Abschluss = 'ok' | 'leer' | 'fehler' | 'uebersprungen';
+export interface Ergebnis<T = unknown> {
+	status: Abschluss; daten: T | null; quelle: string; stand: string; kosten: number;
+	kurz: string; grund?: string; cache: boolean; veraltet: boolean;
+}
+export interface Lauf { run: string; event?: string; group?: string; job?: string; fresh?: boolean }
+interface ModulCtx {
+	get(url: string | URL, options?: { headers?: HeadersInit }): Promise<unknown>;
+	secret(): Promise<string | null>;
+	basis: string;
+	now(): Date;
+}
+interface ModulResult { daten: unknown; leer: boolean; kurz: string; kosten?: number }
+export interface Modul { beispiel: Eingabe; run(ctx: ModulCtx, eingabe: Eingabe): Promise<ModulResult> }
 
-/** Warum eine Quelle gerade nicht im Netz fragen darf (null = darf). */
-export async function offReason(env: Env, id: string): Promise<string | null> {
-	const c = Q[id];
-	if (!c) return `Quelle „${id}“ ist unbekannt.`;
-	if (!c.modul) return `${c.name}: Modul ist in Stufe 1 nicht vorhanden (Stufe ${c.stufe}${c.inoffiziell ? ', inoffiziell' : ''}).`;
-	const s = (await env.store.states())[id];
-	if (s?.blockedAt) return `${c.name} hat blockiert (${s.reason ?? 'ohne Angabe'}); das Modul ist abgeschaltet.`;
-	if (!(s ? s.enabled : c.an)) return `${c.name} ist ausgeschaltet.`;
-	if (env.offline) return 'Lauf ohne Netz.';
-	if (c.basis && !env.contact) return `${c.name}: Kontaktadresse für den User-Agent fehlt (REISE_CONTACT).`;
+const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+const coord = (value: unknown, min: number, max: number) => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+const count = (value: unknown, max: number) => coord(value, 0, max) && Number.isInteger(value);
+const place = (value: unknown) => record(value) && coord(value.lat, -90, 90) && coord(value.lon, -180, 180)
+	&& (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 120))
+	&& (value.land === undefined || (typeof value.land === 'string' && /^[A-Z]{2}$/.test(value.land)));
+
+export function eingabeError(value: unknown): string | null {
+	if (!record(value) || !place(value.von) || !place(value.nach)) return 'Start und Ziel brauchen gültige Koordinaten.';
+	if (!isDate(value.datum) || new Date(value.datum + 'T00:00:00Z').toISOString().slice(0, 10) !== value.datum) return 'Ungültiges Datum.';
+	if (value.zeit !== undefined && !isTime(value.zeit)) return 'Die Zeit muss HH:MM sein.';
+	if (value.richtung !== undefined && !DIRS.includes(value.richtung as Dir)) return 'Ungültige Richtung.';
+	if (value.verkehrsmittel !== undefined && !MODES.includes(value.verkehrsmittel as Mode)) return 'Ungültiges Verkehrsmittel.';
+	if (value.personen !== undefined && (!record(value.personen) || !count(value.personen.jugendliche, 60) || !count(value.personen.erwachsene, 20))) {
+		return 'Ungültige Personenzahlen.';
+	}
+	if (value.zeitzone !== undefined) {
+		if (typeof value.zeitzone !== 'string' || !value.zeitzone || value.zeitzone.length > 60) return 'Ungültige Zeitzone.';
+		try { new Intl.DateTimeFormat('de', { timeZone: value.zeitzone }); } catch { return 'Ungültige Zeitzone.'; }
+	}
 	return null;
 }
 
-/** Eine Abfrage bei einer Netz-Quelle: Zwischenspeicher, Limit, User-Agent, Sperr-Erkennung, Protokoll. */
-export async function ask<T>(env: Env, id: string, job: string, url: string, ttlMs: number, reduce: (raw: unknown) => T): Promise<Answer<T>> {
-	const c = Q[id], key = hash(url), t0 = env.now().getTime();
-	const log = (ok: boolean, message: string, status: number | null = null, cached = false) =>
-		env.store.log({ provider: id, job, request: url, status, ms: env.now().getTime() - t0, cached, ok, message: message.slice(0, 300) });
-	const hit = await env.store.cacheGet(id, key);
-	if (hit && t0 - Date.parse(hit.at) < ttlMs) {
-		await log(true, 'aus dem Zwischenspeicher', null, true);
-		return { data: hit.response as T, at: hit.at, cached: true, stale: false, note: null };
-	}
-	const fallback = async (why: string): Promise<Answer<T>> => {
-		if (!hit) { await log(false, why); throw new SourceError(why); }
-		await log(true, `${why} Abgelaufener Zwischenspeicher verwendet.`, null, true);
-		return { data: hit.response as T, at: hit.at, cached: true, stale: true, note: `${why} Stand aus dem Zwischenspeicher.` };
-	};
-	const off = await offReason(env, id);
-	if (off) return fallback(off);
-	const slot = await env.store.claim(id, c.abstand_ms ?? 1000, c.tageslimit ?? 100);
-	if (!slot.ok) return fallback(`${c.name}: Tageslimit von ${c.tageslimit} Abfragen erreicht.`);
-	if (slot.waitMs > 0) await env.sleep(slot.waitMs);
+const EXAMPLE: Eingabe = { von: { lat: 52.52, lon: 13.405, land: 'DE' }, nach: { lat: 53.55, lon: 9.99 }, datum: '2027-03-11' };
 
-	let r: Response;
-	try {
-		r = await env.fetch(url, {
-			headers: { 'User-Agent': `${QUELLEN.projekt.name}/${QUELLEN.projekt.version} (${env.contact})`, Accept: 'application/json' },
-			signal: AbortSignal.timeout(30000)
+const transitous: Modul = {
+	beispiel: EXAMPLE,
+	async run(ctx, input) {
+		const mode = input.verkehrsmittel ?? 'bahn';
+		if (mode === 'flug') return { daten: { verbindungen: [] }, leer: true, kurz: 'Transitous kennt keine Flüge' };
+		const time = zonedToUtc(input.datum, input.zeit ?? '12:00', input.zeitzone ?? EINST.zeitzone_ziel).toISOString();
+		const coords = (pos: Eingabe['von']) => `${pos.lat},${pos.lon}`;
+		const url = planUrl({ from: coords(input.von), to: coords(input.nach), time, arriveBy: input.richtung !== 'rueck', mode }, ctx.basis);
+		const verbindungen = reducePlan(await ctx.get(url));
+		return { daten: { verbindungen }, leer: !verbindungen.length, kurz: verbindungen.length ? `${verbindungen.length} Verbindungen` : 'keine Verbindung' };
+	}
+};
+const formel: Modul = {
+	beispiel: EXAMPLE,
+	async run(_ctx, input) {
+		const verkehrsmittel = input.verkehrsmittel ?? 'bahn';
+		const personen = input.personen ?? { jugendliche: 0, erwachsene: 1 };
+		const km = haversine(input.von, input.nach);
+		const price = estimate(verkehrsmittel, km, input.von.land ?? '', personen.jugendliche + personen.erwachsene);
+		return { daten: { proPerson: price.perPerson, gesamt: price.total, km, verkehrsmittel }, leer: false, kurz: 'Kilometerschätzung' };
+	}
+};
+export const MODULE: Record<string, Modul> = { transitous, formel };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function runId(value: unknown): string {
+	if (typeof value !== 'string' || !UUID.test(value)) throw new Fail('run muss eine gültige UUID sein.');
+	return value.toLowerCase();
+}
+
+export async function startRun(env: Env, run?: unknown): Promise<string> {
+	const id = run === undefined ? crypto.randomUUID() : runId(run);
+	await env.store.prune(EINST.protokoll_tage);
+	return id;
+}
+
+const utc = (env: Env) => env.now().toISOString();
+const limits = (c: QCfg, s: Awaited<ReturnType<Env['store']['states']>>[string] | undefined, now: string) => ({
+	minIntervalMs: c.abstand_ms, perDay: c.tageslimit, usedToday: s?.day === now.slice(0, 10) ? s.count : 0,
+	perMonth: c.monatslimit, usedMonth: s?.month?.slice(0, 7) === now.slice(0, 7) ? s?.monthCount ?? 0 : 0
+});
+const capMessage = (c: QCfg, cents: number) => {
+	const euro = (value: number) => (value / 100).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+	return `${c.name}: Monatsdeckel erreicht (${euro(cents)} von ${euro(c.monatsdeckel_cent!)}).`;
+};
+const limitMessage = (c: QCfg, month: boolean) => `${c.name}: ${month ? 'Monatslimit' : 'Tageslimit'} erreicht.`;
+
+export async function statusSnapshot(env: Env, event?: string) {
+	const [states, global, local, costs] = await Promise.all([
+		env.store.states(), env.store.switches(), event ? env.store.switches(event) : Promise.resolve<Record<string, boolean>>({}), env.store.monthCosts()
+	]);
+	return { states, global, local, costs };
+}
+
+export async function providerInfo(env: Env, id: string, event?: string, snapshot?: Awaited<ReturnType<typeof statusSnapshot>>) {
+	const c = Q[id], now = utc(env);
+	const { states, global, local, costs } = snapshot ?? await statusSnapshot(env, event);
+	const state = states[id], globalSwitch = global[id] ?? null, override = local[id] ?? null;
+	const enabled = override ?? globalSwitch ?? c.an;
+	const required = !!c.schluessel;
+	const secret = c.schluessel ? (await env.secret(c.schluessel)) || null : null;
+	const limit = limits(c, state, now), monthCents = costs[id] ?? 0;
+	let off: string | null = null;
+	if (c.nur_auf_klick) off = 'läuft nur auf Klick über die KI-Anbindung der Shell';
+	else if (!c.modul || (!MODULE[id] && c.lauf)) off = `${c.name}: noch kein Modul vorhanden.`;
+	else if (state?.blockedAt) off = `${c.name} hat blockiert (${state.reason ?? 'ohne Angabe'}); das Modul ist abgeschaltet.`;
+	else if (state?.pausedUntil && Date.parse(state.pausedUntil) > Date.parse(now)) {
+		const time = new Intl.DateTimeFormat('de-DE', { timeZone: EINST.zeitzone_ziel, hour: '2-digit', minute: '2-digit' });
+		off = `${c.name} bittet um Pause bis ${time.format(new Date(state.pausedUntil))}.`;
+	} else if (!enabled) {
+		const level = override !== null ? 'Projektwoche' : globalSwitch !== null ? 'Arbeitsbereich' : 'Voreinstellung';
+		off = `${c.name} ist ausgeschaltet (${level}).`;
+	} else if (required && !secret) off = `${c.name}: Schlüssel ${c.schluessel} ist nicht hinterlegt.`;
+	else if (c.basis && !env.contact) off = `${c.name}: Kontaktadresse für den User-Agent fehlt (REISE_CONTACT).`;
+	else if (limit.perDay !== null && limit.usedToday >= limit.perDay) off = limitMessage(c, false);
+	else if (limit.perMonth !== null && limit.usedMonth >= limit.perMonth) off = limitMessage(c, true);
+	else if (c.monatsdeckel_cent !== null && monthCents + c.kosten_cent_je_aufruf > c.monatsdeckel_cent) off = capMessage(c, monthCents);
+	return { state, switch: globalSwitch, override, enabled, limit, cost: {
+		perCallCents: c.kosten_cent_je_aufruf, monthCapCents: c.monatsdeckel_cent, monthCents
+	}, key: { required, set: !!secret }, off };
+}
+
+class ToolStop extends Error {
+	status: Abschluss;
+	fallback: boolean;
+	constructor(message: string, status: Abschluss = 'fehler', fallback = false) {
+		super(message);
+		this.status = status;
+		this.fallback = fallback;
+	}
+}
+
+const queues = new Map<string, Promise<unknown>>();
+function queued<T>(id: string, fn: () => Promise<T>): Promise<T> {
+	const next = (queues.get(id) ?? Promise.resolve()).catch(() => {}).then(fn);
+	queues.set(id, next);
+	return next.finally(() => { if (queues.get(id) === next) queues.delete(id); });
+}
+
+function normalized(input: Eingabe, id: string): Eingabe {
+	const pos = (p: Eingabe['von']) => ({ lat: Number(p.lat.toFixed(5)), lon: Number(p.lon.toFixed(5)) });
+	const mode = input.verkehrsmittel ?? 'bahn';
+	if (id === 'transitous') return {
+		von: pos(input.von), nach: pos(input.nach), datum: input.datum, verkehrsmittel: mode,
+		richtung: input.richtung ?? 'hin', zeit: input.zeit ?? '12:00', zeitzone: input.zeitzone ?? EINST.zeitzone_ziel
+	};
+	const land = input.von.land;
+	const party = input.personen;
+	return {
+		von: { ...pos(input.von), ...(land ? { land } : {}) }, nach: pos(input.nach), datum: input.datum, verkehrsmittel: mode,
+		personen: party ? { erwachsene: party.erwachsene, jugendliche: party.jugendliche } : { erwachsene: 1, jugendliche: 0 },
+		...(id !== 'formel' ? { richtung: input.richtung, zeit: input.zeit, zeitzone: input.zeitzone } : {})
+	};
+}
+
+function canonical(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(canonical);
+	if (!record(value)) return value;
+	return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+}
+
+function redact(value: unknown, key: string | null): unknown {
+	if (typeof value === 'string') return key ? value.split(key).join('[entfernt]') : value;
+	if (Array.isArray(value)) return value.map((item) => redact(item, key));
+	if (!record(value)) return value;
+	return Object.fromEntries(Object.entries(value).map(([name, item]) => [redact(name, key), redact(item, key)]));
+}
+
+const clipped = (value: unknown) => {
+	const json = JSON.stringify(value ?? null);
+	return new TextEncoder().encode(json).length > 32768 ? { gekuerzt: true, zeichen: json.length } : value ?? null;
+};
+const retryMs = (response: Response, now: number) => {
+	const value = response.headers.get('Retry-After');
+	if (value && /^\d+$/.test(value)) return Number(value) * 1000;
+	return value && Number.isFinite(Date.parse(value)) ? Math.max(0, Date.parse(value) - now) : 2000;
+};
+
+async function get(env: Env, id: string, basis: string, url: string | URL, options?: { headers?: HeadersInit }): Promise<unknown> {
+	const c = Q[id], target = new URL(url, basis);
+	if (target.protocol !== 'https:' || target.origin !== new URL(basis).origin || target.username || target.password) {
+		throw new ToolStop(`${c.name}: ungültige Werkzeugadresse.`);
+	}
+	const headers = new Headers(options?.headers);
+	headers.set('User-Agent', `${QUELLEN.projekt.name}/${QUELLEN.projekt.version} (${env.contact})`);
+	headers.set('Accept', 'application/json');
+	for (let attempt = 0; ; attempt++) {
+		let response: Response;
+		try { response = await env.fetch(target.href, { headers, redirect: 'manual', signal: AbortSignal.timeout(30000) }); }
+		catch (error) {
+			const cause = error instanceof Error && error.name === 'TimeoutError' ? 'Zeitüberschreitung' : 'kein Netz';
+			throw new ToolStop(`${c.name} nicht erreichbar (${cause}).`, 'fehler', true);
+		}
+		if (response.status === 403 || response.status === 451 || (response.ok && !response.headers.get('content-type')?.includes('json'))) {
+			const reason = response.ok ? 'Sperrseite statt Daten' : `HTTP ${response.status}`;
+			await response.body?.cancel();
+			await env.store.block(id, reason);
+			throw new ToolStop(`${c.name} hat die Abfrage abgewiesen (${reason}). Das Modul ist jetzt abgeschaltet.`);
+		}
+		if (response.status === 429 || response.status >= 500) {
+			const delay = retryMs(response, +env.now());
+			await response.body?.cancel();
+			if (attempt === 0 && delay <= EINST.wartezeit_max_s * 1000) {
+				await env.sleep(Math.max(delay, c.abstand_ms));
+				continue;
+			}
+			if (response.status === 429 || (attempt === 0 && delay > EINST.wartezeit_max_s * 1000)) {
+				const until = new Date(+env.now() + Math.min(365 * 86400000, Math.max(delay, EINST.pause_min * 60000))).toISOString();
+				await env.store.pause(id, until);
+				const info = await providerInfo(env, id);
+				throw new ToolStop(info.off ?? `${c.name} bittet um Pause.`, 'uebersprungen');
+			}
+			throw new ToolStop(`${c.name} meldet einen Fehler (HTTP ${response.status}).`, 'fehler', true);
+		}
+		if (!response.ok) {
+			await response.body?.cancel();
+			throw new ToolStop(`${c.name} meldet einen Fehler (HTTP ${response.status}).`);
+		}
+		try { return await response.json(); }
+		catch { throw new ToolStop(`${c.name}: Antwort nicht lesbar.`); }
+	}
+}
+
+async function execute(
+	env: Env, id: string, input: unknown, lauf: Lauf, invoke: ((ctx: ModulCtx) => Promise<ModulResult>) | undefined, network: boolean
+): Promise<Ergebnis> {
+	const c = Q[id], started = +env.now();
+	const keyValue = c.schluessel ? await env.secret(c.schluessel) : null;
+	const log = (state: LogState, summary: string, cached: boolean, costCents = 0, final?: Ergebnis) =>
+		env.store.log({
+			run: lauf.run, event: lauf.event ?? null, group: lauf.group ?? null, provider: id, job: String(redact(lauf.job ?? c.name, keyValue)).slice(0, 200),
+			state, ms: Math.max(0, +env.now() - started), costCents, summary: String(redact(summary, keyValue)).slice(0, 300), cached,
+			...(final ? { input: clipped(redact(input, keyValue)), output: clipped(final.daten) } : {})
 		});
-	} catch (e) {
-		return fallback(`${c.name} nicht erreichbar (${(e as Error).name === 'TimeoutError' ? 'Zeitüberschreitung' : 'kein Netz'}).`);
-	}
-	const type = r.headers.get('content-type') ?? '';
-	if (r.status === 403 || r.status === 429 || r.status === 451 || (r.ok && !type.includes('json'))) {
-		const reason = r.ok ? 'Sperrseite statt Daten' : `HTTP ${r.status}`;
-		await env.store.block(id, reason);
-		await r.body?.cancel();
-		return fallback(`${c.name} hat die Abfrage abgewiesen (${reason}). Das Modul ist jetzt abgeschaltet.`);
-	}
-	if (!r.ok) { await r.body?.cancel(); return fallback(`${c.name} meldet einen Fehler (HTTP ${r.status}).`); }
-	let data: T;
-	try { data = reduce(await r.json()); } catch { return fallback(`${c.name}: Antwort nicht lesbar.`); }
-	await env.store.cachePut(id, key, url, data);
-	await log(true, 'abgefragt', r.status);
-	return { data, at: env.now().toISOString(), cached: false, stale: false, note: null };
+	await log('gestartet', 'gestartet', false);
+	return queued(id, async () => {
+		let cost = 0, lease: string | undefined, result: Ergebnis = {
+			status: 'fehler', daten: null, quelle: c.name, stand: utc(env), kosten: 0, kurz: '', cache: false, veraltet: false
+		};
+		let hit: { response: unknown; at: string } | null = null;
+		const cached = async (reason?: string) => {
+			const saved = hit!.response as Omit<ModulResult, 'kosten'>;
+			await log('cache', 'aus dem Zwischenspeicher', true);
+			return { ...result, status: reason ? 'ok' as const : saved.leer ? 'leer' as const : 'ok' as const, daten: redact(saved.daten, keyValue),
+				stand: hit!.at, kurz: String(redact(saved.kurz, keyValue)), cache: true, kosten: 0, veraltet: !!reason, ...(reason ? { grund: reason } : {}) };
+		};
+		try {
+			const info = await providerInfo(env, id, lauf.event);
+			if (info.off) throw new ToolStop(info.off, 'uebersprungen');
+			if (!invoke) throw new ToolStop(`${c.name}: kein Einzelaufruf vorgesehen.`, 'uebersprungen');
+			const basis = network ? (c.basis_env && env.base(c.basis_env)) || c.basis || '' : '';
+			if (network && !/^https:\/\//i.test(basis)) throw new ToolStop(`${c.name}: Basis-URL muss HTTPS verwenden.`, 'uebersprungen');
+			const cacheKey = hash(id + '|' + basis + '|' + JSON.stringify(canonical(input)));
+			if (c.cache_stunden && !lauf.fresh) hit = await env.store.cacheGet(id, cacheKey);
+			if (hit && +env.now() - Date.parse(hit.at) < c.cache_stunden * 3600000) result = await cached();
+			else if (network && env.offline) {
+				if (!hit) throw new ToolStop('Lauf ohne Netz.', 'uebersprungen');
+				result = await cached('Lauf ohne Netz.');
+			} else {
+				if (network || c.tageslimit !== null || c.monatslimit !== null || c.kosten_cent_je_aufruf > 0) {
+					const billing = { perCallCents: c.kosten_cent_je_aufruf, capCents: c.monatsdeckel_cent };
+					let slot = await env.store.claim(id, c.abstand_ms, c.tageslimit, c.monatslimit, billing);
+					for (let i = 0; slot.reason === 'busy' && i < 60; i++) {
+						await env.sleep(slot.waitMs);
+						slot = await env.store.claim(id, c.abstand_ms, c.tageslimit, c.monatslimit, billing);
+					}
+					if (!slot.ok) {
+						const reason = slot.reason === 'busy' ? `${c.name}: Warteschlange ausgelastet.`
+							: slot.reason === 'cap' ? capMessage(c, (await env.store.monthCosts())[id] ?? 0) : limitMessage(c, slot.reason === 'month');
+						const off = slot.reason === 'off' ? (await providerInfo(env, id, lauf.event)).off : null;
+						throw new ToolStop(off ?? reason, 'uebersprungen');
+					}
+					lease = slot.lease;
+					if (slot.waitMs) await env.sleep(slot.waitMs);
+				}
+				cost = c.kosten_cent_je_aufruf;
+				const raw = await invoke({ get: (url, options) => get(env, id, basis, url, options), secret: async () => keyValue, basis, now: env.now });
+				const data = { daten: redact(raw.daten, keyValue), leer: raw.leer, kurz: String(redact(raw.kurz, keyValue)).slice(0, 300) };
+				if (typeof raw.kosten === 'number' && Number.isFinite(raw.kosten) && raw.kosten >= 0) cost = raw.kosten;
+				if (c.cache_stunden) await env.store.cachePut(id, cacheKey, '', data);
+				result = { ...result, status: data.leer ? 'leer' : 'ok', daten: data.daten, kurz: data.kurz, stand: utc(env), kosten: cost };
+			}
+		} catch (error) {
+			const reason = error instanceof ToolStop ? String(redact(error.message, keyValue)) : `${c.name}: Werkzeug fehlgeschlagen.`;
+			if (error instanceof ToolStop && error.fallback && hit) result = await cached(`${reason} Stand aus dem Zwischenspeicher.`);
+			else result = { ...result, status: error instanceof ToolStop ? error.status : 'fehler', kurz: reason, grund: reason, kosten: cost };
+		} finally {
+			try { await log(result.status, result.grund ?? result.kurz, result.cache, cost, result); }
+			finally { if (lease) await env.store.release?.(id, lease); }
+		}
+		return result;
+	});
+}
+
+export async function runTool(env: Env, id: string, input: Eingabe, lauf?: Lauf): Promise<Ergebnis> {
+	if (!Object.hasOwn(Q, id)) throw new Fail('Werkzeug unbekannt.');
+	const invalid = eingabeError(input);
+	if (invalid) throw new Fail(invalid);
+	const args = normalized(input, id), mod = MODULE[id];
+	const calculation = id === 'formel' ? { ...args, von: input.von, nach: input.nach } : args;
+	const run = lauf ?? { run: await startRun(env) };
+	const network = !!Q[id].basis && !(id === 'transitous' && args.verkehrsmittel === 'flug');
+	return execute(env, id, args, run, mod ? (ctx) => mod.run(ctx, calculation) : undefined, network);
+}
+
+export async function geocode(env: Env, text: string, type: 'STOP' | 'PLACE,ADDRESS', lauf?: Lauf): Promise<Ergebnis<Place[]>> {
+	const run = lauf ?? { run: await startRun(env) };
+	return await execute(env, 'transitous', { ort: text, art: type }, { ...run, job: 'Ortssuche' }, async (ctx) => {
+		const daten = reduceGeocode(await ctx.get(geocodeUrl(text, type, ctx.basis)));
+		return { daten, leer: !daten.length, kurz: daten.length ? `${daten.length} Ortsvorschläge` : 'kein Ort gefunden' };
+	}, true) as Ergebnis<Place[]>;
 }
 
 // =====================================================================
@@ -93,13 +349,13 @@ const LEG_KIND: Record<string, Leg['kind']> = {
 export interface Itinerary { dep: string; arr: string; minutes: number; transfers: number; legs: Leg[] }
 export interface PlanReq { from: string; to: string; time: string; arriveBy: boolean; mode: 'bahn' | 'fernbus' }
 
-export function planUrl(q: PlanReq): string {
+export function planUrl(q: PlanReq, basis = Q.transitous.basis): string {
 	const p = new URLSearchParams({
 		fromPlace: q.from, toPlace: q.to, time: q.time, arriveBy: String(q.arriveBy), transitModes: TRANSIT[q.mode],
 		searchWindow: String(EINST.suchfenster_stunden * 3600), minTransferTime: String(EINST.umstieg_min_min),
 		detailedLegs: 'false', withFares: 'false', language: 'de'
 	});
-	return `${Q.transitous.basis}/api/v6/plan?${p}`;
+	return `${basis}/api/v6/plan?${p}`;
 }
 /** Aus der Antwort bleibt, was das Toolkit braucht (keine Geometrien, keine Zwischenhalte). */
 export function reducePlan(raw: unknown): Itinerary[] {
@@ -118,8 +374,8 @@ export function reducePlan(raw: unknown): Itinerary[] {
 }
 
 export interface Place { type: string; name: string; id: string; lat: number; lon: number; country: string; area: string; modes: string[] }
-export function geocodeUrl(text: string, type: 'STOP' | 'PLACE,ADDRESS'): string {
-	return `${Q.transitous.basis}/api/v1/geocode?${new URLSearchParams({ text, type, language: 'de' })}`;
+function geocodeUrl(text: string, type: 'STOP' | 'PLACE,ADDRESS', basis?: string): string {
+	return `${basis}/api/v1/geocode?${new URLSearchParams({ text, type, language: 'de' })}`;
 }
 export function reduceGeocode(raw: unknown): Place[] {
 	if (!Array.isArray(raw)) throw new Error('Liste erwartet');
@@ -166,28 +422,4 @@ export function bookingLinks(o: Pick<Option, 'mode' | 'dir' | 'legs' | 'dep' | '
 	if (!airports) return [];
 	const q = `Flüge von ${airports.from} nach ${airports.to} am ${day} für ${persons} Erwachsene, nur Hinflug`;
 	return [{ label: 'Google Flights', url: `https://www.google.com/travel/flights?${new URLSearchParams({ q, hl: 'de', curr: 'EUR' })}` }];
-}
-
-// =====================================================================
-// Preise
-// =====================================================================
-/** F12: Schätzung, immer vorhanden. */
-export function estimatePrice(mode: Mode, km: number, country: string, persons: number, at: string, link?: string): Price {
-	const e = estimate(mode, km, country, persons);
-	return { total: e.total, perPerson: e.perPerson, currency: 'EUR', source: REGELN.quelle, at, status: 'schaetzung', ...(link ? { link } : {}) };
-}
-
-/**
- * Preis einer Option bei einer Quelle (Werkzeug fetch_prices). In Stufe 1 liefert nur die eigene
- * Berechnung Beträge; jede andere Quelle ergibt einen Eintrag ohne Betrag mit lesbarem Grund.
- */
-export async function sourcePrice(env: Env, id: string, o: Option, today: string): Promise<Price> {
-	const c = Q[id], at = env.now().toISOString(), link = o.links[0]?.url;
-	const none = (status: 'nicht_veroeffentlicht' | 'nicht_verfuegbar', note: string): Price =>
-		({ total: null, perPerson: null, currency: 'EUR', source: c?.name ?? id, at, status, note, ...(link ? { link } : {}) });
-	const off = await offReason(env, id);
-	if (off) return none('nicht_verfuegbar', off);
-	const days = Math.round((Date.parse(o.requestedDate) - Date.parse(today)) / 86400000);
-	if (c.buchungsfenster_tage && days > c.buchungsfenster_tage) return none('nicht_veroeffentlicht', `Reisetag liegt ${days} Tage voraus, ${c.name} verkauft etwa ${c.buchungsfenster_tage} Tage im Voraus.`);
-	return none('nicht_verfuegbar', `${c.name} liefert keine Preise.`);
 }

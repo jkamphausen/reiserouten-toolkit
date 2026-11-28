@@ -4,7 +4,7 @@
  *
  * Keine personenbezogenen Daten: Es gibt kein Feld für Namen von Personen.
  */
-import { DIRS, isDate, isTime, MODES, STATUS, type Budget, type Dir, type Mode, type Status } from './rechnen.ts';
+import { DIRS, isDate, isTime, MODES, STATUS, type Budget, type Dir, type Mode, type Status, QUELLEN } from './rechnen.ts';
 
 export type Kind = 'event' | 'school' | 'group' | 'option';
 export const KINDS: Kind[] = ['event', 'school', 'group', 'option'];
@@ -24,7 +24,7 @@ export interface Group {
 	budget: Budget | null; substitute: Partial<Record<Dir, string>>; notes: Partial<Record<string, string>>;
 }
 /** Kein Preis ohne Quelle, Abfragezeit und Status. */
-export interface Price { total: number | null; perPerson: number | null; currency: 'EUR'; source: string; at: string; status: Status; link?: string; note?: string }
+export interface Price { total: number | null; perPerson: number | null; currency: 'EUR'; source: string; at: string; status: Status; tool?: string; link?: string; note?: string }
 export interface Leg { kind: 'bahn' | 'fernbus' | 'nahverkehr' | 'flug' | 'zubringer'; line: string; agency: string; from: string; to: string; dep: string | null; arr: string | null; fromTz?: string; toTz?: string; fromStop?: string; toStop?: string; minutes?: number }
 export interface Option {
 	id: string; group: string; event: string; school: string; dir: Dir; mode: Mode;
@@ -60,6 +60,7 @@ export function priceError(p: unknown): string | null {
 	const empty = x.status === 'nicht_veroeffentlicht' || x.status === 'nicht_verfuegbar';
 	if (empty ? x.total !== null || x.perPerson !== null : !num(x.total, 0, 1e6) || !num(x.perPerson, 0, 1e6)) return empty ? 'Dieser Status trägt keinen Betrag' : 'Preis braucht Betrag gesamt und pro Person';
 	if (x.currency !== 'EUR') return 'Nur EUR';
+	if (x.tool !== undefined && (typeof x.tool !== 'string' || !Object.hasOwn(QUELLEN.quellen, x.tool))) return 'Preiswerkzeug ungültig';
 	if (x.link != null && !url(x.link)) return 'Buchungslink ungültig';
 	if (x.note != null && !str(x.note, 500)) return 'Hinweis zu lang';
 	return null;
@@ -117,8 +118,17 @@ export function bestPrice(o: Option): Price | null {
 }
 
 // ---------- Speicher und Umgebung (in der Function: Supabase; in Tests: im Speicher) ----------
-export interface ProviderState { enabled: boolean; blockedAt: string | null; reason: string | null; day: string | null; count: number; lastAt: string | null; lastError: string | null }
-export interface LogEntry { provider: string; job: string; request: string; status: number | null; ms: number; cached: boolean; ok: boolean; message: string }
+export interface ProviderState { month?: string | null; monthCount?: number; pausedUntil?: string | null; blockedAt: string | null; reason: string | null; day: string | null; count: number; lastAt: string | null; lastError: string | null }
+export type LogState = 'gestartet' | 'cache' | 'ok' | 'leer' | 'fehler' | 'uebersprungen';
+export interface LogEntry {
+	run: string; event: string | null; group: string | null; provider: string; job: string; state: LogState;
+	ms: number; costCents: number; summary: string; cached: boolean; input?: unknown; output?: unknown;
+}
+export interface LogEvent extends Omit<LogEntry, 'input' | 'output'> { id: number; at: string }
+export interface RunSummary {
+	run: string; startedAt: string; endedAt: string | null; events: number; errors: number; skipped: number; costCents: number;
+}
+export interface Claim { ok: boolean; waitMs: number; reason?: 'day' | 'month' | 'busy' | 'cap' | 'off'; lease?: string }
 export interface Store {
 	list<T extends AnyDoc>(kind: Kind): Promise<T[]>;
 	put(kind: Kind, doc: AnyDoc): Promise<void>;
@@ -126,12 +136,21 @@ export interface Store {
 	cacheGet(provider: string, key: string): Promise<{ response: unknown; at: string } | null>;
 	cachePut(provider: string, key: string, request: string, response: unknown): Promise<void>;
 	/** Platz im Abfragelimit reservieren: wie lange warten, oder Tageslimit erreicht */
-	claim(provider: string, intervalMs: number, dayLimit: number): Promise<{ ok: boolean; waitMs: number; count: number }>;
+	claim(provider: string, intervalMs: number, dayLimit: number | null, monthLimit: number | null,
+		cost?: { perCallCents: number; capCents: number | null }): Promise<Claim>;
+	release?(provider: string, lease: string): Promise<void>;
 	block(provider: string, reason: string): Promise<void>;
-	setProvider(provider: string, enabled: boolean): Promise<void>;
+	pause(provider: string, until: string): Promise<void>;
+	setProvider(provider: string, enabled: boolean | null, event?: string): Promise<void>;
+	switches(event?: string): Promise<Record<string, boolean>>;
 	states(): Promise<Record<string, ProviderState>>;
+	monthCosts(): Promise<Record<string, number>>;
 	log(e: LogEntry): Promise<void>;
 	logs(limit: number): Promise<unknown[]>;
+	prune(days: number): Promise<void>;
+	runLog(run: string, after: number): Promise<LogEvent[]>;
+	logDetail(id: number): Promise<{ input: unknown; output: unknown } | null>;
+	runs(event: string, limit: number): Promise<RunSummary[]>;
 }
 export interface Env {
 	store: Store;
@@ -142,6 +161,8 @@ export interface Env {
 	contact: string | null;
 	/** true = nichts im Netz anfragen, nur Zwischenspeicher */
 	offline?: boolean;
+	secret(name: string): string | null | Promise<string | null>;
+	base(name: string): string | null;
 }
 export class Fail extends Error {
 	status: number;

@@ -52,7 +52,7 @@ npm run start
 ```
 
 Ohne `REISE_CONTACT` bleibt das Transitous-Modul aus: Budget, Schätzungen, Handpreise, Vergleich und Export
-gehen, Verbindungen und Ortssuche nicht. Die Oberfläche zeigt den Grund unter „Quellen“.
+gehen, Verbindungen und Ortssuche nicht. Die Oberfläche zeigt den Grund unter „Werkzeuge“.
 
 Nach Änderungen an der Function genügt `npm run sync`; lädt die lokale Edge Runtime den neuen Stand nicht
 von selbst, hilft `docker restart supabase_edge_runtime_unified-toolkits`.
@@ -128,30 +128,31 @@ der Gruppe. `run_event` meldet den Fortschritt je Gruppe und lässt sich mit `af
 
 ## Datenquellen
 
-| Quelle | Stufe | Liefert | Stand |
-| --- | --- | --- | --- |
-| Transitous (MOTIS, `/api/v6/plan`, `/api/v1/geocode`) | 1 | Bahn- und Fernbusverbindungen, Ortssuche | an, sobald `REISE_CONTACT` gesetzt ist |
-| Eigene Berechnung | 1 | Luftlinie, Budget, Preisschätzung, Flug-Abschätzung | an |
-| Buchungslinks | 1 | Sprung in die Suche von bahn.de, Flix, Google Flights | an |
-| Handeingabe | 1 | Preise von Hand | an |
-| RegioJet, SNCF Open Data, Google Flights über SerpApi, Flix-Websuche | 2 | – | nur vorbereitet, aus |
-| DB-Einzelpreise (db-vendo-client), MÁV, ÖBB | 3 | – | nur vorbereitet, aus, inoffiziell |
+Das Register steht in `supabase/functions/_shared/reise/config/quellen.json`. Es enthält Kategorie,
+Rechtsstatus, Schalter und Limits. Transitous liefert Fahrpläne und Ortsvorschläge, `formel` berechnet
+Schätzpreise. `links` und `manuell` sind Helfer. Weitere Werkzeuge sind vorbereitet. Inoffizielle
+Werkzeuge sind ab Werk aus. Die KI-Recherche wird separat in der Shell aufgerufen.
 
-**Transitous:** User-Agent `reiserouten-toolkit/<Version> (<Kontakt>)`, höchstens eine Anfrage je 1,1 s,
-höchstens 400 Anfragen am Tag (Grenze von Transitous für Routenanfragen: 720), Hinweis auf
-[transitous.org/sources](https://transitous.org/sources/) und OpenStreetMap in der Oberfläche. Transitous
-verlangt quelloffenen, nicht kommerziellen Einsatz – deshalb liegt dieses Toolkit in einem eigenen,
-veröffentlichbaren Repository. Transitous liefert keine Preise.
+## Werkzeuge einzeln aufrufen
 
-**Zwischenspeicher:** Jede Antwort wird mit Zeitstempel abgelegt (gekürzt um Geometrien und Zwischenhalte).
-Verbindungen gelten 7 Tage, Preise 24 Stunden (`config/quellen.json`). Ohne Netz oder bei abgeschalteter
-Quelle gilt der gespeicherte Stand, auch abgelaufen; das steht dann an der Option. Gleiche Eingaben und
-gleicher Zwischenspeicher ergeben dieselbe Vergleichsliste.
+Der im Konzept genannte Aufruf `POST /tools/{id}/run` entspricht in diesem Stack der Aktion
+`provider_run` der Edge Function `reise` und dem gleichnamigen MCP-Werkzeug. Ohne `input` verwendet
+die Aktion das Beispiel des Werkzeugs. Mit `fresh: true` wird der Cache beim Lesen übersprungen.
+Ein Arbeitsbereich kann Werkzeuge global schalten und den Schalter je Projektwoche überschreiben.
 
-**Protokoll:** Jede Anbieterabfrage steht mit Zeit, Quelle, Auftrag und Ergebnis oder Fehler unter „Quellen“.
+Für die Live-Anzeige ist `run_log` zur sekündlichen Abfrage vorgesehen. Eine vorab erzeugte
+UUID als `run` erlaubt das Abfragen während des ersten Abschnitts. Fortsetzungen senden dieselbe
+UUID und `after`. `log_detail` liefert Ein- und Ausgabe eines Ereignisses.
 
-Neue Quellen (Stufe 2 und 3) bekommen einen Eintrag in `config/quellen.json` und ihr Modul in `quellen.ts`.
-Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
+Das CLI nutzt dieselbe Anmeldung wie MCP (`mcp/.env`) und dieselbe Edge Function:
+
+```sh
+npm run toolkit -- tool list
+npm run toolkit -- tool run transitous --von 52.52,13.405 --nach 53.55,9.99 --datum 2027-03-11 \
+  --zeit 18:00 --richtung hin --verkehrsmittel bahn --personen 6,2 --woche ev-beispiel --frisch
+```
+
+Der Einzelaufruf gibt das Ergebnis als JSON aus, gefolgt von je einer JSON-Zeile pro Ereignis.
 
 ## Regeln
 

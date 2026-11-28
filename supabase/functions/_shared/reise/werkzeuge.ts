@@ -5,10 +5,13 @@
  * Keine KI: Auswahl, Sortierung, Schätzung und Texte folgen den Regeln in config/*.json.
  */
 import { bestPrice, Fail, validate, type AnyDoc, type Env, type Event, type Group, type Kind, type Leg, type Option, type Price, type School, type Station } from './modell.ts';
-import { ask, bookingLinks, estimatePrice, geocodeUrl, isRailStop, offReason, planUrl, Q, reduceGeocode, reducePlan, sourcePrice, SourceError, type Itinerary } from './quellen.ts';
+import {
+	bookingLinks, geocode, isRailStop, MODULE, providerInfo, Q, runId, runTool, startRun, statusSnapshot,
+	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf
+} from './quellen.ts';
 import {
 	addDays, airport, airportsNear, budget, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, hash, haversine,
-	isDate, isTime, localDay, MODES, slug, travelDates, violations, zonedToUtc, type Airport, type Dir, type Mode, type Pos
+	isDate, isTime, localDay, MODES, REGELN, slug, travelDates, violations, zonedToUtc, type Airport, type Dir, type Mode, type Pos
 } from './rechnen.ts';
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
 import { compare, exportTable, fmtDate, MODE_NAME, proposal } from './vergleich.ts';
@@ -56,17 +59,22 @@ async function open(env: Env) {
 type Db = Awaited<ReturnType<typeof open>>;
 const today = (env: Env) => env.now().toISOString().slice(0, 10);
 const DIR_NAME: Record<Dir, string> = { hin: 'hin', rueck: 'rück' };
+function positiveId(value: unknown, field: string, min: number, max = Number.MAX_SAFE_INTEGER): number {
+	const n = N(value, field, min, max);
+	if (!Number.isSafeInteger(n)) throw new Fail(`${field} muss ganzzahlig sein.`);
+	return n;
+}
 const persons = (g: Group) => g.students + g.adults;
 
 // ---------- Budget (F2–F5) ----------
 const BUDGET_LOOKUP_MS = 30_000;
-async function budgetFor(db: Db, env: Env, g: Group, lookupUntil?: number): Promise<{ group: string; ok: boolean; message: string }> {
+async function budgetFor(db: Db, env: Env, g: Group, lookupUntil?: number, lauf?: Lauf): Promise<{ group: string; ok: boolean; message: string }> {
 	const s = await db.get<School>('school', g.school, 'Schule'), e = await db.get<Event>('event', g.event, 'Projektwoche');
 	if (s.lat == null || s.lon == null) {
 		if (lookupUntil !== undefined && env.now().getTime() >= lookupUntil) {
 			return { group: g.id, ok: false, message: `${s.name}: Ort noch nicht zugeordnet – bitte „Budget berechnen“ erneut ausführen.` };
 		}
-		const place = await autoPlace(db, env, s, lookupUntil);
+		const place = await autoPlace(db, env, s, lookupUntil, lauf && { ...lauf, event: e.id, group: g.id });
 		if (!place.ok) return { group: g.id, ...place };
 	}
 	const b = budget(haversine({ lat: s.lat!, lon: s.lon! }, e), persons(g), e.programYear, env.now().toISOString());
@@ -84,7 +92,7 @@ const flightAirports = (pos: Pos, saved: string[]) => saved.length
 	? [...new Set(saved)].map(airport).filter((a): a is Airport => a !== null && haversine(pos, a) <= EINST.flug_umkreis_km)
 	: nearby(pos);
 
-async function lookup(env: Env, text: string, country: string, sch: School | null, until?: number) {
+async function lookup(env: Env, text: string, country: string, sch: School | null, until?: number, lauf?: Lauf) {
 	const remaining = () => until === undefined ? Infinity : Math.max(0, until - env.now().getTime());
 	// Das Zeitfenster gilt auch nach der Wartezeit für das Abfragelimit.
 	const sourceEnv: Env = until === undefined ? env : {
@@ -97,15 +105,16 @@ async function lookup(env: Env, text: string, country: string, sch: School | nul
 			return env.fetch(url, { ...init, signal: init?.signal ? AbortSignal.any([timeout, init.signal]) : timeout });
 		}
 	};
-	const notes: string[] = [], ttl = EINST.verbindungen_gueltig_tage * 86400000;
+	const notes: string[] = [];
+	let state: Abschluss = 'leer';
 	const q = async (type: 'STOP' | 'PLACE,ADDRESS') => {
 		if (!remaining()) return [];
-		try {
-			const r = await ask(sourceEnv, 'transitous', `Ort ${text} (${type})`, geocodeUrl(text, type), ttl, reduceGeocode);
-			if (r.note) notes.push(r.note);
-			const inCountry = r.data.filter((x) => !country || x.country === country);
-			return inCountry.length ? inCountry : r.data;
-		} catch (err) { if (!(err instanceof SourceError)) throw err; notes.push(err.message); return []; }
+		const r = await geocode(sourceEnv, text, type, lauf);
+		if (r.grund && !notes.includes(r.grund)) notes.push(r.grund);
+		if (r.status !== 'leer') state = r.status;
+		const data = r.daten ?? [];
+		const inCountry = data.filter((x) => !country || x.country === country);
+		return inCountry.length ? inCountry : data;
 	};
 	const stops = await q('STOP'), places = await q('PLACE,ADDRESS');
 	const rail = stops.filter(isRailStop), stations = (rail.length ? rail : stops).slice(0, 6).map((x) => ({ name: x.name, id: x.id, lat: x.lat, lon: x.lon, area: x.area, country: x.country }));
@@ -117,31 +126,61 @@ async function lookup(env: Env, text: string, country: string, sch: School | nul
 	const at = coordinates[0];
 	return {
 		query: { text, country }, coordinates, stations, airports: at ? nearby(at).map((a) => ({ iata: a.iata, name: a.name, km: a.km })) : [],
-		notes, source: Q.transitous.nachweis, at: env.now().toISOString(), confirmed: sch?.confirmed ?? null
+		notes, state: state as Abschluss, source: Q.transitous.nachweis, at: env.now().toISOString(), confirmed: sch?.confirmed ?? null
 	};
 }
 /** Erster Treffer im angegebenen Land. Die Schule bleibt unbestätigt, damit die Oberfläche „Ort bestätigen“ zeigt. */
-async function autoPlace(db: Db, env: Env, s: School, until?: number): Promise<{ ok: boolean; message: string }> {
-	const r = await lookup(env, s.place, s.country, null, until), c = r.coordinates.find((x) => x.country === s.country);
-	if (!c) return { ok: false, message: `${s.name}: „${s.place}“ (${s.country}) nicht gefunden${r.notes.length ? ' – ' + r.notes[0] : ''}. Bitte den Ort von Hand zuordnen.` };
+async function autoPlace(db: Db, env: Env, s: School, until?: number, lauf?: Lauf): Promise<{ ok: boolean; message: string; state: Abschluss }> {
+	const r = await lookup(env, s.place, s.country, null, until, lauf), c = r.coordinates.find((x) => x.country === s.country);
+	if (!c) return { ok: false, state: r.state === 'ok' ? 'leer' : r.state, message: `${s.name}: „${s.place}“ (${s.country}) nicht gefunden${r.notes.length ? ' – ' + r.notes[0] : ''}. Bitte den Ort von Hand zuordnen.` };
 	const st = r.stations.find((x) => x.country === s.country && haversine(x, c) < 30);
 	s.lat = c.lat; s.lon = c.lon; s.station = st ? { name: st.name, id: st.id, lat: st.lat, lon: st.lon } : null;
 	s.airports = airportCodes(c);
 	await db.save('school', s);
-	return { ok: true, message: `${s.name}: automatisch zugeordnet – ${c.name}${st ? ', ' + st.name : ''}. Bitte prüfen.` };
+	return { ok: true, state: 'ok', message: `${s.name}: automatisch zugeordnet – ${c.name}${st ? ', ' + st.name : ''}. Bitte prüfen.` };
+}
+
+function toolInput(s: School, e: Event, g: Group, dir: Dir, mode: Mode, date: string, stations = false): Eingabe {
+	const school = stations && s.station ? s.station : { lat: s.lat!, lon: s.lon! };
+	const target = stations && e.station ? e.station : e;
+	return {
+		von: dir === 'hin' ? { lat: school.lat, lon: school.lon, land: s.country } : { lat: target.lat, lon: target.lon },
+		nach: dir === 'hin' ? { lat: target.lat, lon: target.lon } : { lat: school.lat, lon: school.lon, land: s.country },
+		datum: date, zeit: dir === 'hin' ? e.latestArrival : e.earliestDeparture, zeitzone: e.tz, richtung: dir,
+		verkehrsmittel: mode, personen: { jugendliche: g.students, erwachsene: g.adults }
+	};
+}
+
+function formulaPrice(result: Ergebnis, link?: string): Price | null {
+	if (result.status !== 'ok' || !result.daten) return null;
+	const data = result.daten as { gesamt: number; proPerson: number };
+	return { total: data.gesamt, perPerson: data.proPerson, currency: 'EUR', source: REGELN.quelle, at: result.stand,
+		status: 'schaetzung', tool: 'formel', ...(link ? { link } : {}) };
+}
+
+function saveEstimate(o: Option, price: Price, keepTime: boolean) {
+	const prev = o.prices.find((p) => p.status === 'schaetzung');
+	if (keepTime && prev?.total === price.total) price.at = prev.at;
+	o.prices = [price, ...o.prices.filter((p) => p.status !== 'schaetzung')];
 }
 
 // ---------- Verbindungen (F6–F8), Flug-Abschätzung, Schätzpreis (F12), Links, Gruppenhinweis (F15) ----------
-async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise<{ dir: Dir; mode: Mode; ok: boolean; options: number; message: string }> {
+async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode, lauf: Lauf) {
 	const s = await db.get<School>('school', g.school, 'Schule'), e = await db.get<Event>('event', g.event, 'Projektwoche');
 	const noteKey = `${dir}.${mode}`, n = persons(g), now = env.now().toISOString();
-	const done = async (ok: boolean, options: number, message: string, note: string | null) => {
+	const provider = mode === 'flug' ? 'formel' : 'transitous';
+	const done = async (state: Abschluss, options: number, message: string, note: string | null) => {
 		if (note) g.notes[noteKey] = note; else delete g.notes[noteKey];
 		await db.save('group', g);
-		return { dir, mode, ok, options, message };
+		return { dir, mode, ok: state === 'ok' || state === 'leer', state, provider, options, message };
 	};
-	if (s.lat == null || s.lon == null) return done(false, 0, `${s.name}: Der Ort ist noch nicht zugeordnet.`, 'Ort nicht zugeordnet');
-	const km = haversine({ lat: s.lat, lon: s.lon }, e);
+	const transitOff = mode !== 'flug' && (s.lat == null || s.lon == null)
+		? (await providerInfo(env, 'transitous', e.id)).off : null;
+	if (transitOff) {
+		const count = (await db.all<Option>('option')).filter((o) => o.group === g.id && o.dir === dir && o.mode === mode).length;
+		return { dir, mode, ok: false, state: 'uebersprungen' as const, provider: 'transitous', options: count, message: transitOff };
+	}
+	if (s.lat == null || s.lon == null) return done('uebersprungen', 0, `${s.name}: Der Ort ist noch nicht zugeordnet.`, 'Ort nicht zugeordnet');
 	const requested = dir === 'hin' ? e.arrivalDate : e.departureDate;
 	const old = (await db.all<Option>('option')).filter((o) => o.group === g.id && o.dir === dir && o.mode === mode);
 	const fresh: Option[] = [];
@@ -191,25 +230,24 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 	} else {
 		const tries = travelDates(requested, today(env), g.substitute[dir]);
 		// Gesucht wird von Bahnhof zu Bahnhof, wo einer zugeordnet ist – sonst hängt die Quelle Stadtverkehr bis zur Ortsmitte an.
-		const sp = s.station ?? { lat: s.lat, lon: s.lon }, ep = e.station ?? e, here = `${sp.lat},${sp.lon}`, there = `${ep.lat},${ep.lon}`;
+		const sp = s.station ?? { lat: s.lat, lon: s.lon }, ep = e.station ?? e;
 		const extraOk = g.extraDay > 0;
 		let t = tries[0], deadline = new Date(0), at = now, stale: string | null = null, onDay: Itinerary[] = [];
 		for (t of tries) {
 			deadline = zonedToUtc(t.date, dir === 'hin' ? e.latestArrival : e.earliestDeparture, e.tz);
-			let its: Itinerary[];
-			try {
-				const r = await ask(env, 'transitous', `${g.id} ${dir} ${mode} ${t.date}`, planUrl({ from: dir === 'hin' ? here : there, to: dir === 'hin' ? there : here, time: deadline.toISOString(), arriveBy: dir === 'hin', mode }),
-					EINST.verbindungen_gueltig_tage * 86400000, reducePlan);
-				its = r.data; at = r.at; stale = r.note;
-			} catch (err) {
-				if (!(err instanceof SourceError)) throw err;
-				// Fehler einer Quelle bricht nichts ab: Bestehendes bleibt, der Grund steht an der Gruppe.
-				return done(false, old.length, `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${err.message}`, err.message);
+			const r = await runTool(env, 'transitous', toolInput(s, e, g, dir, mode, t.date, true), {
+				...lauf, job: `${MODE_NAME[mode]} ${DIR_NAME[dir]}, ${fmtDate(t.date)}`
+			}) as Ergebnis<{ verbindungen: Itinerary[] }>;
+			if (r.status === 'fehler' || r.status === 'uebersprungen') {
+				return { dir, mode, ok: false, state: r.status, provider, options: old.length, message: r.grund ?? r.kurz };
 			}
+			const its = r.daten?.verbindungen ?? [];
+			at = r.stand;
+			stale = r.grund ?? null;
 			onDay = its.filter((it) => {
 				if (!it.legs.length || (mode === 'fernbus' && !it.legs.some((l) => l.kind === 'fernbus'))) return false;
+				if (!Number.isFinite(Date.parse(it.dep)) || !Number.isFinite(Date.parse(it.arr))) return false;
 				const arrivalOrDeparture = dir === 'hin' ? it.arr : it.dep;
-				if (!arrivalOrDeparture || !Number.isFinite(Date.parse(arrivalOrDeparture))) return false;
 				const day = localDay(arrivalOrDeparture, e.tz);
 				return day === t.date || (extraOk && day === addDays(t.date, dir === 'hin' ? -1 : 1));
 			});
@@ -252,13 +290,18 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 		message = `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${feasible.length} Verbindung(en)${withViolations}${fallback}${note ? '. ' + note : ''}${stale ? '. ' + stale : ''}`;
 	}
 
-	// speichern: Bisheriges mit gleicher Kennung behält Auswahl und Preise; die Schätzung ist immer da
+	// Ohne Schätzung kann eine neue Option nicht gespeichert werden.
+	const estimated = fresh.length ? await runTool(env, 'formel', {
+		...toolInput(s, e, g, dir, mode, requested),
+		von: { lat: s.lat, lon: s.lon, land: s.country }, nach: { lat: e.lat, lon: e.lon }
+	}, { ...lauf, job: `Schätzung ${MODE_NAME[mode]} ${DIR_NAME[dir]}` }) : null;
+	if (estimated && estimated.status !== 'ok') {
+		return done(estimated.status, old.length, estimated.grund ?? estimated.kurz, null);
+	}
 	for (const o of fresh) {
 		const prev = old.find((x) => x.id === o.id);
-		const est = estimatePrice(mode, km, s.country, n, now, o.links[0]?.url);
-		const prevEst = prev?.prices.find((p) => p.status === 'schaetzung');
-		if (prevEst && prevEst.total === est.total) est.at = prevEst.at;
-		o.prices = [est, ...(prev?.prices.filter((p) => p.status !== 'schaetzung') ?? [])];
+		o.prices = [...(prev?.prices ?? [])];
+		saveEstimate(o, formulaPrice(estimated!, o.links[0]?.url)!, true);
 		o.selected = prev?.selected ?? false;
 		if (o.estimated && prev) o.source.at = prev.source.at;
 		await db.save('option', o);
@@ -269,7 +312,7 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 		if (x.selected || x.prices.some((p) => p.status === 'manuell')) await db.save('option', { ...x, stale: true, rank: 99 });
 		else await db.drop('option', x.id);
 	}
-	return done(true, fresh.length, message, note);
+	return done(fresh.length ? 'ok' : 'leer', fresh.length, message, note);
 }
 
 // ---------- Werkzeuge ----------
@@ -327,7 +370,7 @@ export const TOOLS: Record<string, Tool> = {
 		min: 'editor', writes: true,
 		run: async (env, p) => {
 			const lookupUntil = env.now().getTime() + BUDGET_LOOKUP_MS;
-			const db = await open(env), e = await eventOf(db, p);
+			const db = await open(env), e = await eventOf(db, p), run = await startRun(env, p.run);
 			let table: string[][];
 			if (typeof p.csv === 'string') table = parseCsv(p.csv);
 			else if (typeof p.xlsx === 'string') { try { table = await readXlsx(fromBase64(p.xlsx)); } catch (err) { throw new Fail(`Excel-Datei nicht lesbar: ${(err as Error).message}`); } }
@@ -346,12 +389,12 @@ export const TOOLS: Record<string, Tool> = {
 				const g: Group = { ...(g0 ?? { id: gid, event: e.id, school: sid, budget: null, substitute: {}, notes: {} }), students: r.schueler, adults: r.begleitungen, ages: r.altersgruppen, extraDay: r.zusatztag };
 				try {
 					await db.save('school', s); await db.save('group', g);
-					const { group, ok, message } = await budgetFor(db, env, g, lookupUntil);
+					const { group, ok, message } = await budgetFor(db, env, g, lookupUntil, { run });
 					if (ok) budgets.computed++; else budgets.open.push({ group, message });
 					out.push({ line: r.line, school: sid, group: gid, created: !g0 });
 				} catch (err) { if (!(err instanceof Fail)) throw err; errors.push({ line: r.line, message: err.message }); }
 			}
-			return { imported: out.length, created: out.filter((o) => o.created).length, updated: out.filter((o) => !o.created).length, groups: out, errors: errors.sort((a, b) => a.line - b.line), columns: SPALTEN, budgets };
+			return { imported: out.length, created: out.filter((o) => o.created).length, updated: out.filter((o) => !o.created).length, groups: out, errors: errors.sort((a, b) => a.line - b.line), columns: SPALTEN, budgets, run };
 		}
 	},
 
@@ -374,7 +417,11 @@ export const TOOLS: Record<string, Tool> = {
 		run: async (env, p) => {
 			const db = await open(env);
 			const sch = p.school == null ? null : await db.get<School>('school', p.school, 'Schule');
-			return lookup(env, sch ? sch.place : S(p.text, 'text', 120), sch ? sch.country : p.country == null ? '' : S(p.country, 'country', 2).toUpperCase(), sch);
+			const run = await startRun(env, p.run);
+			const event = p.event === undefined ? undefined : (await eventOf(db, p)).id;
+			const text = sch ? sch.place : S(p.text, 'text', 120);
+			const country = sch ? sch.country : p.country == null ? '' : S(p.country, 'country', 2).toUpperCase();
+			return { ...await lookup(env, text, country, sch, undefined, { run, event }), run };
 		}
 	},
 
@@ -382,6 +429,7 @@ export const TOOLS: Record<string, Tool> = {
 		min: 'editor', writes: true,
 		run: async (env, p) => {
 			const db = await open(env), s = await db.get<School>('school', p.school, 'Schule');
+			const run = await startRun(env, p.run);
 			s.lat = N(p.lat, 'lat', -90, 90); s.lon = N(p.lon, 'lon', -180, 180);
 			const st = p.station as P | null | undefined;
 			s.station = st ? { name: S(st.name, 'station.name'), id: typeof st.id === 'string' ? st.id.slice(0, 300) : '', lat: N(st.lat, 'station.lat', -90, 90), lon: N(st.lon, 'station.lon', -180, 180) } : null;
@@ -392,7 +440,7 @@ export const TOOLS: Record<string, Tool> = {
 			await db.save('school', s);
 			const budgets = [];
 			for (const g of (await db.all<Group>('group')).filter((x) => x.school === s.id)) budgets.push(await budgetFor(db, env, g));
-			return { school: s, budgets };
+			return { school: s, budgets, run };
 		}
 	},
 
@@ -402,9 +450,9 @@ export const TOOLS: Record<string, Tool> = {
 			const lookupUntil = env.now().getTime() + BUDGET_LOOKUP_MS;
 			const db = await open(env);
 			const groups = p.group != null ? [await db.get<Group>('group', p.group, 'Gruppe')] : await groupsOf(db, await eventOf(db, p));
-			const results = [];
-			for (const g of groups) results.push({ ...(await budgetFor(db, env, g, lookupUntil)), budget: g.budget });
-			return { results };
+			const run = await startRun(env, p.run), results = [];
+			for (const g of groups) results.push({ ...(await budgetFor(db, env, g, lookupUntil, { run })), budget: g.budget });
+			return { results, run };
 		}
 	},
 
@@ -413,9 +461,9 @@ export const TOOLS: Record<string, Tool> = {
 		run: async (env, p) => {
 			const db = await open(env), g = await db.get<Group>('group', p.group, 'Gruppe');
 			const dirs = p.dir == null ? DIRS : [oneOf(p.dir, 'dir', DIRS)], modes = p.mode == null ? MODES : [oneOf(p.mode, 'mode', MODES)];
-			const results = [];
-			for (const d of dirs) for (const m of modes) results.push(await search(db, env, g, d, m));
-			return { group: g.id, results, options: (await db.all<Option>('option')).filter((o) => o.group === g.id && dirs.includes(o.dir) && modes.includes(o.mode)).sort((a, b) => a.dir.localeCompare(b.dir) || a.mode.localeCompare(b.mode) || a.rank - b.rank) };
+			const run = await startRun(env, p.run), results = [];
+			for (const d of dirs) for (const m of modes) results.push(await search(db, env, g, d, m, { run, event: g.event, group: g.id }));
+			return { run, group: g.id, results, options: (await db.all<Option>('option')).filter((o) => o.group === g.id && dirs.includes(o.dir) && modes.includes(o.mode)).sort((a, b) => a.dir.localeCompare(b.dir) || a.mode.localeCompare(b.mode) || a.rank - b.rank) };
 		}
 	},
 
@@ -423,26 +471,31 @@ export const TOOLS: Record<string, Tool> = {
 		min: 'editor', writes: true,
 		run: async (env, p) => {
 			const db = await open(env), o = await db.get<Option>('option', p.option, 'Option');
-			const src = p.source == null ? 'schaetzung' : S(p.source, 'source', 40);
-			if (src !== 'schaetzung' && !o.selected && o.violations?.length) {
+			const src = p.source == null ? 'formel' : S(p.source, 'source', 40);
+			if (!Object.hasOwn(Q, src)) throw new Fail('Werkzeug unbekannt.');
+			if (src !== 'formel' && !o.selected && o.violations?.length) {
 				throw new Fail(`Diese Verbindung ist nicht machbar (${o.violations.join('; ')}); dafür wird kein Preis abgefragt.`);
 			}
 			if (src === 'manuell') throw new Fail('Handpreise trägt set_manual_price ein.');
-			const g = await db.get<Group>('group', o.group, 'Gruppe'), s = await db.get<School>('school', o.school, 'Schule'), e = await db.get<Event>('event', o.event, 'Projektwoche');
-			let price: Price;
-			if (src === 'schaetzung') {
-				price = estimatePrice(o.mode, haversine({ lat: s.lat!, lon: s.lon! }, e), s.country, persons(g), env.now().toISOString(), o.links[0]?.url);
-				const prev = o.prices.find((x) => x.status === 'schaetzung');
-				// Schätzung gilt preise_gueltig_stunden; unverändert und noch gültig → alter Stand bleibt
-				if (prev && prev.total === price.total && env.now().getTime() - Date.parse(prev.at) < EINST.preise_gueltig_stunden * 3600000) price = prev;
-				o.prices = [price, ...o.prices.filter((x) => x.status !== 'schaetzung')];
-			} else {
-				if (!Q[src]) throw new Fail(`Quelle „${src}“ ist unbekannt. Bekannt: ${Object.keys(Q).join(', ')}`);
-				price = await sourcePrice(env, src, o, today(env));
-				o.prices = [...o.prices.filter((x) => x.source !== price.source || x.status === 'schaetzung' || x.status === 'manuell'), price];
+			const run = await startRun(env, p.run);
+			const g = await db.get<Group>('group', o.group, 'Gruppe'), s = await db.get<School>('school', o.school, 'Schule'), e = await eventOf(db, { event: o.event });
+			const input = toolInput(s, e, g, o.dir, o.mode, o.requestedDate);
+			if (src === 'formel') {
+				input.von = { lat: s.lat!, lon: s.lon!, land: s.country };
+				input.nach = { lat: e.lat, lon: e.lon };
 			}
-			await db.save('option', o);
-			return { option: o.id, price, prices: o.prices, effective: bestPrice(o) };
+			const result = await runTool(env, src, input, { run, event: e.id, group: g.id, job: 'Preisabfrage' });
+			const estimate = src === 'formel' ? formulaPrice(result, o.links[0]?.url) : null;
+			const price: Price = estimate ?? {
+				total: null, perPerson: null, currency: 'EUR', source: result.quelle, at: result.stand,
+				status: 'nicht_verfuegbar', tool: src, note: result.grund ?? result.kurz
+			};
+			if (estimate) {
+				const prev = o.prices.find((p) => p.status === 'schaetzung');
+				saveEstimate(o, estimate, !!prev && +env.now() - Date.parse(prev.at) < EINST.preise_gueltig_stunden * 3600000);
+				await db.save('option', o);
+			}
+			return { run, option: o.id, price, prices: o.prices, effective: bestPrice(o), result };
 		}
 	},
 
@@ -502,19 +555,34 @@ export const TOOLS: Record<string, Tool> = {
 
 	provider_status: {
 		min: 'viewer', writes: false,
-		run: async (env) => {
-			const states = await env.store.states(), day = today(env);
-			const providers = [];
-			for (const [id, c] of Object.entries(Q)) {
-				const s = states[id];
+		run: async (env, p) => {
+			const event = p.event === undefined ? undefined : (await eventOf(await open(env), p)).id;
+			const providers = [], snapshot = await statusSnapshot(env, event);
+			for (const [id, c] of Object.entries(Q).sort(([, a], [, b]) => a.reihenfolge - b.reihenfolge)) {
+				const { state, override, ...info } = await providerInfo(env, id, event, snapshot);
 				providers.push({
-					id, name: c.name, stage: c.stufe, unofficial: c.inoffiziell, delivers: c.liefert, module: c.modul,
-					enabled: c.modul && (s ? s.enabled : c.an) && !s?.blockedAt, off: await offReason(env, id),
-					limit: c.basis ? { minIntervalMs: c.abstand_ms, perDay: c.tageslimit, usedToday: s?.day === day ? s.count : 0 } : null,
-					blockedAt: s?.blockedAt ?? null, lastError: s?.lastError ?? null, lastAt: s?.lastAt ?? null, attribution: c.nachweis ?? null
+					id, name: c.name, category: c.kategorie, legal: c.rechtsstatus, order: c.reihenfolge,
+					delivers: c.liefert, module: c.modul, runnable: c.lauf, clickOnly: c.nur_auf_klick, default: c.an,
+					...info, ...(event ? { override } : {}), cacheHours: c.cache_stunden, example: MODULE[id]?.beispiel ?? null,
+					blockedAt: state?.blockedAt ?? null, pausedUntil: state?.pausedUntil ?? null,
+					lastError: state?.lastError ?? null, lastAt: state?.lastAt ?? null, attribution: c.nachweis ?? null
 				});
 			}
 			return { providers, contactSet: !!env.contact, settings: EINST, programYears: Object.keys(ERASMUS) };
+		}
+	},
+
+	provider_run: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const provider = S(p.provider, 'provider', 40);
+			if (!Object.hasOwn(Q, provider)) throw new Fail('Werkzeug unbekannt.');
+			if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw new Fail('fresh muss ein Schalter sein.');
+			const run = await startRun(env, p.run);
+			const event = p.event === undefined ? undefined : (await eventOf(await open(env), p)).id;
+			const input = p.input === undefined ? MODULE[provider]?.beispiel ?? MODULE.formel.beispiel : p.input;
+			const result = await runTool(env, provider, input as Eingabe, { run, event, fresh: p.fresh === true });
+			return { run, result, events: await env.store.runLog(run, 0) };
 		}
 	},
 
@@ -522,27 +590,73 @@ export const TOOLS: Record<string, Tool> = {
 		min: 'editor', writes: true,
 		run: async (env, p) => {
 			const db = await open(env), e = await eventOf(db, p), t0 = Date.now();
+			const run = p.after != null && p.run !== undefined ? runId(p.run) : await startRun(env, p.run);
+			if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw new Fail('fresh muss ein Schalter sein.');
+			const only = p.only;
+			if (only !== undefined && only !== 'transitous' && only !== 'formel') throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
 			const limit = p.budgetMs == null ? 40000 : N(p.budgetMs, 'budgetMs', 1000, 100000);
-			const groups = await groupsOf(db, e), schools = await db.all<School>('school');
+			const groups = p.group === undefined ? await groupsOf(db, e) : [await db.get<Group>('group', p.group, 'Gruppe')];
+			if (groups.some((g) => g.event !== e.id)) throw new Fail('Gruppe gehört nicht zur Projektwoche.');
+			const schools = await db.all<School>('school');
 			const start = p.after == null ? 0 : groups.findIndex((g) => g.id === p.after) + 1;
 			const progress = [];
 			let next: string | null = null;
 			for (let i = start; i < groups.length; i++) {
-				// lässt sich fortsetzen: Nach Ablauf der Zeit meldet der Auftrag, hinter welcher Gruppe es weitergeht.
 				if (Date.now() - t0 > limit) { next = groups[i - 1]?.id ?? ''; break; }
-				const g = groups[i], steps: { step: string; ok: boolean; message: string }[] = [];
+				const g = groups[i], lauf = { run, event: e.id, group: g.id, fresh: p.fresh === true };
+				const steps: { step: string; ok: boolean; message: string; provider: string; state: Abschluss }[] = [];
 				const s = await db.get<School>('school', g.school, 'Schule');
-				if (s.lat == null) { const r = await autoPlace(db, env, s); steps.push({ step: 'ort', ...r }); }
-				// Der Ortsschritt meldet seine Zuordnung bereits; beim Budget nicht erneut suchen.
-				const b = s.lat == null || s.lon == null
-					? { ok: false, message: 'Budget noch nicht berechnet.' }
-					: await budgetFor(db, env, g, 0);
-				steps.push({ step: 'budget', ok: b.ok, message: b.message });
-				for (const d of DIRS) for (const m of MODES) { const r = await search(db, env, g, d, m); steps.push({ step: `${d}.${m}`, ok: r.ok, message: r.message }); }
-				progress.push({ group: g.id, school: schools.find((s) => s.id === g.school)?.name ?? g.school, index: i + 1, of: groups.length, ok: steps.every((s) => s.ok), steps });
+				if (only === 'formel') {
+					const options = (await db.all<Option>('option')).filter(o => o.group === g.id);
+					for (const o of options) {
+						if (s.lat == null || s.lon == null) {
+							steps.push({ step: `${o.dir}.${o.mode}`, ok: false, message: 'Ort nicht zugeordnet.',
+								state: 'uebersprungen', provider: 'formel' });
+							continue;
+						}
+						const result = await runTool(env, 'formel', { ...toolInput(s, e, g, o.dir, o.mode, o.requestedDate),
+							von: { lat: s.lat, lon: s.lon, land: s.country }, nach: { lat: e.lat, lon: e.lon }
+						}, { ...lauf, job: `Schätzung ${MODE_NAME[o.mode]} ${DIR_NAME[o.dir]}` });
+						const price = formulaPrice(result, o.links[0]?.url);
+						if (price) { saveEstimate(o, price, true); await db.save('option', o); }
+						steps.push({ step: `${o.dir}.${o.mode}`, ok: !!price, message: result.grund ?? result.kurz, state: result.status, provider: 'formel' });
+					}
+				} else {
+					if (s.lat == null) {
+						const place = await autoPlace(db, env, s, undefined, lauf);
+						steps.push({ step: 'ort', provider: 'transitous', ...place });
+					}
+					if (!only) {
+						const b = s.lat == null || s.lon == null ? { ok: false, message: 'Budget noch nicht berechnet.' } : await budgetFor(db, env, g, 0, lauf);
+						steps.push({ step: 'budget', ok: b.ok, message: b.message, state: b.ok ? 'ok' : 'uebersprungen', provider: 'formel' });
+					}
+					for (const d of DIRS) for (const m of only ? ['bahn', 'fernbus'] as const : MODES) {
+						const r = await search(db, env, g, d, m, lauf);
+						steps.push({ step: `${d}.${m}`, ok: r.ok, message: r.message, state: r.state, provider: r.provider });
+					}
+				}
+				progress.push({ group: g.id, school: schools.find((s) => s.id === g.school)?.name ?? g.school,
+					index: i + 1, of: groups.length, ok: steps.every((step) => step.ok), steps });
 			}
-			return { event: e.id, done: next === null, after: next, total: groups.length, progress };
+			return { run, event: e.id, done: next === null, after: next, total: groups.length, progress };
 		}
+	},
+
+	run_log: {
+		min: 'viewer', writes: false,
+		run: async (env, p) => ({ events: await env.store.runLog(runId(p.run), positiveId(p.after ?? 0, 'after', 0)) })
+	},
+	log_detail: {
+		min: 'viewer', writes: false,
+		run: async (env, p) => {
+			const detail = await env.store.logDetail(positiveId(p.id, 'id', 1));
+			if (!detail) throw new Fail('Protokolleintrag nicht gefunden.', 404);
+			return detail;
+		}
+	},
+	runs: {
+		min: 'viewer', writes: false,
+		run: async (env, p) => env.store.runs((await eventOf(await open(env), p)).id, positiveId(p.limit ?? 25, 'limit', 1, 100))
 	},
 
 	// ---------- nur Oberfläche: Ausschalter und Protokoll ----------
@@ -550,10 +664,13 @@ export const TOOLS: Record<string, Tool> = {
 		min: 'owner', writes: true,
 		run: async (env, p) => {
 			const id = S(p.provider, 'provider', 40);
-			if (!Q[id]) throw new Fail('Quelle unbekannt.');
-			if (!Q[id].modul && p.enabled === true) throw new Fail(`${Q[id].name}: Für diese Quelle gibt es in Stufe 1 kein Modul.`);
-			await env.store.setProvider(id, p.enabled === true);
-			return { provider: id, enabled: p.enabled === true };
+			if (!Object.hasOwn(Q, id)) throw new Fail('Werkzeug unbekannt.');
+			const enabled = p.enabled;
+			if (enabled !== true && enabled !== false && enabled !== null) throw new Fail('enabled muss true, false oder null sein.');
+			if (!Q[id].modul && enabled === true) throw new Fail(`${Q[id].name}: noch kein Modul vorhanden.`);
+			const event = p.event === undefined ? null : (await eventOf(await open(env), p)).id;
+			await env.store.setProvider(id, enabled, event ?? undefined);
+			return { provider: id, enabled, event };
 		}
 	},
 	log: { min: 'viewer', writes: false, run: async (env, p) => ({ entries: await env.store.logs(p.limit == null ? 100 : N(p.limit, 'limit', 1, 500)) }) },

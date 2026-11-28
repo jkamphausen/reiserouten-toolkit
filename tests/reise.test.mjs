@@ -9,7 +9,7 @@ import path from 'node:path';
 import { bandFor, budget, estimate, haversine, travelDates, zonedToUtc, STATUS } from '../supabase/functions/_shared/reise/rechnen.ts';
 import { parseCsv, readImport, readXlsx, writeXlsx, fromBase64 } from '../supabase/functions/_shared/reise/tabelle.ts';
 import { bestPrice, priceError, validate } from '../supabase/functions/_shared/reise/modell.ts';
-import { ask, SourceError } from '../supabase/functions/_shared/reise/quellen.ts';
+import { runTool } from '../supabase/functions/_shared/reise/quellen.ts';
 import { TOOLS } from '../supabase/functions/_shared/reise/werkzeuge.ts';
 import { makeEnv } from './helfer.mjs';
 
@@ -90,43 +90,44 @@ test('Kein Preis ohne Quelle, Abfragezeit und Status', () => {
 	assert.match(validate('option', { id: 'op-1', group: 'g', dir: 'hin', mode: 'bahn', minutes: 1, transfers: 0, legs: [], requestedDate: '2027-09-19', date: '2027-09-19', substitute: false, selected: false, source: { name: 'T', at: ok.at }, prices: [ok], links: [], hints: [] }), /Preisschätzung/);
 });
 
+const testInput = (lon = 19.94) => ({ von: { lat: 50.06, lon }, nach: { lat: 52, lon: 13 }, datum: '2026-12-06' });
+const transit = (env, lon) => runTool(env, 'transitous', testInput(lon));
+
 test('Zwischenspeicher: gilt bis zum Ablauf, danach neu; ohne Netz der alte Stand', async () => {
-	const { env, calls, advance, store } = makeEnv();
-	const url = 'https://api.transitous.org/api/v6/plan?fromPlace=50.06,19.94&transitModes=RAIL', DAY = 86400000, red = (x) => x.itineraries.length;
-	const a = await ask(env, 'transitous', 't', url, 7 * DAY, red);
-	assert.deepEqual([a.cached, a.stale, calls.length], [false, false, 1]);
+	const { env, calls, advance, store } = makeEnv(), day = 86400000;
+	const a = await transit(env);
+	assert.deepEqual([a.cache, a.veraltet, calls.length], [false, false, 1]);
 	assert.match(calls[0].ua, /^reiserouten-toolkit\/[\d.]+ \(test@example\.org\)$/);
-	advance(6 * DAY);
-	const b = await ask(env, 'transitous', 't', url, 7 * DAY, red);
-	assert.deepEqual([b.cached, b.data, b.at, calls.length], [true, a.data, a.at, 1]);
-	advance(2 * DAY);
-	assert.equal((await ask(env, 'transitous', 't', url, 7 * DAY, red)).cached, false, 'abgelaufen → neu gefragt');
+	advance(6 * day);
+	const b = await transit(env);
+	assert.deepEqual([b.cache, b.daten, b.stand, calls.length], [true, a.daten, a.stand, 1]);
+	advance(2 * day);
+	assert.equal((await transit(env)).cache, false, 'abgelaufen → neu gefragt');
 	assert.equal(calls.length, 2);
-	advance(8 * DAY);
-	const off = await ask({ ...env, offline: true }, 'transitous', 't', url, 7 * DAY, red);
-	assert.deepEqual([off.cached, off.stale, calls.length], [true, true, 2]);
-	await assert.rejects(ask({ ...env, offline: true }, 'transitous', 't', url + '&x=1', DAY, red), SourceError);
-	await assert.rejects(ask({ ...env, contact: null }, 'transitous', 't', url + '&x=2', DAY, red), /Kontaktadresse/);
-	assert.equal(store.entries.length, 6, 'jede Abfrage steht im Protokoll');
+	advance(8 * day);
+	const off = await transit({ ...env, offline: true });
+	assert.deepEqual([off.cache, off.veraltet, calls.length], [true, true, 2]);
+	assert.equal((await transit({ ...env, offline: true }, 1)).status, 'uebersprungen');
+	assert.match((await transit({ ...env, contact: null }, 2)).grund, /Kontaktadresse/);
+	assert.equal(store.entries.filter((e) => e.state === 'gestartet').length, 6);
 });
 
 test('Abfragelimit: Abstand und Tageslimit', async () => {
 	const { env, slept, store } = makeEnv();
-	for (let i = 0; i < 3; i++) await ask(env, 'transitous', 't', `https://api.transitous.org/api/v6/plan?fromPlace=1,${i}&transitModes=RAIL`, 1, (x) => x);
+	for (let i = 0; i < 3; i++) await transit(env, i);
 	assert.deepEqual(slept, [1100, 1100], 'höchstens eine Anfrage pro 1,1 s');
-	(await store.states()); store.claim = async () => ({ ok: false, waitMs: 0, count: 400 });
-	await assert.rejects(ask(env, 'transitous', 't', 'https://api.transitous.org/api/v6/plan?fromPlace=9,9&transitModes=RAIL', 1, (x) => x), /Tageslimit/);
+	store.claim = async () => ({ ok: false, waitMs: 0, reason: 'day' });
+	assert.match((await transit(env, 9)).grund, /Tageslimit/);
 });
 
 test('Sperre: Modul schaltet sich ab und meldet das', async () => {
 	const { env, store } = makeEnv();
 	let n = 0;
 	env.fetch = async () => (n++, new Response('<html>Are you human?</html>', { status: 403, headers: { 'content-type': 'text/html' } }));
-	await assert.rejects(ask(env, 'transitous', 't', 'https://api.transitous.org/a', 1, (x) => x), /abgeschaltet/);
-	await assert.rejects(ask(env, 'transitous', 't', 'https://api.transitous.org/b', 1, (x) => x), /blockiert/);
+	assert.match((await transit(env)).grund, /abgeschaltet/);
+	assert.match((await transit(env, 9)).grund, /blockiert/);
 	assert.equal(n, 1, 'nach der Sperre keine weitere Anfrage');
 	const st = (await run(env, 'provider_status')).providers.find((p) => p.id === 'transitous');
-	assert.equal(st.enabled, false);
 	assert.match(st.off, /blockiert/);
 	await run(env, 'set_provider', { provider: 'transitous', enabled: true });
 	assert.equal((await store.states()).transitous.blockedAt, null);

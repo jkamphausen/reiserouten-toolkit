@@ -16,8 +16,12 @@
  * Umgebung der Function (lokal supabase/functions/.env), nie aus dem Code.
  */
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
-import { Fail, type AnyDoc, type Env, type Kind, type LogEntry, type ProviderState, type Store } from '../_shared/reise/modell.ts';
+import { Fail, type AnyDoc, type Env, type Kind, type Store } from '../_shared/reise/modell.ts';
+import { Q } from '../_shared/reise/quellen.ts';
 import { TOOLS } from '../_shared/reise/werkzeuge.ts';
+
+const SECRET_NAMES = new Set(Object.values(Q).flatMap((c) => c.schluessel ? [c.schluessel] : []));
+const BASE_NAMES = new Set(Object.values(Q).flatMap((c) => c.basis_env ? [c.basis_env] : []));
 
 const URL_ = Deno.env.get('SUPABASE_URL')!;
 const SERVICE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -62,7 +66,6 @@ const TITLE: Record<Kind, (d: AnyDoc) => string> = { event: (d) => (d as { name:
 function makeStore(user: string, ws: string): Store {
 	const known = new Map<string, { id: string; version: number }>();
 	const who = { p_user: user, p_ws: ws };
-	let states: Record<string, ProviderState> | null = null;
 	return {
 		async list<T extends AnyDoc>(kind: Kind) {
 			const docs = await rpc<Meta[]>('docs_list', { ...who, p_toolkit: 'reise', p_kinds: [kind], p_with_data: true, p_include_deleted: true });
@@ -81,12 +84,31 @@ function makeStore(user: string, ws: string): Store {
 		},
 		cacheGet: (provider, key) => rpc('reise_cache_get', { ...who, p_provider: provider, p_key: key }),
 		async cachePut(provider, key, request, response) { await rpc('reise_cache_put', { ...who, p_provider: provider, p_key: key, p_request: request, p_response: response }); },
-		claim: (provider, intervalMs, dayLimit) => rpc('reise_claim', { ...who, p_provider: provider, p_interval_ms: intervalMs, p_day_limit: dayLimit }),
-		async block(provider, reason) { states = null; await rpc('reise_block', { ...who, p_provider: provider, p_reason: reason }); },
-		async setProvider(provider, enabled) { states = null; await rpc('reise_provider_set', { ...who, p_provider: provider, p_enabled: enabled }); },
-		async states() { return (states ??= await rpc<Record<string, ProviderState>>('reise_states', who)); },
-		async log(e: LogEntry) { await rpc('reise_log', { ...who, p_provider: e.provider, p_job: e.job, p_request: e.request, p_status: e.status, p_ms: Math.round(e.ms), p_cached: e.cached, p_ok: e.ok, p_message: e.message }); },
-		logs: (limit) => rpc('reise_logs', { ...who, p_limit: limit })
+		claim: (provider, intervalMs, dayLimit, monthLimit, cost) => rpc('reise_tool_claim', {
+			...who, p_provider: provider, p_interval_ms: intervalMs, p_day_limit: dayLimit, p_month_limit: monthLimit,
+			p_per_call: cost?.perCallCents ?? 0, p_cap: cost?.capCents ?? null
+		}),
+		async release(provider, lease) { await rpc('reise_tool_release', { ...who, p_provider: provider, p_lease: lease }); },
+		async block(provider, reason) { await rpc('reise_block', { ...who, p_provider: provider, p_reason: reason }); },
+		async pause(provider, until) { await rpc('reise_tool_pause', { ...who, p_provider: provider, p_until: until }); },
+		async setProvider(provider, enabled, event = '') {
+			await rpc('reise_tool_set', { ...who, p_provider: provider, p_event: event, p_enabled: enabled });
+		},
+		switches: (event = '') => rpc('reise_tool_switches', { ...who, p_event: event }),
+		states: () => rpc('reise_tool_states', who),
+		monthCosts: () => rpc('reise_tool_month_costs', who),
+		async log(e) {
+			await rpc('reise_tool_event', {
+				...who, p_run: e.run, p_event: e.event, p_group: e.group, p_provider: e.provider, p_job: e.job,
+				p_state: e.state, p_ms: Math.round(e.ms), p_cost: e.costCents, p_summary: e.summary, p_cached: e.cached,
+				p_input: e.input ?? null, p_output: e.output ?? null
+			});
+		},
+		logs: (limit) => rpc('reise_logs', { ...who, p_limit: limit }),
+		async prune(days) { await rpc('reise_tool_prune', { ...who, p_days: days }); },
+		runLog: (run, after) => rpc('reise_tool_run_log', { ...who, p_run: run, p_after: after }),
+		logDetail: (id) => rpc('reise_tool_log_detail', { ...who, p_id: id }),
+		runs: (event, limit) => rpc('reise_tool_runs', { ...who, p_event: event, p_limit: limit })
 	};
 }
 
@@ -115,7 +137,12 @@ Deno.serve(async (req) => {
 		const role = await rpc<string | null>('member_role', { p_user: user, p_ws: ws });
 		if (!role || RANK[role] < RANK[tool.min]) throw new Fail('Keine Berechtigung für diesen Arbeitsbereich.', 403);
 
-		const env: Env = { store: makeStore(user, ws), fetch, now: () => new Date(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)), contact: CONTACT, offline: p.offline === true };
+		const env: Env = {
+			store: makeStore(user, ws), fetch, now: () => new Date(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+			contact: CONTACT, offline: p.offline === true,
+			secret: (name) => SECRET_NAMES.has(name) ? Deno.env.get(name) || null : null,
+			base: (name) => BASE_NAMES.has(name) ? Deno.env.get(name) || null : null
+		};
 		return respond(req, 200, { ok: true, data: await tool.run(env, p) });
 	} catch (e) {
 		const err = e instanceof Fail ? e : (console.error(e), new Fail('Serverfehler.', 500));

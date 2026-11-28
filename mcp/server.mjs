@@ -15,39 +15,13 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-try { process.loadEnvFile(path.join(import.meta.dirname, '.env')); } catch { /* Werte können auch aus der Umgebung kommen */ }
-const { REISE_SUPABASE_URL: BASE, REISE_ANON_KEY: ANON, REISE_USER: USER, REISE_PASSWORD: PASS } = process.env;
-let workspace = process.env.REISE_WORKSPACE || null;
-
-// ---------- Anmeldung und Aufruf ----------
-let session = null;
-async function token() {
-	if (session && session.expires > Date.now() + 60000) return session.token;
-	if (!BASE || !ANON || !USER || !PASS) throw new Error('Zugang fehlt: REISE_SUPABASE_URL, REISE_ANON_KEY, REISE_USER und REISE_PASSWORD in mcp/.env eintragen.');
-	const r = await fetch(`${BASE}/auth/v1/token?grant_type=password`, { method: 'POST', headers: { apikey: ANON, 'Content-Type': 'application/json' }, body: JSON.stringify({ email: USER, password: PASS }) });
-	const j = await r.json().catch(() => null);
-	if (!r.ok || !j?.access_token) throw new Error('Anmeldung fehlgeschlagen. Nutzer und Passwort in mcp/.env prüfen.');
-	session = { token: j.access_token, expires: Date.now() + j.expires_in * 1000 };
-	return session.token;
-}
-async function post(fn, body) {
-	const r = await fetch(`${BASE}/functions/v1/${fn}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await token()}`, apikey: ANON }, body: JSON.stringify(body) });
-	const j = await r.json().catch(() => null);
-	if (!r.ok || !j?.ok) throw new Error(j?.error?.message ?? `Server antwortet mit ${r.status}.`);
-	return j.data;
-}
-async function call(action, params = {}) {
-	if (!workspace) {
-		const s = await post('api', { action: 'session' });
-		workspace = s.workspaces?.[0]?.id;
-		if (!workspace) throw new Error('Der Nutzer gehört zu keinem Arbeitsbereich.');
-	}
-	return post('reise', { action, ws: workspace, ...params });
-}
+import { call } from './client.mjs';
 
 // ---------- Werkzeuge ----------
 const str = (description) => ({ type: 'string', description });
 const EVENT = str('ID der Projektwoche (aus list_events), z. B. ev-schulbruecke-luebeck-2027');
+const RUN = str('UUID des Laufs. Vor dem Aufruf erzeugen oder aus der Antwort übernehmen.');
+const FRESH = { type: 'boolean', description: 'Zwischenspeicher beim Lesen überspringen' };
 const GROUP = str('ID der Gruppe (aus list_groups oder compare_event)');
 const OPTION = str('ID der Reiseoption (aus search_connections oder compare_event → parts[].option)');
 const OFFLINE = { type: 'boolean', description: 'true = nichts im Netz anfragen, nur den Zwischenspeicher verwenden' };
@@ -71,33 +45,33 @@ const TOOLS = [
 	{
 		name: 'import_groups', writes: true,
 		description: 'Liest Schulen und Gruppen einer Projektwoche aus einer CSV- oder Excel-Datei (path) oder aus CSV-Text (csv). Feste Spalten: schule; ort; land (zweistellig); schueler; begleitungen; altersgruppen; zusatztag (0/1); optional lat; lon. Keine Namen von Personen. Fehlerhafte Zeilen brechen den Import nicht ab: Die Antwort nennt imported, created, updated und errors[{line, message}]. Erneuter Import derselben Schule aktualisiert die Gruppe. Das Budget entsteht sofort; fehlende Orte werden automatisch zugeordnet und bleiben zur Prüfung offen. budgets meldet berechnete und offene Budgets.',
-		inputSchema: obj({ event: EVENT, path: str('Pfad zu einer .csv- oder .xlsx-Datei auf diesem Rechner'), csv: str('CSV-Text statt einer Datei') }, ['event'])
+		inputSchema: obj({ event: EVENT, path: str('Pfad zu einer .csv- oder .xlsx-Datei auf diesem Rechner'), csv: str('CSV-Text statt einer Datei'), run: RUN }, ['event'])
 	},
 	{ name: 'list_groups', writes: false, description: 'Listet die Gruppen einer Projektwoche mit Schule, Personenzahl, Budget, Anzahl gespeicherter Optionen je Richtung und Verkehrsmittel, Hinweisen (notes) und den noch offenen Schritten (open). Benutzen, um zu sehen, was für welche Schule noch fehlt. Ändert nichts.', inputSchema: obj({ event: EVENT }, ['event']) },
 	{
 		name: 'resolve_place', writes: false,
 		description: 'Löst einen Ort auf: Vorschläge für Koordinaten, Bahnhöfe (mit id) und die nächsten Flughäfen. Entweder school (ID der Schule) oder text (+ country) angeben. Speichert nichts an der Schule; das Ergebnis dient als Vorlage für confirm_place oder upsert_event. notes nennt Gründe, wenn die Ortssuche nichts liefert (z. B. Quelle aus).',
-		inputSchema: obj({ school: str('ID der Schule (aus list_groups → school.id)'), text: str('Ortsname, wenn keine Schule gemeint ist'), country: str('Land als zweistelliges Kürzel, grenzt die Treffer ein'), offline: OFFLINE })
+		inputSchema: obj({ school: str('ID der Schule (aus list_groups → school.id)'), text: str('Ortsname, wenn keine Schule gemeint ist'), country: str('Land als zweistelliges Kürzel, grenzt die Treffer ein'), event: EVENT, run: RUN, offline: OFFLINE })
 	},
 	{
 		name: 'confirm_place', writes: true,
 		description: 'Schreibt die Zuordnung einer Schule fest: Koordinaten, Startbahnhof und Flughäfen. Berechnet dabei das Budget der Gruppen dieser Schule neu. Werte aus resolve_place übernehmen und vorher vom Menschen bestätigen lassen.',
 		inputSchema: obj({
-			school: str('ID der Schule'), lat: { type: 'number' }, lon: { type: 'number' },
+			school: str('ID der Schule'), run: RUN, lat: { type: 'number' }, lon: { type: 'number' },
 			station: { type: ['object', 'null'], description: 'Startbahnhof {name, id, lat, lon} aus resolve_place, oder null für „ab Ortsmitte“', properties: { name: { type: 'string' }, id: { type: 'string' }, lat: { type: 'number' }, lon: { type: 'number' } } },
-			airports: { type: 'array', items: { type: 'string' }, description: 'IATA-Kürzel; ohne Angabe die drei nächsten' }
+			airports: { type: 'array', items: { type: 'string' }, description: 'IATA-Kürzel; ohne Angabe bis zu fünf Flughäfen im Umkreis' }
 		}, ['school', 'lat', 'lon'])
 	},
-	{ name: 'compute_budget', writes: true, description: 'Berechnet das Erasmus-Budget (Luftlinie, Entfernungsband, Pauschale × Personen, Green Travel und Non-Green Travel) für eine Gruppe (group) oder alle Gruppen einer Projektwoche (event). Meldet eine Warnung, wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt. Ordnet fehlende Schulorte automatisch zu; die Zuordnung bleibt zur Prüfung offen.', inputSchema: obj({ event: EVENT, group: GROUP }) },
+	{ name: 'compute_budget', writes: true, description: 'Berechnet das Erasmus-Budget (Luftlinie, Entfernungsband, Pauschale × Personen, Green Travel und Non-Green Travel) für eine Gruppe (group) oder alle Gruppen einer Projektwoche (event). Meldet eine Warnung, wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt. Ordnet fehlende Schulorte automatisch zu; die Zuordnung bleibt zur Prüfung offen.', inputSchema: obj({ event: EVENT, group: GROUP, run: RUN }) },
 	{
 		name: 'search_connections', writes: true,
 		description: 'Sucht Verbindungen für eine Gruppe und speichert je Richtung und Verkehrsmittel bis zu drei machbare Verbindungen und zwei gekennzeichnete Verbindungen mit Verstoß, jede mit Preisschätzung und Buchungslink. Ohne dir/mode: beide Richtungen und alle Verkehrsmittel. Bahn und Fernbus kommen aus Transitous; Flug ist in Stufe 1 eine Abschätzung und wird nur geprüft, wenn die beste machbare Bahn länger braucht als die Schwelle oder die Bahnsuche keine machbare Fahrt liefert. Liegt der Reisetag außerhalb des Fahrplans, wird der gleiche Wochentag an bis zu zwei Vergleichsdaten versucht. Die Option nennt das verwendete Datum (substitute: true). Fällt die Quelle aus, bleibt Bestehendes erhalten und results[].message nennt den Grund. ' + PRICE_RULE,
-		inputSchema: obj({ group: GROUP, dir: { type: 'string', enum: ['hin', 'rueck'] }, mode: { type: 'string', enum: ['bahn', 'fernbus', 'flug'] }, offline: OFFLINE }, ['group'])
+		inputSchema: obj({ group: GROUP, dir: { type: 'string', enum: ['hin', 'rueck'] }, mode: { type: 'string', enum: ['bahn', 'fernbus', 'flug'] }, run: RUN, offline: OFFLINE }, ['group'])
 	},
 	{
 		name: 'fetch_prices', writes: true,
-		description: 'Ruft den Preis einer Option bei einer Quelle ab (Standard: schaetzung = eigene Berechnung). In Stufe 1 liefert nur die Schätzung Beträge; andere Quellen (regiojet, sncf_open_data, serpapi_flights, flix_web, db_vendo, mav, oebb, links) ergeben einen Eintrag ohne Betrag mit Status nicht_verfuegbar oder nicht_veroeffentlicht und lesbarem Grund. Quellen und ihren Stand zeigt provider_status. ' + PRICE_RULE,
-		inputSchema: obj({ option: OPTION, source: str('Kennung der Quelle, Standard schaetzung') }, ['option'])
+		description: 'Ruft den Preis einer Option bei einem Werkzeug ab. Standard ist formel (eigene Berechnung). Die Antwort nennt auch, warum ein Werkzeug übersprungen wurde. ' + PRICE_RULE,
+		inputSchema: obj({ option: OPTION, source: str('Werkzeugkennung, Standard formel'), run: RUN }, ['option'])
 	},
 	{
 		name: 'set_manual_price', writes: true,
@@ -108,40 +82,56 @@ const TOOLS = [
 	{ name: 'select_option', writes: true, description: 'Markiert eine Option als Vorschlag für ihre Gruppe und Richtung (je Richtung genau eine; die bisherige Auswahl wird aufgehoben). selected: false hebt die Auswahl auf. Der Vorschlag wird im Vergleich und im Reisevorschlag verwendet.', inputSchema: obj({ option: OPTION, selected: { type: 'boolean' } }, ['option']) },
 	{ name: 'render_proposal', writes: false, description: 'Erzeugt aus der Textvorlage den Entwurf eines Reisevorschlags für eine Gruppe: Verbindung, Umstiege, Preis mit Stand und Status, Buchungslink, Budget. Nur Text zum Weiterbearbeiten – nichts wird gespeichert oder versendet. Ändert nichts.', inputSchema: obj({ group: GROUP }, ['group']) },
 	{ name: 'export_event', writes: false, description: 'Schreibt die Vergleichsliste einer Projektwoche als Excel-Datei auf diesen Rechner und gibt Pfad und Zeilenzahl zurück. Ohne path landet die Datei im aktuellen Ordner. Ändert keine Daten des Toolkits.', inputSchema: obj({ event: EVENT, path: str('Zielpfad der .xlsx-Datei') }, ['event']) },
-	{ name: 'provider_status', writes: false, description: 'Zeigt alle Quellen: an oder aus (mit Grund), Abfragelimit und Verbrauch heute, letzter Fehler, ob eine Quelle blockiert hat, dazu die Einstellungen (Gültigkeit des Zwischenspeichers, Flugschwelle). Benutzen, wenn Verbindungen oder Preise fehlen. Ändert nichts.', inputSchema: obj({}) },
+	{ name: 'provider_status', writes: false, description: 'Listet Werkzeuge, ihren Status, Schalter, Verbrauch und Beispiele.',
+		inputSchema: obj({ event: EVENT }) },
+	{ name: 'set_provider', writes: true, description: 'Setzt den Schalter des Arbeitsbereichs oder der Projektwoche. null löscht den Schalter.',
+		inputSchema: obj({ provider: str('Werkzeugkennung'), enabled: { type: ['boolean', 'null'] }, event: EVENT }, ['provider', 'enabled']) },
+	{ name: 'provider_run', writes: true, description: 'Führt ein Werkzeug mit der Eingabe oder seinem Beispiel aus.',
+		inputSchema: obj({ provider: str('Werkzeugkennung'), input: { type: 'object', properties: {
+			von: { type: 'object' }, nach: { type: 'object' }, datum: str('JJJJ-MM-TT'), zeit: str('HH:MM'),
+			richtung: { enum: ['hin', 'rueck'] }, verkehrsmittel: { enum: ['bahn', 'fernbus', 'flug'] },
+			personen: { type: 'object' }, zeitzone: str('IANA-Zeitzone am Ziel')
+		}, required: ['von', 'nach', 'datum'], additionalProperties: false }, event: EVENT, fresh: FRESH, run: RUN }, ['provider']) },
+	{ name: 'run_log', writes: false, description: 'Liest Ereignisse des Laufs, optional erst nach der angegebenen ID.',
+		inputSchema: obj({ run: RUN, after: { type: 'integer', minimum: 0 } }, ['run']) },
+	{ name: 'log_detail', writes: false, description: 'Liest Eingabe und Ausgabe eines Protokolleintrags.',
+		inputSchema: obj({ id: { type: 'integer', minimum: 1 } }, ['id']) },
+	{ name: 'runs', writes: false, description: 'Listet die jüngsten Läufe der Projektwoche.',
+		inputSchema: obj({ event: EVENT, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['event']) },
 	{
 		name: 'run_event', writes: true,
-		description: 'Sammelauftrag für eine Projektwoche: Budget, Verbindungen (Bahn, Fernbus, Flug-Abschätzung, beide Richtungen) und Preisschätzung für alle Gruppen. Meldet den Fortschritt je Gruppe, bricht bei Ausfall einer Quelle nicht ab (Grund steht im jeweiligen Schritt) und lässt sich fortsetzen: Bei Abbruch nennt die Antwort after; mit diesem Wert erneut aufrufen. Wiederholte Läufe nutzen den Zwischenspeicher. ' + PRICE_RULE,
-		inputSchema: obj({ event: EVENT, after: str('Fortsetzen hinter dieser Gruppe (Wert aus einer früheren Antwort)'), offline: OFFLINE }, ['event'])
+		description: 'Berechnet Budget, Verbindungen und Schätzpreise für die Projektwoche. Fortsetzungen verwenden dieselbe UUID und after. ' + PRICE_RULE,
+		inputSchema: obj({ event: EVENT, group: GROUP, run: RUN, after: str('Fortsetzen hinter dieser Gruppe'),
+			only: { enum: ['transitous', 'formel'] }, fresh: FRESH, offline: OFFLINE }, ['event'])
 	}
 ];
 
 const HANDLERS = {
-	async import_groups({ event, path: file, csv }) {
+	async import_groups({ event, path: file, csv, run }) {
 		if (file) {
 			const buf = fs.readFileSync(file);
-			return call('import_groups', /\.xlsx$/i.test(file) ? { event, xlsx: buf.toString('base64') } : { event, csv: buf.toString('utf8') });
+			return call('import_groups', /\.xlsx$/i.test(file) ? { event, run, xlsx: buf.toString('base64') } : { event, run, csv: buf.toString('utf8') });
 		}
-		return call('import_groups', { event, csv });
+		return call('import_groups', { event, csv, run });
 	},
 	async export_event({ event, path: file }) {
 		const r = await call('export_event', { event }), out = path.resolve(file || r.filename);
 		fs.writeFileSync(out, Buffer.from(r.xlsx, 'base64'));
 		return { path: out, rows: r.rows };
 	},
-	async run_event({ event, after, offline }, progress) {
+	async run_event({ event, after, offline, group, only, fresh, run = crypto.randomUUID() }, progress) {
 		const groups = [];
 		let total = 0;
 		for (let round = 0; round < 200; round++) {
 			let r;
-			try { r = await call('run_event', { event, ...(after != null ? { after } : {}), ...(offline ? { offline } : {}) }); }
-			catch (e) { return { event, done: false, after: after ?? null, total, groups, error: e.message, hint: 'Mit dem Wert after erneut aufrufen, um fortzusetzen.' }; }
+			try { r = await call('run_event', { event, after, offline, group, only, fresh, run }); }
+			catch (e) { return { run, event, done: false, after: after ?? null, total, groups, error: e.message, hint: 'Mit run und after erneut aufrufen, um fortzusetzen.' }; }
 			total = r.total;
 			for (const g of r.progress) { groups.push(g); await progress(groups.length, total, `${g.school}: ${g.ok ? 'fertig' : 'mit Hinweisen'}`); }
-			if (r.done) return { event, done: true, total, groups };
+			if (r.done) return { run, event, done: true, total, groups };
 			after = r.after;
 		}
-		return { event, done: false, after, total, groups };
+		return { run, event, done: false, after, total, groups };
 	}
 };
 

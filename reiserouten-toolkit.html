@@ -365,7 +365,7 @@ const SideUI = (() => {
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>
     </button>
     <span class="railsep"></span>
-    <button class="railbtn" data-go="quellen" aria-label="Quellen und Protokoll" title="Quellen und Protokoll">
+    <button class="railbtn" data-go="quellen" aria-label="Werkzeuge und Protokoll" title="Werkzeuge und Protokoll">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
     </button>
     <span class="spacer"></span>
@@ -1051,7 +1051,7 @@ async function loadStatus(){
 }
 function viewQuellen(){
   const s = ui.status;
-  if (!s) return `<section class="panel"><div class="empty"><span>Lade Quellen …</span></div></section>`;
+  if (!s) return `<section class="panel"><div class="empty"><span>Lade Werkzeuge …</span></div></section>`;
   const owner = HOST.who() && HOST.who().role === "owner";
   const ki = ui.kiInfo;
   const kiState = !ki ? mark("unbekannt", "KI-Status nicht verfügbar")
@@ -1059,13 +1059,13 @@ function viewQuellen(){
     : `<span class="tag warn">aus</span>`;
   const kiLimits = ki ? `${esc(dollars(ki.usage.dayCents))} / ${esc(dollars(ki.settings.dayLimitCents))}
     <div class="src">Monat ${esc(dollars(ki.usage.monthCents))} / ${esc(dollars(ki.settings.monthLimitCents))}</div>` : "–";
-  return `<section class="panel stack"><div class="vhead"><div><h1>Quellen</h1><p class="muted">Jede Quelle ist ein eigenes Modul mit Ausschalter und Abfragelimit. Blockiert eine Quelle, schaltet sich ihr Modul ab.</p></div><button class="btn" data-act="reload">Aktualisieren</button></div>
+  return `<section class="panel stack"><div class="vhead"><div><h1>Werkzeuge</h1><p class="muted">Jede Quelle ist ein eigenes Modul mit Ausschalter und Abfragelimit. Blockiert eine Quelle, schaltet sich ihr Modul ab.</p></div><button class="btn" data-act="reload">Aktualisieren</button></div>
     ${s.contactSet ? "" : `<p class="note warn">Die Kontaktadresse für den User-Agent fehlt (REISE_CONTACT in supabase/functions/.env). Ohne sie fragt Transitous-Modul nichts an.</p>`}
-    <div class="scroll"><table class="list"><thead><tr><th>Quelle</th><th>Stufe</th><th>Liefert</th><th>Stand</th><th>Limit heute</th><th>Letzter Fehler</th><th></th></tr></thead><tbody>
-    ${s.providers.map(p => `<tr><td><strong>${esc(p.name)}</strong>${p.unofficial ? ` <span class="tag warn">inoffiziell</span>` : ""}${p.attribution ? `<div class="src">${esc(p.attribution)}</div>` : ""}</td><td>${p.stage}</td><td class="small">${esc(p.delivers)}</td>
+    <div class="scroll"><table class="list"><thead><tr><th>Quelle</th><th>Kategorie</th><th>Liefert</th><th>Stand</th><th>Limit heute</th><th>Letzter Fehler</th><th></th></tr></thead><tbody>
+    ${s.providers.filter(p => p.id !== "ki_recherche" || typeof HOST.ki !== "function").map(p => `<tr><td><strong>${esc(p.name)}</strong>${p.legal ? ` <span class="tag${p.legal === "inoffiziell" ? " warn" : ""}">${esc(p.legal)}</span>` : ""}${p.attribution ? `<div class="src">${esc(p.attribution)}</div>` : ""}</td><td>${esc(p.category)}</td><td class="small">${esc(p.delivers)}</td>
       <td>${p.off ? `<span class="tag warn">aus</span><div class="src">${esc(p.off)}</div>` : `<span class="tag abgefragt">an</span>`}</td>
-      <td class="num">${p.limit ? `${p.limit.usedToday} / ${p.limit.perDay}<div class="src">mind. ${p.limit.minIntervalMs} ms Abstand</div>` : "–"}</td><td class="small">${esc(p.lastError || "–")}</td>
-      <td>${p.module && owner ? `<button class="btn small" data-act="provider" data-id="${esc(p.id)}" data-on="${p.enabled ? "0" : "1"}">${p.enabled ? "Ausschalten" : "Einschalten"}</button>` : ""}</td></tr>`).join("")}
+      <td class="num">${p.limit?.perDay != null ? `${esc(p.limit.usedToday)} / ${esc(p.limit.perDay)}<div class="src">mind. ${esc(p.limit.minIntervalMs)} ms Abstand</div>` : "–"}</td><td class="small">${esc(p.lastError || "–")}</td>
+      <td>${p.module && owner ? `<button class="btn small" data-act="provider" data-id="${esc(p.id)}" data-on="${(p.enabled && !p.blockedAt) ? "0" : "1"}">${p.enabled && !p.blockedAt ? "Ausschalten" : "Einschalten"}</button>` : ""}</td></tr>`).join("")}
     ${typeof HOST.ki === "function" ? `<tr>
       <td><strong>KI-Recherche (Shell)</strong>
         <div class="src">Feste Abfrage je Schule über die KI-Anbindung der Shell.
@@ -1214,7 +1214,7 @@ async function onClick(ev_){
   if (a === "manualDel") return busy(async () => { await run("set_manual_price", { option: id, remove: true }); await refresh(); render(); });
   if (a === "fetch"){
     const s = ui.status || (ui.status = await run("provider_status"));
-    return dialog(`<div class="stack"><h2>Preis bei einer Quelle abrufen</h2><label class="field"><span class="lbl">Quelle</span><select id="fSrc">${s.providers.filter(p => p.id !== "manuell").map(p => `<option value="${esc(p.id)}">${esc(p.name)} (Stufe ${p.stage}${p.off ? ", aus" : ""})</option>`).join("")}</select></label>
+    return dialog(`<div class="stack"><h2>Preis bei einer Quelle abrufen</h2><label class="field"><span class="lbl">Quelle</span><select id="fSrc">${s.providers.filter(p => p.id !== "manuell").map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)}${p.off ? ", aus" : ""})</option>`).join("")}</select></label>
       <p class="src">In Stufe 1 liefert nur die eigene Berechnung Beträge. Jede andere Quelle ergibt einen Eintrag ohne Betrag mit Grund.</p>
       <div class="row"><button class="btn primary" data-act="fetchGo" data-id="${esc(id)}">Abrufen</button><button class="btn" data-act="dlgClose">Abbrechen</button></div></div>`);
   }

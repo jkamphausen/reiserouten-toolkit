@@ -7,7 +7,8 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function memoryStore(clock) {
 	const docs = { event: new Map(), school: new Map(), group: new Map(), option: new Map() };
-	const cache = new Map(), states = {}, logs = [];
+	const cache = new Map(), states = {}, logs = [], overrides = new Map();
+	let nextId = 1;
 	const st = (id) => (states[id] ??= { enabled: true, blockedAt: null, reason: null, day: null, count: 0, lastAt: null, lastError: null });
 	return {
 		docs, cache, entries: logs, writes: 0,
@@ -16,18 +17,63 @@ export function memoryStore(clock) {
 		async remove(kind, id) { this.writes++; docs[kind].delete(id); },
 		async cacheGet(p, key) { const c = cache.get(p + key); return c ? clone(c) : null; },
 		async cachePut(p, key, request, response) { cache.set(p + key, { response: clone(response), at: clock().toISOString() }); },
-		async claim(p, intervalMs, dayLimit) {
+		async claim(p, intervalMs, dayLimit, monthLimit = null) {
 			const s = st(p), day = clock().toISOString().slice(0, 10);
 			if (s.day !== day) { s.day = day; s.count = 0; }
-			if (s.count >= dayLimit) return { ok: false, waitMs: 0, count: s.count };
+			const month = day.slice(0, 7);
+			if (s.month !== month) { s.month = month; s.monthCount = 0; }
+			if (monthLimit != null && s.monthCount >= monthLimit) return { ok: false, waitMs: 0, reason: 'month' };
+			if (dayLimit != null && s.count >= dayLimit) return { ok: false, waitMs: 0, count: s.count };
 			const last = s.lastAt ? Date.parse(s.lastAt) : 0, at = Math.max(clock().getTime(), last + intervalMs);
-			s.count++; s.lastAt = new Date(at).toISOString();
+			s.count++; s.monthCount++; s.lastAt = new Date(at).toISOString();
 			return { ok: true, waitMs: at - clock().getTime(), count: s.count };
 		},
 		async block(p, reason) { Object.assign(st(p), { enabled: false, blockedAt: clock().toISOString(), reason, lastError: reason }); },
-		async setProvider(p, enabled) { Object.assign(st(p), { enabled, blockedAt: null, reason: null }); },
+		async setProvider(p, enabled, event = '') {
+			const key = event + '|' + p;
+			if (enabled === null) overrides.delete(key); else overrides.set(key, enabled);
+			if (!event && enabled === true) Object.assign(st(p), { enabled, blockedAt: null, reason: null });
+			else if (!event) st(p).enabled = enabled;
+		},
+		async switches(event = '') {
+			return Object.fromEntries([...overrides].filter(([key]) => key.startsWith(event + '|')).map(([key, value]) => [key.split('|')[1], value]));
+		},
+		async pause(p, until) { st(p).pausedUntil = until; },
+		async monthCosts() {
+			const month = clock().toISOString().slice(0, 7), costs = {};
+			for (const e of logs) if (e.at?.startsWith(month)) costs[e.provider] = (costs[e.provider] ?? 0) + (e.costCents || 0);
+			return costs;
+		},
+		async prune(days) {
+			const cutoff = +clock() - days * 86400000;
+			for (let i = logs.length - 1; i >= 0; i--) if (Date.parse(logs[i].at) < cutoff) logs.splice(i, 1);
+		},
+		async runLog(run, after) { return logs.filter(e => e.run === run && e.id > after).map(({ input, output, ...e }) => e); },
+		async logDetail(id) {
+			const e = logs.find(e => e.id === id);
+			return e ? { input: e.input ?? null, output: e.output ?? null } : null;
+		},
+		async runs(event, limit) {
+			const runs = new Map();
+			for (const e of logs.filter(e => e.event === event)) {
+				const r = runs.get(e.run) ?? { run: e.run, startedAt: e.at, events: 0, errors: 0, skipped: 0, costCents: 0 };
+				r.endedAt = e.at;
+				r.events++;
+				r.errors += e.state === 'fehler';
+				r.skipped += e.state === 'uebersprungen';
+				r.costCents += e.costCents;
+				runs.set(e.run, r);
+			}
+			return [...runs.values()].reverse().slice(0, limit);
+		},
 		async states() { return clone(states); },
-		async log(e) { logs.push(e); },
+		async log(e) {
+			logs.push({ ...e, id: nextId++, at: clock().toISOString() });
+			const state = states[e.provider];
+			if (!state) return;
+			if (e.state === 'fehler') state.lastError = e.summary.slice(0, 200);
+			else if (['ok', 'leer'].includes(e.state) && !e.cached) state.lastError = null;
+		},
 		async logs(n) { return logs.slice(-n); }
 	};
 }
@@ -37,7 +83,7 @@ const PLACES = { '50.06': 'krakow', '47.49': 'budapest', '45.76': 'lyon' };
 export function recordedFetch(calls = []) {
 	return async (url, init) => {
 		const u = new URL(url);
-		calls.push({ url: String(url), ua: init?.headers?.['User-Agent'] });
+		calls.push({ url: String(url), ua: new Headers(init?.headers).get('User-Agent') });
 		if (u.hostname !== 'api.transitous.org') throw new TypeError('Netz ist in Tests gesperrt: ' + u.hostname);
 		const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 		if (u.pathname.endsWith('/plan')) {
@@ -55,6 +101,6 @@ export function makeEnv(over = {}) {
 	let now = new Date('2026-11-27T10:00:00Z');
 	const clock = () => now;
 	const store = memoryStore(clock), calls = [], slept = [];
-	const env = { store, fetch: recordedFetch(calls), now: clock, sleep: async (ms) => { slept.push(ms); now = new Date(now.getTime() + ms); }, contact: 'test@example.org', ...over };
+	const env = { store, fetch: recordedFetch(calls), now: clock, sleep: async (ms) => { slept.push(ms); now = new Date(now.getTime() + ms); }, contact: 'test@example.org', secret: () => null, base: () => null, ...over };
 	return { env, store, calls, slept, advance: (ms) => { now = new Date(now.getTime() + ms); } };
 }
