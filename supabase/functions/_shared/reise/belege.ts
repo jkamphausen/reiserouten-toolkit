@@ -1,5 +1,5 @@
 /** Belegdateien prüfen und Belegpreise auswerten. Die Funktionen benötigen weder Netz noch Speicher. */
-import { BELEG_XLSX, belegDatum, type Beleg, type BelegMedia, type BelegMode, type Belegpreis, type Event, type School } from './modell.ts';
+import { BELEG_XLSX, belegDatum, mitStandard, type Beleg, type BelegMedia, type BelegMode, type Belegpreis, type Event, type School } from './modell.ts';
 import { EINST, estimate, haversine, MODES, type Pos } from './rechnen.ts';
 
 /** Signaturen aus den Bytes lesen. Dateiname und HTTP-Medientyp sind hierfür ohne Bedeutung. */
@@ -125,7 +125,11 @@ export function pruefeBelegpreis(fare: Belegpreis, ctx: { beleg: Beleg; alleDesB
 			notes.push(`Preis je km außerhalb des üblichen Bereichs (${number(rate)} €/km)`);
 		}
 	}
-	if (fare.waehrung !== 'EUR' && !fare.kurs) notes.push('Kurs fehlt');
+	if (fare.waehrung !== 'EUR' && !fare.kurs && fare.zaehlt !== false) notes.push('Kurs fehlt');
+	if (fare.zaehlt !== false && (fare.besonderheit === 'mehrere_startorte' || fare.besonderheit === 'sonstiges')) {
+		const text = fare.besonderheitText || (fare.besonderheit === 'mehrere_startorte' ? 'mehrere Startorte' : 'sonstiges');
+		notes.push(`Besonderheit (${text}): prüfen, ob der Preis in die Auswertung gehört`);
+	}
 	for (const [key, field] of Object.entries(fare.felder)) {
 		if (field.konfidenz < EINST.beleg_konfidenz_min) notes.push(`Feld ${key} unter der Konfidenzschwelle (${number(field.konfidenz)})`);
 	}
@@ -157,7 +161,7 @@ function auswerten(fares: StatistikPreis[], value: (fare: StatistikPreis) => num
 	};
 }
 
-const eligible = (fare: StatistikPreis) => fare.geprueft && fare.proPersonEur != null && fare.km != null && !!fare.schule && !!fare.ziel;
+const eligible = (fare: StatistikPreis) => fare.zaehlt !== false && fare.geprueft && fare.proPersonEur != null && fare.km != null && !!fare.schule && !!fare.ziel;
 const close = (a: Pos, b: Pos) => haversine(a, b) <= EINST.beleg_relation_km;
 const sameRoute = (fare: StatistikPreis, from: Pos, to: Pos) =>
 	(close(fare.schule!, from) && close(fare.ziel!, to)) || (close(fare.schule!, to) && close(fare.ziel!, from));
@@ -192,8 +196,8 @@ export function mitSchulen(fares: readonly Belegpreis[], schools: readonly Schoo
 	const map = new Map(schools.map((s) => [s.id, s]));
 	return fares.flatMap((fare) => {
 		const school = fare.school ? map.get(fare.school) : undefined;
-		if ((!fare.geprueft && !vorlaeufig) || school?.lat == null || school.lon == null) return [];
-		return [{ ...fare, schule: { lat: school.lat, lon: school.lon, land: school.country } }];
+		if (fare.zaehlt === false || (!fare.geprueft && !vorlaeufig) || school?.lat == null || school.lon == null) return [];
+		return [{ ...mitStandard('belegpreis', fare), schule: { lat: school.lat, lon: school.lon, land: school.country } }];
 	});
 }
 
@@ -216,7 +220,8 @@ export function belegAuswertung(fares: readonly Belegpreis[], schools: readonly 
 		stats.ausreisser.forEach((id) => ausreisser.add(id));
 		return {
 			school: first.school, ziel: first.ziel!.name, von: first.von, nach: first.nach, land: first.schule!.land,
-			mode: first.mode, ...stats, ...rounded(stats)
+			mode: first.mode, ...stats, ...rounded(stats),
+			routen: [...new Set(items.map(f => f.route.trim()).filter(Boolean))].slice(0, 5)
 		};
 	});
 	const laender = [...lands.values()].map((items) => {

@@ -485,3 +485,100 @@ test('Alte Projektwochenhinweise werden beim Anzeigen und bei der Sammelübernah
 	assert.equal(accepted, 1);
 	assert.deepEqual(skipped.map(p => p.id), [ohne.id]);
 });
+
+test('Altdokumente ohne Korrekturfelder werden gelesen, geändert, gezählt und erledigt', async () => {
+	const t = await setup();
+	const altbeleg = { ...beleg, status:'pruefen', datei:null };
+	const altpreis = { ...base, beleg:altbeleg.id, school:t.school, event:t.event, geprueft:false };
+	await t.store.put('beleg', altbeleg);
+	await t.store.put('belegpreis', altpreis);
+	const alt = await run(t.env, 'receipts');
+	assert.deepEqual([alt.belege[0].anmerkung, alt.belege[0].lesefehler, alt.belege[0].erledigtAm, alt.belege[0].zustand], ['', null, null, 'pruefen']);
+	assert.deepEqual([alt.preise[0].route, alt.preise[0].besonderheit, alt.preise[0].besonderheitText, alt.preise[0].zaehlt], ['', null, '', true]);
+	const { fare } = await run(t.env, 'fare_put', { fare:{ id:altpreis.id, route:'Start – Ziel' } });
+	assert.equal(fare.zaehlt, true);
+	await run(t.env, 'receipt_resolve', { beleg:altbeleg.id, anmerkung:'Fahrt geprüft' });
+	assert.equal((await run(t.env, 'receipt_stats')).geprueft, 1);
+	assert.equal((await run(t.env, 'receipts')).belege[0].anmerkung, 'Fahrt geprüft');
+});
+
+test('Sonderpreise halten die Belegsumme vollständig und beeinflussen die Statistik nicht', async () => {
+	const t = await setup(), { beleg: neu } = await t.add();
+	const fare = payload({ beleg:neu.id, school:t.school, betrag:200, route:'Start – Ziel', geprueft:true });
+	await run(t.env, 'receipt_update', { beleg:neu.id, summe:250, waehrung:'EUR' });
+	const ausnahme = await run(t.env, 'fare_put', { fare:{ ...fare, betrag:50, besonderheit:'lehrerwechsel' } });
+	assert.equal(ausnahme.fare.zaehlt, false);
+	const { fare: regulaer } = await run(t.env, 'fare_put', { fare });
+	const preise = (await run(t.env, 'receipts')).preise;
+	assert.ok(preise.every(p => !p.hinweise.some(h => h.includes('Teilbeträge'))));
+
+	const stats = await run(t.env, 'receipt_stats');
+	assert.deepEqual([stats.geprueft, stats.ausgenommen, stats.relationen[0].anzahl], [1, 1, 1]);
+	assert.deepEqual(stats.relationen[0].routen, ['Start – Ziel']);
+	assert.equal(stats.relationen[0].median, regulaer.proPersonEur);
+	const { belegStatistik } = await logic();
+	const anfrage = { von:school, nach:ziel, land:'DE', mode:'bahn' };
+	const probes = Array.from({ length:5 }, (_, i) => ({ ...base, id:'bp-x' + i, schule:school, zaehlt:false }));
+	assert.equal(belegStatistik(probes, anfrage), null);
+	for (let i = 0; i < 3; i++) await run(t.env, 'fare_put', { fare:{ ...fare, betrag:50, zaehlt:false } });
+	const tool = await run(t.env, 'provider_run', { provider:'belege_historie', input:{
+		von:{ lat:52, lon:13, land:'DE' }, nach:{ lat:50, lon:10 }, datum:'2027-03-10', verkehrsmittel:'bahn'
+	} });
+	assert.equal(tool.result.status, 'leer');
+	const warn = await run(t.env, 'fare_put', { fare:{ ...fare, besonderheit:'mehrere_startorte', besonderheitText:'Zwei Orte' } });
+	assert.ok(warn.fare.hinweise.includes('Besonderheit (Zwei Orte): prüfen, ob der Preis in die Auswertung gehört'));
+	await assert.rejects(run(t.env, 'fare_put', { fare:{ ...fare, route:'X'.repeat(301) } }), e => e.status === 422);
+});
+
+test('Erledigen prüft erst alle Preise und erlaubt ausgenommene Preise ohne Zuordnung', async () => {
+	const t = await setup(), { beleg: neu } = await t.add();
+	const { fare: gut } = await run(t.env, 'fare_put', { fare:payload({ beleg:neu.id, school:t.school }) });
+	const { fare: offen } = await run(t.env, 'fare_put', { fare:payload({ beleg:neu.id, school:null, event:null }) });
+	const vorher = await run(t.env, 'receipts');
+	await assert.rejects(run(t.env, 'receipt_resolve', { beleg:neu.id, anmerkung:'Test' }),
+		e => e.status === 422 && e.message.includes(offen.id) && /Schule.*Zielort/.test(e.message));
+	assert.deepEqual(await run(t.env, 'receipts'), vorher);
+	await run(t.env, 'fare_put', { fare:{ id:offen.id, zaehlt:false } });
+	await run(t.env, 'receipt_resolve', { beleg:neu.id, anmerkung:'Fahrt geprüft' });
+	const nachher = await run(t.env, 'receipts');
+	assert.ok(nachher.preise.every(p => p.geprueft));
+	const datum = t.env.now().toISOString();
+	assert.deepEqual([nachher.belege[0].zustand, nachher.belege[0].erledigtAm, nachher.belege[0].aufbewahrenBis,
+		nachher.belege[0].anmerkung], ['erledigt', datum, calc.addDays(datum.slice(0, 10), 90), 'Fahrt geprüft']);
+	await run(t.env, 'receipt_update', { beleg:neu.id, status:'pruefen' });
+	assert.equal((await run(t.env, 'receipts')).belege[0].erledigtAm, null);
+	await run(t.env, 'fare_put', { fare:{ id:gut.id, geprueft:false } });
+	await run(t.env, 'receipt_update', { beleg:neu.id, lesefehler:'Lesen fehlgeschlagen' });
+	await run(t.env, 'fares_accept', { fares:[gut.id] });
+	const erledigt = (await run(t.env, 'receipts')).belege[0];
+	assert.equal(erledigt.zustand, 'erledigt');
+	assert.equal(erledigt.lesefehler, null);
+});
+
+test('Belege zeigen alle fünf Zustände und das Löschen der Datei erhält Beleg und Preise', async () => {
+	const t = await setup(), { beleg: neu } = await t.add();
+	const akt = async () => (await run(t.env, 'receipts')).belege[0];
+	assert.equal((await akt()).zustand, 'ungelesen');
+	await run(t.env, 'receipt_update', { beleg:neu.id, lesefehler:'Datei konnte nicht gelesen werden' });
+	assert.equal((await akt()).zustand, 'fehler');
+	await assert.rejects(run(t.env, 'receipt_resolve', { beleg:neu.id }), e => e.status === 422);
+	await run(t.env, 'receipt_resolve', { beleg:neu.id, ohnePreise:true });
+	assert.equal((await akt()).zustand, 'erledigt');
+	await assert.rejects(run(t.env, 'receipt_update', { beleg:neu.id, lesefehler:'X'.repeat(201) }), e => e.status === 422);
+	await run(t.env, 'fare_put', { fare:payload({ beleg:neu.id, school:null, event:null }) });
+	const pruefen = await akt();
+	assert.equal(pruefen.zustand, 'pruefen');
+	assert.equal(pruefen.erledigtAm, null);
+	assert.equal(pruefen.offen, 2);
+	await run(t.env, 'receipt_update', { beleg:neu.id, status:'verworfen' });
+	assert.equal((await akt()).zustand, 'verworfen');
+	t.files.failRemove = true;
+	await assert.rejects(run(t.env, 'receipt_file_delete', { beleg:neu.id }), e => e.status === 502);
+	assert.ok((await akt()).datei);
+	t.files.failRemove = false;
+	await run(t.env, 'receipt_file_delete', { beleg:neu.id });
+	assert.equal((await akt()).datei, null);
+	assert.equal((await akt()).aufbewahrenBis, null);
+	assert.equal((await run(t.env, 'receipts')).preise.length, 1);
+	assert.equal(await t.files.read(neu.sha256), null);
+});

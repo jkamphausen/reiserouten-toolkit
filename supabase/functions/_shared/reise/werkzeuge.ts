@@ -5,7 +5,7 @@
  * Keine KI: Auswahl, Sortierung, Schätzung und Texte folgen den Regeln in config/*.json.
  */
 import {
-	BELEG_DATEIBYTES, BELEG_MODES, BELEG_XLSX, belegDatum, belegHash, bestPrice, Fail, validate,
+	BELEG_DATEIBYTES, BELEG_MODES, BELEG_STANDARD, BELEGPREIS_STANDARD, BELEG_XLSX, belegDatum, belegHash, bestPrice, Fail, mitStandard, validate,
 	type AnyDoc, type Beleg, type Belegpreis, type Env, type Event, type Group, type Kind,
 	type Leg, type LogState, type Option, type Price, type School, type Station
 } from './modell.ts';
@@ -40,7 +40,7 @@ async function open(env: Env) {
 	const all = async <T extends AnyDoc>(kind: Kind): Promise<T[]> => {
 		if (!cache.has(kind)) {
 			const list = await env.store.list<T>(kind);
-			cache.set(kind, new Map(list.map((d) => [d.id, d])));
+			cache.set(kind, new Map(list.map(d => [d.id, mitStandard(kind, d)])));
 			for (const d of list) saved.set(`${kind}:${d.id}`, JSON.stringify(d));
 		}
 		return [...cache.get(kind)!.values()] as T[];
@@ -398,9 +398,9 @@ async function tariffsForDirection(db: Db, env: Env, g: Group, school: School, e
 // ---------- Belege ----------
 const BELEG_LIMIT = 1000;
 const PREIS_LIMIT = 2000;
-const BELEG_FELDER = ['bezeichnung', 'typ', 'seiten', 'summe', 'waehrung', 'status', 'abzug'] as const;
+const BELEG_FELDER = ['bezeichnung', 'typ', 'seiten', 'summe', 'waehrung', 'status', 'abzug', 'anmerkung', 'lesefehler'] as const;
 const PREIS_FELDER = ('id beleg seite school event ziel dir mode von nach betrag waehrung kurs jugendliche erwachsene '
-	+ 'tarif gruppentarif buchungsdatum reisedatum herkunft felder geprueft notiz').split(' ');
+	+ 'tarif gruppentarif buchungsdatum reisedatum herkunft felder geprueft notiz route besonderheit besonderheitText zaehlt').split(' ');
 const BELEG_SPALTEN = ('schule ort land ziel richtung verkehrsmittel von nach betrag waehrung jugendliche erwachsene tarif '
 	+ 'gruppentarif buchungsdatum reisedatum buchungsnummer seite').split(' ');
 const belegOf = (db: Db, id: unknown) => db.get<Beleg>('beleg', id, 'Beleg');
@@ -450,8 +450,8 @@ function mitAktuellemZielhinweis(fare: Belegpreis): Belegpreis {
 }
 function belegHinweise(fare: Belegpreis, beleg: Beleg, preise: readonly Belegpreis[]): string[] {
 	const hinweise = pruefeBelegpreis(fare, { beleg, alleDesBelegs: preise });
-	if (!fare.school) hinweise.push(fare.hinweise.find(text => text.startsWith(`${SCHULE_OFFEN} (`)) ?? SCHULE_OFFEN);
-	if (!fare.ziel) hinweise.push(ZIEL_OFFEN);
+	if (fare.zaehlt !== false && !fare.school) hinweise.push(fare.hinweise.find(text => text.startsWith(`${SCHULE_OFFEN} (`)) ?? SCHULE_OFFEN);
+	if (fare.zaehlt !== false && !fare.ziel) hinweise.push(ZIEL_OFFEN);
 	return hinweise;
 }
 
@@ -517,7 +517,12 @@ async function weiseBelegpreisZu(db: Db, fare: Belegpreis, input: Partial<Belegp
 	}
 }
 
-async function aktualisiereBeleg(db: Db, beleg: Beleg, statusNeu = true) {
+function belegMitStatus(beleg: Beleg, status: Beleg['status'], now: Date): Beleg {
+	return status === 'fertig' ? { ...beleg, status, erledigtAm: beleg.erledigtAm ?? now.toISOString(), lesefehler: null }
+		: { ...beleg, status, erledigtAm: null };
+}
+
+async function aktualisiereBeleg(db: Db, env: Env, beleg: Beleg, statusNeu = true) {
 	const preise = (await db.all<Belegpreis>('belegpreis')).filter((f) => f.beleg === beleg.id);
 	const verworfen = beleg.status === 'verworfen';
 	for (const f of preise) {
@@ -527,7 +532,7 @@ async function aktualisiereBeleg(db: Db, beleg: Beleg, statusNeu = true) {
 	}
 	if (statusNeu && !verworfen) {
 		const status = preise.length === 0 ? 'neu' : preise.every((f) => f.geprueft) ? 'fertig' : 'pruefen';
-		await db.save('beleg', { ...beleg, status });
+		await db.save('beleg', belegMitStatus(beleg, status, env.now()));
 	}
 }
 
@@ -547,7 +552,7 @@ async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: L
 		const defaults = {
 			id: `bp-${crypto.randomUUID()}`, seite: null, school: null, event: null, ziel: null,
 			von: '', nach: '', waehrung: 'EUR', tarif: '', gruppentarif: null, buchungsdatum: null,
-			herkunft: 'hand', felder: {}, notiz: '', geprueft: false
+			herkunft: 'hand', felder: {}, notiz: '', geprueft: false, ...BELEGPREIS_STANDARD
 		};
 		const gleicherKurs = old && (input.waehrung === undefined || input.waehrung === old.waehrung);
 		const manuellerKurs = input.kurs === undefined && gleicherKurs && old?.kursQuelle === 'von Hand' ? old.kurs : input.kurs;
@@ -557,6 +562,7 @@ async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: L
 			school: input.school === undefined ? old?.school ?? null : input.school,
 			event: input.event === undefined ? old?.event ?? null : input.event,
 			ziel: input.ziel === undefined ? old?.ziel ?? null : input.ziel,
+			zaehlt: input.zaehlt === undefined ? old?.zaehlt ?? (input.besonderheit !== 'lehrerwechsel') : input.zaehlt,
 			kurs: manuellerKurs === undefined ? null : manuellerKurs,
 			kursDatum: null, kursQuelle: null, buchungHash: booking, betragEur: null, proPersonEur: null,
 			km: null, vorlaufTage: null, hinweise: input.school === undefined ? old?.hinweise ?? [] : [],
@@ -707,7 +713,7 @@ async function importiereBelege(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf
 			errors.push({ line, message: err.message });
 		}
 	}
-	if (created) await aktualisiereBeleg(db, beleg);
+	if (created) await aktualisiereBeleg(db, env, beleg);
 	return { created, errors };
 }
 
@@ -835,7 +841,7 @@ export const TOOLS: Record<string, Tool> = {
 			if (!duplicate && belege.length >= BELEG_LIMIT) throw new Fail('Höchstens 1000 Belege je Arbeitsbereich.');
 			const datei = { media, bytes: bytes.length };
 			const beleg = duplicate ? { ...duplicate, art, datei, abzug: duplicate.abzug ?? null } : {
-				id: `blg-${sha256}`, sha256, art, datei, abzug: null, typ: p.typ ?? 'unbekannt',
+				id: `blg-${sha256}`, sha256, art, ...BELEG_STANDARD, datei, typ: p.typ ?? 'unbekannt',
 				bezeichnung: p.bezeichnung ?? `Beleg ${sha256.slice(0, 8)}`, seiten: p.seiten ?? null,
 				eingang: env.now().toISOString(), summe: p.summe ?? null, waehrung: p.waehrung ?? null, status: 'neu'
 			} as Beleg;
@@ -868,8 +874,11 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), old = await belegOf(db, p.beleg), run = await startRun(env, p.run);
 			const start = Date.now();
 			const changes = Object.fromEntries(BELEG_FELDER.filter((key) => p[key] !== undefined).map((key) => [key, p[key]]));
-			const beleg = { ...old, datei: old.datei ?? null, abzug: old.abzug ?? null, ...changes };
+			const update = { ...old, ...changes };
+			const beleg = belegMitStatus(update, update.status, env.now());
 			try {
+				const fehler = validate('beleg', update);
+				if (fehler) throw new Fail(fehler);
 				await db.save('beleg', beleg);
 			} catch (err) {
 				await stufe(env, { run }, old)('Felder', 'fehler', 'Beleg konnte nicht geändert werden', start);
@@ -879,11 +888,60 @@ export const TOOLS: Record<string, Tool> = {
 			const verworfen = beleg.status === 'verworfen';
 			if (verworfen || beleg.summe !== old.summe || beleg.waehrung !== old.waehrung) {
 				const pruefung = Date.now();
-				await aktualisiereBeleg(db, beleg, false);
+				await aktualisiereBeleg(db, env, beleg, false);
 				const message = verworfen ? 'Teilbeträge geprüft und Freigaben zurückgenommen' : 'Teilbeträge geprüft';
 				await stufe(env, { run }, beleg)('Plausibilität', 'ok', message, pruefung);
 			}
 			return { beleg, run };
+		}
+	},
+
+	receipt_resolve: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			if (p.ohnePreise !== undefined && typeof p.ohnePreise !== 'boolean') throw new Fail('ohnePreise muss ein Schalter sein.');
+			const db = await open(env), beleg = await belegOf(db, p.beleg);
+			if (beleg.status === 'verworfen') throw new Fail('Der Beleg ist verworfen.');
+			const preise = (await db.all<Belegpreis>('belegpreis')).filter(f => f.beleg === beleg.id);
+			if (!preise.length && p.ohnePreise !== true) throw new Fail('Der Beleg hat keine Preise. Bitte ausdrücklich ohne Preise erledigen.');
+			const now = env.now();
+			const fertig = belegMitStatus({
+				...beleg, anmerkung: p.anmerkung === undefined ? beleg.anmerkung : p.anmerkung as string
+			}, 'fertig', now);
+			const belegFehler = validate('beleg', fertig);
+			if (belegFehler) throw new Fail(belegFehler);
+			const geprueft = preise.map((fare, i) => {
+				if (fare.zaehlt !== false && !belegpreisVollstaendig(fare)) {
+					const fehlt = [
+						!fare.school && 'Schule', !fare.ziel && 'Zielort', fare.betragEur == null && 'Euro-Betrag',
+						fare.proPersonEur == null && 'Preis je Person', fare.km == null && 'Luftlinie'
+					].filter(Boolean);
+					throw new Fail(`Preis ${i + 1} (${fare.id}): Es fehlt: ${fehlt.join(', ')}.`);
+				}
+				const preis = { ...fare, geprueft: true, at: now.toISOString() };
+				const fehler = validate('belegpreis', preis);
+				if (fehler) throw new Fail(`Preis ${i + 1} (${fare.id}): ${fehler}`);
+				return preis;
+			});
+			// Erst alle Pflichtangaben prüfen, dann schreiben.
+			for (const preis of geprueft) await db.save('belegpreis', preis);
+			await db.save('beleg', fertig);
+			await stufe(env, { run: await startRun(env) }, fertig)('Erledigen', 'ok', `${geprueft.length} Preise übernommen`, Date.now());
+			return { beleg: fertig, accepted: geprueft.length };
+		}
+	},
+
+	receipt_file_delete: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const db = await open(env), beleg = await belegOf(db, p.beleg);
+			if (!beleg.datei) return { beleg };
+			const start = Date.now();
+			await env.files.remove([beleg.sha256]);
+			const ohneDatei = { ...beleg, datei: null };
+			await db.save('beleg', ohneDatei);
+			await stufe(env, { run: await startRun(env) }, beleg)('Datei löschen', 'ok', 'Originaldatei gelöscht', start);
+			return { beleg: ohneDatei };
 		}
 	},
 
@@ -911,7 +969,7 @@ export const TOOLS: Record<string, Tool> = {
 			const beleg = await belegOf(db, input?.beleg ?? old?.beleg);
 			const run = await startRun(env, p.run);
 			const fare = await speichereBelegpreis(db, env, beleg, p, { run });
-			await aktualisiereBeleg(db, beleg);
+			await aktualisiereBeleg(db, env, beleg);
 			return { fare, run };
 		}
 	},
@@ -922,7 +980,7 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), fare = await db.get<Belegpreis>('belegpreis', p.fare, 'Belegpreis');
 			const beleg = await belegOf(db, fare.beleg), run = await startRun(env, p.run), start = Date.now();
 			await db.drop('belegpreis', fare.id);
-			await aktualisiereBeleg(db, beleg);
+			await aktualisiereBeleg(db, env, beleg);
 			await stufe(env, { run, event: fare.event ?? undefined }, beleg)('Zuordnung', 'ok', 'Belegpreis gelöscht', start);
 			return { fare: fare.id, deleted: true, run };
 		}
@@ -953,7 +1011,15 @@ export const TOOLS: Record<string, Tool> = {
 			const pruefliste = preise.filter((f) => !f.geprueft).sort((a, b) =>
 				Number(b.hinweise.length > 0) - Number(a.hinweise.length > 0) || konfidenz(a) - konfidenz(b));
 			return {
-				belege: belege.map(beleg => ({ ...beleg, datei: beleg.datei ?? null, abzug: beleg.abzug ?? null })),
+				belege: belege.map(beleg => {
+					const eigene = preise.filter(f => f.beleg === beleg.id);
+					const zustand = beleg.status === 'verworfen' ? 'verworfen' : beleg.status === 'fertig' ? 'erledigt'
+						: eigene.length ? 'pruefen' : beleg.lesefehler ? 'fehler' : 'ungelesen';
+					const offen = eigene.reduce((n, f) => n + (f.geprueft ? 0 : f.hinweise.length), 0);
+					const aufbewahrenBis = zustand === 'erledigt' && beleg.datei && beleg.erledigtAm
+						? addDays(beleg.erledigtAm.slice(0, 10), EINST.beleg_datei_tage) : null;
+					return { ...beleg, zustand, offen, aufbewahrenBis };
+				}),
 				preise, pruefliste: pruefliste.map((f) => f.id), limits: { bytes: BELEG_DATEIBYTES }
 			};
 		}
@@ -967,7 +1033,7 @@ export const TOOLS: Record<string, Tool> = {
 				|| !ids.every(id => typeof id === 'string' && /^[A-Za-z0-9_.:-]{1,120}$/.test(id)))) {
 				throw new Fail('Ungültige Liste von Belegpreisen.');
 			}
-			const db = await open(env), run = await startRun(env);
+			const db = await open(env), run = await startRun(env, p.run);
 			const preise = (await db.all<Belegpreis>('belegpreis')).map(mitAktuellemZielhinweis);
 			const preisMap = new Map(preise.map(f => [f.id, f]));
 			const belegMap = new Map((await db.all<Beleg>('beleg')).map(b => [b.id, b]));
@@ -982,7 +1048,7 @@ export const TOOLS: Record<string, Tool> = {
 				}
 				if (!jeBeleg.has(beleg)) jeBeleg.set(beleg, 0);
 				const grund = fare.geprueft ? 'Bereits geprüft' : beleg.status === 'verworfen' ? 'Beleg verworfen'
-					: !belegpreisVollstaendig(fare) ? 'Pflichtangaben fehlen' : fare.hinweise.length ? 'Hinweise offen' : null;
+					: fare.zaehlt !== false && !belegpreisVollstaendig(fare) ? 'Pflichtangaben fehlen' : fare.hinweise.length ? 'Hinweise offen' : null;
 				if (grund) {
 					skipped.push({ id, grund });
 					continue;
@@ -993,7 +1059,7 @@ export const TOOLS: Record<string, Tool> = {
 			}
 			for (const [beleg, count] of jeBeleg) {
 				const start = Date.now();
-				if (count) await aktualisiereBeleg(db, beleg);
+				if (count) await aktualisiereBeleg(db, env, beleg);
 				await stufe(env, { run }, beleg)('Sammelübernahme', count ? 'ok' : 'leer', `${count} Preise übernommen`, start);
 			}
 			return { accepted, skipped };
@@ -1009,7 +1075,8 @@ export const TOOLS: Record<string, Tool> = {
 			const verworfen = new Set((await db.all<Beleg>('beleg')).filter(b => b.status === 'verworfen').map(b => b.id));
 			const aktiv = preise.filter(f => !verworfen.has(f.beleg));
 			return { ...belegAuswertung(aktiv, await db.all<School>('school'), vorlaeufig), anzahl: preise.length,
-				geprueft: aktiv.filter(f => f.geprueft).length, vorlaeufig, stand: env.now().toISOString() };
+				geprueft: aktiv.filter(f => f.geprueft && f.zaehlt !== false).length,
+				ausgenommen: aktiv.filter(f => f.geprueft && f.zaehlt === false).length, vorlaeufig, stand: env.now().toISOString() };
 		}
 	},
 

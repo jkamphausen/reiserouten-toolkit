@@ -22,6 +22,7 @@
     "pause_min": 15,
     "protokoll_tage": 90,
     "beleg_konfidenz_min": 0.8,
+    "beleg_datei_tage": 90,
     "teilnahmebeitrag_eur": 100,
     "beleg_min_anzahl": 5,
     "beleg_relation_km": 30,

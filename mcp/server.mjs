@@ -108,7 +108,11 @@ const TOOLS = [
 		inputSchema: obj({ sha256: SHA256, art: BELEG_ART,
 			...BELEG_DATEN, run: RUN }, ['sha256', 'art']) },
 	{ name: 'receipt_update', writes: true, description: 'Ändert die Metadaten eines Belegs.',
-		inputSchema: obj({ beleg: BELEG, ...BELEG_DATEN, abzug: nullable('number'), status: enumOf('neu', 'pruefen', 'fertig', 'verworfen'), run: RUN }, ['beleg']) },
+		inputSchema: obj({ beleg: BELEG, ...BELEG_DATEN, anmerkung: str('Anmerkung ohne Personennamen'), lesefehler: nullable('string'), abzug: nullable('number'), status: enumOf('neu', 'pruefen', 'fertig', 'verworfen'), run: RUN }, ['beleg']) },
+	{ name: 'receipt_resolve', writes: true, description: 'Übernimmt die Preise eines Belegs und setzt ihn auf erledigt.',
+		inputSchema: obj({ beleg: BELEG, anmerkung: str('Anmerkung ohne Personennamen'), ohnePreise: { type: 'boolean' } }, ['beleg']) },
+	{ name: 'receipt_file_delete', writes: true, description: 'Löscht die Originaldatei und erhält den Beleg samt Preisen.',
+		inputSchema: obj({ beleg: BELEG }, ['beleg']) },
 	{ name: 'receipt_delete', writes: true, description: 'Löscht den Beleg, seine Originaldatei und Belegpreise.',
 		inputSchema: obj({ beleg: BELEG, run: RUN }, ['beleg']) },
 	{ name: 'fare_put', writes: true, description: 'Erfasst oder ändert die Preisfelder eines Belegs. Keine Personennamen übergeben. '
@@ -127,6 +131,8 @@ const TOOLS = [
 				felder: { type: 'object', additionalProperties: obj({
 					fundstelle: str('Seite oder Tabellenzelle'), konfidenz: { type: 'number', minimum: 0, maximum: 1 }
 				}, ['fundstelle', 'konfidenz']) },
+				route: str('Reiseweg ohne Personennamen'), besonderheit: { enum: [null, 'lehrerwechsel', 'mehrere_startorte', 'sonstiges'] },
+				besonderheitText: str('Beschreibung des Sonderfalls ohne Personennamen'), zaehlt: { type: 'boolean' },
 				geprueft: { type: 'boolean' }, notiz: str('Kurze Notiz ohne Personennamen')
 			}),
 			zuordnung: obj({ schule: str('Schulkennung oder Schulname'), ort: str('Ort der Gruppe'),

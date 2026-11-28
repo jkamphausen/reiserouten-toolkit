@@ -56,10 +56,14 @@ export const BELEG_MEDIEN = [
 	'application/octet-stream'
 ] as const;
 export type BelegMedia = (typeof BELEG_MEDIEN)[number];
+export const BESONDERHEITEN = ['lehrerwechsel', 'mehrere_startorte', 'sonstiges'] as const;
 export interface Beleg {
 	id: string; sha256: string; art: (typeof BELEG_ARTEN)[number]; typ: (typeof BELEG_TYPEN)[number];
 	datei: { media: BelegMedia; bytes: number } | null;
 	abzug: number | null;
+	anmerkung: string; // Keine Personennamen.
+	lesefehler: string | null;
+	erledigtAm: string | null;
 	bezeichnung: string; // Keine Personennamen.
 	seiten: number | null; eingang: string; summe: number | null; waehrung: string | null; status: (typeof BELEG_STATUS)[number];
 }
@@ -75,9 +79,22 @@ export interface Belegpreis {
 	buchungHash: string | null; herkunft: 'hand' | 'tabelle' | 'ki'; felder: Record<string, FeldInfo>;
 	hinweise: string[]; geprueft: boolean;
 	notiz: string; // Keine Personennamen.
+	route: string; // Keine Personennamen.
+	besonderheit: (typeof BESONDERHEITEN)[number] | null;
+	besonderheitText: string;
+	zaehlt: boolean;
 	at: string;
 }
 export type AnyDoc = Event | School | Group | Option | Beleg | Belegpreis;
+export const BELEG_STANDARD = { datei: null, abzug: null, anmerkung: '', lesefehler: null, erledigtAm: null };
+export const BELEGPREIS_STANDARD = { route: '', besonderheit: null, besonderheitText: '', zaehlt: true };
+
+/** Dokumente vor Einführung der Korrekturansicht bleiben ohne Datenmigration benutzbar. */
+export function mitStandard<T extends AnyDoc>(kind: Kind, doc: T): T {
+	if (kind === 'beleg') return { ...BELEG_STANDARD, ...doc };
+	if (kind === 'belegpreis') return { ...BELEGPREIS_STANDARD, ...doc };
+	return doc;
+}
 
 const str = (v: unknown, max: number, min = 0) => typeof v === 'string' && v.length >= min && v.length <= max;
 const num = (v: unknown, lo: number, hi: number) => typeof v === 'number' && isFinite(v) && v >= lo && v <= hi;
@@ -116,9 +133,9 @@ const page = (v: unknown) => int(v, 1, 100000);
 const amount = (v: unknown) => num(v, 0, 1e6);
 const money = (v: unknown) => num(v, 0, Number.MAX_SAFE_INTEGER);
 
-const BELEG_KEYS = 'id sha256 art typ bezeichnung seiten eingang summe waehrung status datei abzug';
+const BELEG_KEYS = 'id sha256 art typ bezeichnung seiten eingang summe waehrung status datei abzug anmerkung lesefehler erledigtAm';
 const FARE_KEYS = 'id beleg seite school event ziel dir mode von nach betrag waehrung kurs kursDatum kursQuelle betragEur '
-	+ 'jugendliche erwachsene proPersonEur km tarif gruppentarif buchungsdatum reisedatum vorlaufTage buchungHash herkunft felder hinweise geprueft notiz at';
+	+ 'jugendliche erwachsene proPersonEur km tarif gruppentarif buchungsdatum reisedatum vorlaufTage buchungHash herkunft felder hinweise geprueft notiz at route besonderheit besonderheitText zaehlt';
 
 function belegError(b: Beleg, source: Record<string, unknown>): string | null {
 	if (!fields(source, BELEG_KEYS)) return 'Beleg enthält unbekannte Felder.';
@@ -127,6 +144,9 @@ function belegError(b: Beleg, source: Record<string, unknown>): string | null {
 	if (!str(b.bezeichnung, 120, 1) || !nullable(b.seiten, page) || !belegIso(b.eingang)) return 'Bezeichnung, Seiten oder Eingangsdatum ungültig.';
 	if (!nullable(b.summe, amount) || !nullable(b.waehrung, isCurrency)) return 'Summe oder Währung des Belegs ungültig.';
 	if (b.abzug !== undefined && !nullable(b.abzug, amount)) return 'Abzug der Teilnahmebeiträge ungültig.';
+	if (b.anmerkung !== undefined && !str(b.anmerkung, 1000)) return 'Anmerkung zu lang.';
+	if (b.lesefehler !== undefined && !nullable(b.lesefehler, v => str(v, 200))) return 'Lesefehler ungültig.';
+	if (b.erledigtAm !== undefined && !nullable(b.erledigtAm, belegIso)) return 'Zeitpunkt der Erledigung ungültig.';
 	// Vor der Einführung des Dateispeichers gespeicherte Belege haben noch kein Feld datei.
 	if (b.datei !== undefined && b.datei !== null && (!object(b.datei) || !fields(b.datei, 'media bytes')
 		|| !BELEG_MEDIEN.includes(b.datei.media) || !int(b.datei.bytes, 1, BELEG_DATEIBYTES))) return 'Belegdatei ungültig.';
@@ -143,7 +163,11 @@ function fareError(f: Belegpreis, source: Record<string, unknown>): string | nul
 		return 'Richtung, Verkehrsmittel oder Orte ungültig.';
 	}
 	if (!amount(f.betrag) || !isCurrency(f.waehrung)) return 'Betrag oder Währung ungültig.';
-	if (!int(f.jugendliche, 0, 60) || !int(f.erwachsene, 0, 20) || f.jugendliche + f.erwachsene < 1) return 'Personenzahlen ungültig.';
+	if ((f.route !== undefined && !str(f.route, 300)) || (f.besonderheitText !== undefined && !str(f.besonderheitText, 200))
+		|| (f.besonderheit != null && !BESONDERHEITEN.includes(f.besonderheit))
+		|| (f.zaehlt !== undefined && typeof f.zaehlt !== 'boolean')) return 'Reiseweg oder Sonderfall ungültig.';
+	if (!int(f.jugendliche, 0, 60) || !int(f.erwachsene, 0, 20)
+		|| (f.zaehlt !== false && f.jugendliche + f.erwachsene < 1)) return 'Personenzahlen ungültig.';
 	if (!nullable(f.kurs, (v) => typeof v === 'number' && v > 0 && Number.isFinite(v))
 		|| !nullable(f.kursDatum, belegDatum) || !nullable(f.kursQuelle, (v) => str(v, 300, 1))) return 'Kursangaben ungültig.';
 	if (!nullable(f.betragEur, money) || !nullable(f.proPersonEur, money) || !nullable(f.km, (v) => num(v, 0, 20020))) return 'Berechnete Beträge oder Distanz ungültig.';
@@ -155,7 +179,7 @@ function fareError(f: Belegpreis, source: Record<string, unknown>): string | nul
 		&& fields(v, 'fundstelle konfidenz') && str(v.fundstelle, 200) && num(v.konfidenz, 0, 1))) return 'Fundstellen oder Konfidenz ungültig.';
 	if (!Array.isArray(f.hinweise) || f.hinweise.length > 40 || !f.hinweise.every((v) => str(v, 300))
 		|| typeof f.geprueft !== 'boolean' || !str(f.notiz, 300) || !belegIso(f.at)) return 'Hinweise, Prüfung, Notiz oder Stand ungültig.';
-	if (f.geprueft && (f.school === null || f.ziel === null || f.betragEur === null || f.proPersonEur === null || f.km === null)) {
+	if (f.geprueft && f.zaehlt !== false && (f.school === null || f.ziel === null || f.betragEur === null || f.proPersonEur === null || f.km === null)) {
 		return 'Zum Prüfen fehlen Schule, Zielort, Euro-Betrag, Preis pro Person oder Luftlinie.';
 	}
 	return null;
