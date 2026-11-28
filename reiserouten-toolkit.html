@@ -153,6 +153,7 @@
   .compare .budget-line, .compare .mode-price{ white-space:nowrap; font-variant-numeric:tabular-nums; }
   .compare .budget-line, .compare .mode-price, .compare .diff{ font-size:11px; }
   .compare .warn-symbol{ color:var(--warn); }
+  .compare .diff .src{ white-space:normal; overflow-wrap:anywhere; }
   .covered{ color:var(--ok); }
   .compare .light{ display:flex; gap:3px; font-size:11px; }
   .compare .light i{ width:8px; height:8px; }
@@ -565,23 +566,30 @@ let cmpTimer = null;
 function loadCompare(now){
   clearTimeout(cmpTimer);
   cmpTimer = setTimeout(async () => {
-    if (!["woche", "karte"].includes(ui.view) || !ev(ui.id)) return;
-    const id = ui.id;
+    const event = ui.view === "karte" ? ui.id : weekId();
+    if (!event || !ev(event) || HOST?.status() !== "in") return;
+    const scope = currentScope();
     try {
-      const comparison = await HOST.run("compare_event", { event: id });
-      if (ui.id !== id || !["woche", "karte"].includes(ui.view)) return;
-      ui.cmp = comparison; ui.cmpFor = id;
-      if (!ui.busy || ui.progress) render();
-    } catch (e){ if (ui.id === id) toast(e.message); }
+      const comparison = await HOST.run("compare_event", { event });
+      if (currentScope() !== scope) return;
+      ui.cmp = comparison; ui.cmpFor = event;
+      if (ui.view === "schule"){
+        qs("#view").innerHTML = viewSchule();
+        const overview = qs("#schoolOverview");
+        if (overview) overview.outerHTML = schoolOverview();
+      } else if (!ui.busy || ui.progress) render();
+    } catch (e){ if (currentScope() === scope) toast(e.message); }
   }, now ? 0 : 500);
 }
+
 function applyRemote(changes){
   for (const c of changes){
     const list = D[c.list]; if (!list) continue;
     const i = list.findIndex(x => x.id === c.key);
     if (c.item){ if (i >= 0) list[i] = c.item; else list.push(c.item); } else if (i >= 0) list.splice(i, 1);
   }
-  if (ui.view === "woche" || ui.view === "karte") loadCompare(); else if (!ui.busy) render();
+  if (["woche", "karte", "schule"].includes(ui.view)) loadCompare();
+  else if (!ui.busy) render();
 }
 
 /* ---------- Routen: #/wochen · #/woche/<id> · #/schule/<gruppe> · #/karte/<id> · #/quellen ---------- */
@@ -595,6 +603,7 @@ function applyRoute(){
   if ((ui.view === "woche" || ui.view === "karte") && !ui.id) ui.view = "wochen";
   if (ui.view === "schule" && !D.groups.some(g => g.id === ui.id)) ui.view = "wochen";
   if (ui.view === "woche" || ui.view === "karte"){ try { localStorage.setItem("reiserouten-toolkit-event", ui.id); } catch(e){} if (ui.cmpFor !== ui.id) ui.cmp = null; loadCompare(true); }
+  if (ui.view === "schule") loadCompare(true);
   if (previous !== currentScope()) stopPolling(ui.progress);
   if (ui.view === "quellen" && HOST?.status() === "in") void loadStatus();
   if (HOST?.status() === "in" && ["woche", "schule"].includes(ui.view)) void loadWeekPanels();
@@ -708,6 +717,7 @@ const infeasible = o => Boolean(o.violations?.length);
 const violationFlag = texts => `<span class="warn-symbol" aria-label="Nicht machbar" title="${esc(texts.join("\n"))}">⚠</span>`;
 
 function modeCell(c, mode){
+  if (c.hidden) return `<td title="${esc(c.note)}">–</td>`;
   const unavailable = c.note?.includes("keine machbare Verbindung gefunden");
   const note = c.note ? `<div class="clip muted" title="${esc(c.note)}">
     ${unavailable ? violationFlag([c.note]) : ""} ${esc(c.note)}</div>` : "";
@@ -726,7 +736,22 @@ function modeCell(c, mode){
     ${c.covered === true ? `<span class="covered" title="Budget deckt diese Option" aria-label="Budget deckt diese Option">✓</span>` : ""}</div>`}</td>`;
 }
 const SORT = { school: r => r.school.name.toLowerCase(), persons: r => r.persons, km: r => r.km ?? -1, budget: r => r.budget ? r.budget.green : -1, bahn: r => r.modes.bahn.total ?? 1e9, fernbus: r => r.modes.fernbus.total ?? 1e9, flug: r => r.modes.flug.total ?? 1e9, diff: r => r.diff ?? -1e9, light: r => ["gruen", "gelb", "rot", "offen"].indexOf(r.light) };
-const diffSources = r => `Berechnete Differenz · ${budgetMeta(r.budget)} · ${partSources(r.modes[r.recommended.mode])}`;
+function recommendationName(row){
+  if (row.recommended.mode !== "gemischt") return MODE[row.recommended.mode];
+  const { hin, rueck } = row.chosen.modes;
+  return `gewählte Reise (${MODE[hin]} hin, ${MODE[rueck]} rück)`;
+}
+function recommendationSources(row){
+  if (row.recommended.mode !== "gemischt") return partSources(row.modes[row.recommended.mode]);
+  const parts = ["hin", "rueck"].flatMap(dir => row.modes[row.chosen.modes[dir]].parts.filter(part => part.dir === dir));
+  return partSources({ parts });
+}
+function expensiveMark(row, compact = false){
+  if (!row.expensive) return "";
+  return compact ? ` <span class="tag compact warn" aria-label="Expensive Travel prüfen" title="${esc(row.expensiveHint)}">⚠</span>`
+    : mark("Expensive Travel prüfen", row.expensiveHint, "warn");
+}
+const diffSources = r => `Berechnete Differenz · ${budgetMeta(r.budget)} · ${recommendationSources(r)}`;
 const diffAmount = r => (r.diff > 0 ? "+" : "") + eur(r.diff);
 function viewWoche(){
   const e = ev(ui.id), c = ui.cmp;
@@ -749,7 +774,7 @@ function viewWoche(){
       <td class="num">${r.km == null ? "–" : esc(r.km.toLocaleString("de-DE")) + " km"}<div class="src clip" title="${esc([r.band, r.warning].filter(Boolean).join(" · "))}">${r.warning ? `<span class="warn-symbol" aria-label="Bandgrenze">⚠</span> ` : ""}${esc(r.band || "")}</div></td>
       <td class="num budget-line">${r.budget ? `${esc(eur(r.budget.green))} ${budgetMark(r.budget, true, true)} · ${esc(eur(r.budget.nonGreen))} ${budgetMark(r.budget, false, true)}` : "–"}</td>
       ${MODES.map(m => modeCell(r.modes[m], m)).join("")}
-      <td class="num diff">${!r.recommended ? "–" : `<strong style="color:var(${r.diff < 0 ? "--err" : "--ok"})">${esc(diffAmount(r))}</strong> ${mark("Δ", diffSources(r), "compact")}<div class="src">gegen ${esc(MODE[r.recommended.mode])}</div>`}</td>
+      <td class="num diff">${!r.recommended ? "–" : `<strong style="color:var(${r.diff < 0 ? "--err" : "--ok"})">${esc(diffAmount(r))}</strong> ${mark("Δ", diffSources(r), "compact")}${expensiveMark(r, true)}<div class="src">gegen ${esc(recommendationName(r))}</div>`}</td>
       <td><span class="light ${esc(r.light)}" title="${esc(r.lightText)}"><i></i>${esc(lightLabel)}</span></td></tr>`;
     }).join("")}
     </tbody></table>
@@ -765,7 +790,7 @@ function sideWoche(){
   const e = ev(ui.id), c = ui.cmp, s = c && c.sums;
   const lands = c ? [...new Set(c.rows.map(r => r.school.country))].sort() : [];
   const budgets = c ? c.rows.filter(r => r.budget).map(r => budgetMeta(r.budget)) : [];
-  const recommended = c ? c.rows.filter(r => r.recommended).map(r => `${r.school.name} · ${MODE[r.recommended.mode]} · ${partSources(r.modes[r.recommended.mode])}`) : [];
+  const recommended = c ? c.rows.filter(r => r.recommended).map(r => `${r.school.name} · ${recommendationName(r)} · ${recommendationSources(r)}`) : [];
   return `<section class="panel stack">
     <p class="muted small">${esc(e.place)} · ${esc(dmy(e.arrivalDate))} bis ${esc(dmy(e.departureDate))} · Ankunft bis ${esc(e.latestArrival)}, Abfahrt ab ${esc(e.earliestDeparture)}</p>
     ${s ? `<div class="kpis"><div class="kpi"><span class="lbl">Schulen</span><b>${esc(s.schools)}</b></div><div class="kpi"><span class="lbl">Personen</span><b>${esc(s.persons)}</b></div>
@@ -1135,11 +1160,17 @@ function optionCard(o){
       </div>
     </div></article>`;
 }
+function schoolComparison(group){
+  return ui.cmpFor === group.event ? ui.cmp?.rows.find(row => row.group === group.id) : null;
+}
 function viewSchule(){
   const g = D.groups.find(x => x.id === ui.id), s = D.schools.find(x => x.id === g.school), e = ev(g.event);
+  const comparison = schoolComparison(g);
+  const visible = MODES.filter(mode => mode !== "flug" || (comparison && !comparison.modes.flug.hidden));
   const col = dir => {
-    const mine = D.options.filter(o => o.group === g.id && o.dir === dir).sort((a, b) => Number(infeasible(a)) - Number(infeasible(b)) || a.rank - b.rank);
-    const modes = MODES.map(mode => {
+    const mine = D.options.filter(o => o.group === g.id && o.dir === dir && visible.includes(o.mode))
+      .sort((a, b) => Number(infeasible(a)) - Number(infeasible(b)) || a.rank - b.rank);
+    const modes = visible.map(mode => {
       const options = mine.filter(o => o.mode === mode), note = g.notes?.[`${dir}.${mode}`];
       return options.length || note ? `<section class="stack route-mode"><h3>${esc(MODE[mode])}</h3>
         ${note ? `<p class="note warn">${esc(note)}</p>` : ""}${options.map(optionCard).join("")}</section>` : "";
@@ -1170,10 +1201,10 @@ function kiInfoLine(){
     ${esc(dollars(settings.monthLimitCents))}</p>`;
 }
 
-function sideSchule(){
+function schoolOverview(){
   const g = D.groups.find(x => x.id === ui.id), s = D.schools.find(x => x.id === g.school), b = g.budget;
-  const comparison = ui.cmpFor === g.event ? ui.cmp?.rows.find(r => r.group === g.id) : null;
-  return `<section class="panel stack">
+  const comparison = schoolComparison(g);
+  return `<section id="schoolOverview" class="panel stack">
     <h2>Schule</h2><p>${esc(s.place)}, ${esc(s.country)}</p>
     <div class="stack">
       <div><span class="lbl">Ort und Startbahnhof</span><p><strong>${s.confirmed ? "bestätigt" : "offen"}</strong> · ${s.station ? esc(s.station.name) : "kein Startbahnhof"}</p>
@@ -1183,10 +1214,16 @@ function sideSchule(){
         <span><strong>${esc(eur(b.nonGreen))}</strong> ${budgetMark(b, false, false)}</span></p><p class="src">Quelle: ${esc(budgetMeta(b))}</p>` : `<p class="src">noch nicht berechnet</p>`}</div>
     </div>
     ${b?.warning ? `<p class="note warn">${esc(b.warning)}</p>` : ""}
+    ${comparison?.greenTravelHint ? `<p class="src">${esc(comparison.greenTravelHint)}</p>` : ""}
+    ${comparison?.expensive ? `<div>${expensiveMark(comparison)}</div><p class="src">${esc(comparison.expensiveHint.replace(/^Expensive Travel prüfen: /, ""))}</p>` : ""}
     ${comparison ? `<details class="src"><summary>Angaben aus dem Projektwochenvergleich</summary><p>${esc(comparison.lightText)}</p>
-      ${MODES.map(m => comparison.modes[m].note ? `<p>${esc(MODE[m])} · ${esc(comparison.modes[m].note)}</p>` : "").join("")}
-      ${!comparison.recommended ? "" : `<p><strong>${esc(diffAmount(comparison))}</strong> ${mark("Differenz", diffSources(comparison))} gegen ${esc(MODE[comparison.recommended.mode])}</p><p>${esc(diffSources(comparison))}</p>`}</details>` : ""}
-  </section>
+      ${MODES.map(m => !comparison.modes[m].hidden && comparison.modes[m].note ? `<p>${esc(MODE[m])} · ${esc(comparison.modes[m].note)}</p>` : "").join("")}
+      ${!comparison.recommended ? "" : `<p><strong>${esc(diffAmount(comparison))}</strong> ${mark("Differenz", diffSources(comparison))} gegen ${esc(recommendationName(comparison))}</p><p>${esc(diffSources(comparison))}</p>`}</details>` : ""}
+  </section>`;
+}
+function sideSchule(){
+  const g = D.groups.find(x => x.id === ui.id), s = D.schools.find(x => x.id === g.school);
+  return `${schoolOverview()}
   <section class="panel stack">
     <h2>Gruppe bearbeiten</h2>
     <p class="muted small">${esc(g.students)} Schüler:innen + ${esc(g.adults)} Begleitung(en)${g.ages ? ` · ${esc(g.ages)} Jahre` : ""}${g.extraDay ? " · mit Zusatztag" : ""}</p>
@@ -1700,7 +1737,10 @@ function autoBudget(){
   return calculateBudgets(budgetOpen(D.groups).filter(event => !ui.budgetTried.has(event)));
 }
 
-async function refresh(){ D = (await HOST.pull()).data; }
+async function refresh(){
+  D = (await HOST.pull()).data;
+  if (ui.view === "schule") loadCompare(true);
+}
 
 function bindSideControls(){
   const reopen = qs(".sidereopen"), close = qs(".sidebtn");

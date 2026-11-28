@@ -214,7 +214,8 @@ test('Flugabschätzung nutzt vorhandene Bahnoptionen auch bei ausgeschaltetem Tr
 	};
 	const t = fake(train('2027-03-11'), train('2027-03-13'));
 	const { event, group } = await week(t.env);
-	await run(t.env, 'upsert_event', { id: event, flightFromHours: 0 });
+	// Die Abschätzung in diesem Test braucht eine Strecke oberhalb der Erasmus-Fluggrenze.
+	await run(t.env, 'upsert_event', { id: event, lat: 47.5, lon: 19.04, airports: ['BUD'], flightFromHours: 0 });
 	const rail = await run(t.env, 'search_connections', { group, mode: 'bahn' });
 	assert.equal(rail.options.filter(o => !o.violations.length).length, 2);
 	await t.store.setProvider('transitous', false);

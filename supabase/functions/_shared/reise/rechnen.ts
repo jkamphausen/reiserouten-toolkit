@@ -62,6 +62,28 @@ export function budget(km: number, persons: number, year: number | string, at: s
 	};
 }
 
+export function flightRestriction(year: number, school: { lat: number | null; lon: number | null }, target: Pos): string | null {
+	const kmMin = ERASMUS[year]?.flug_ab_km;
+	if (kmMin == null || school.lat == null || school.lon == null || target.lat == null || target.lon == null) return null;
+	return haversine({ lat: school.lat, lon: school.lon }, target) < kmMin ? `Flug entfällt: unter ${kmMin} km Luftlinie` : null;
+}
+
+export function isGreen(parts: readonly { dir?: Dir; mode: Mode }[]): boolean {
+	return parts.length > 0 && parts.filter((part) => part.mode === 'bahn' || part.mode === 'fernbus').length * 2 >= parts.length;
+}
+
+export function greenTravelHint(year: number): string | null {
+	const days = ERASMUS[year]?.gruene_zusatzreisetage;
+	return days == null ? null : `Bei Green Travel sind bis zu ${days} zusätzliche Reisetage förderfähig (individuelle Unterstützung).`;
+}
+
+export function expensiveTravelHint(year: number, budget: number, total: number): string | null {
+	const limit = ERASMUS[year]?.expensive_travel_anteil;
+	if (limit == null || total <= 0 || budget / total >= limit) return null;
+	const percent = Math.floor(budget * 100 / total);
+	return `Expensive Travel prüfen: Die Pauschale deckt nur ${percent} % der ermittelten Kosten.`;
+}
+
 // ---------- F12 Preisschätzung ----------
 /** Preis pro Person und Richtung nach preisregeln.json. */
 export function estimate(mode: Mode, km: number, country: string, persons: number) {

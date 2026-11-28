@@ -10,7 +10,7 @@ import {
 	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf
 } from './quellen.ts';
 import {
-	addDays, airport, airportsNear, budget, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, hash, haversine,
+	addDays, airport, airportsNear, budget, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, flightRestriction, hash, haversine,
 	isDate, isTime, localDay, MODES, REGELN, slug, travelDates, violations, zonedToUtc, type Airport, type Dir, type Mode, type Pos
 } from './rechnen.ts';
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
@@ -164,6 +164,16 @@ function saveEstimate(o: Option, price: Price, keepTime: boolean) {
 	o.prices = [price, ...o.prices.filter((p) => p.status !== 'schaetzung')];
 }
 
+async function retireOptions(db: Db, old: Option[], fresh: Option[] = []) {
+	for (const o of old) {
+		if (fresh.some((item) => item.id === o.id)) continue;
+		// Gewähltes und von Hand Bepreistes verschwindet nicht still.
+		if (o.selected || o.prices.some((price) => price.status === 'manuell')) {
+			await db.save('option', { ...o, stale: true, rank: 99 });
+		} else await db.drop('option', o.id);
+	}
+}
+
 // ---------- Verbindungen (F6–F8), Flug-Abschätzung, Schätzpreis (F12), Links, Gruppenhinweis (F15) ----------
 async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode, lauf: Lauf) {
 	const s = await db.get<School>('school', g.school, 'Schule'), e = await db.get<Event>('event', g.event, 'Projektwoche');
@@ -186,6 +196,13 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode, lauf: La
 	const fresh: Option[] = [];
 	const base = { group: g.id, event: e.id, school: s.id, dir, mode, requestedDate: requested, selected: false, hints: [] as Option['hints'] };
 	let note: string | null = null, message: string;
+
+	const restricted = mode === 'flug' ? flightRestriction(e.programYear, s, e) : null;
+	if (restricted) {
+		await retireOptions(db, (await db.all<Option>('option')).filter((o) => o.group === g.id && o.mode === 'flug'));
+		for (const direction of DIRS) g.notes[`${direction}.flug`] = restricted;
+		return done('leer', 0, restricted, restricted);
+	}
 
 	if (mode === 'flug') {
 		const rail = (await db.all<Option>('option'))
@@ -306,12 +323,7 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode, lauf: La
 		if (o.estimated && prev) o.source.at = prev.source.at;
 		await db.save('option', o);
 	}
-	for (const x of old) {
-		if (fresh.some((o) => o.id === x.id)) continue;
-		// Gewähltes und von Hand Bepreistes verschwindet nicht still
-		if (x.selected || x.prices.some((p) => p.status === 'manuell')) await db.save('option', { ...x, stale: true, rank: 99 });
-		else await db.drop('option', x.id);
-	}
+	await retireOptions(db, old, fresh);
 	return done(fresh.length ? 'ok' : 'leer', fresh.length, message, note);
 }
 

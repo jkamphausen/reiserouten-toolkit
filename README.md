@@ -158,7 +158,7 @@ Der Einzelaufruf gibt das Ergebnis als JSON aus, gefolgt von je einer JSON-Zeile
 
 - **Luftlinie:** Haversine zwischen Ort der Schule und Zielort.
 - **Erasmus-Budget:** Personen × Pauschale des Entfernungsbands, Green Travel und Non-Green Travel getrennt, Begleitungen
-  zählen mit. Werte in `config/erasmus_2027.json`, geprüft am 27.11.2026 gegen den Programme Guide 2027
+  zählen mit. Werte in `config/erasmus_2027.json`, unverändert gegenüber 2026 und geprüft am 27.11.2026 gegen den Programme Guide 2027
   (Version 1 vom 18.11.2026, Abschnitt Youth exchanges). Ein neues Jahr ist eine neue Datei.
 - **Bandwarnung:** wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt.
 - **Verbindungen:** Machbar heißt fristgerecht, mindestens 10 Minuten je Umstieg und höchstens 60 Minuten
@@ -169,14 +169,20 @@ Der Einzelaufruf gibt das Ergebnis als JSON aus, gefolgt von je einer JSON-Zeile
 - **Reisetag:** Es zählen nur Verbindungen, die am Anreisetag ankommen bzw. am Abreisetag abfahren.
 - **Zusatztag:** Mit Zusatztag zählen auch Ankunft am Vortag und Abfahrt am Folgetag, und Fahrten über Nacht
   stehen nicht mehr hinten.
-- **Flug:** wird geprüft, wenn die beste Bahnverbindung mindestens 12 Stunden braucht (je Projektwoche
+- **Flug:** Unter 500 km Luftlinie entfällt er. Ab 500 km wird er geprüft, wenn die beste Bahnverbindung mindestens 12 Stunden braucht (je Projektwoche
   einstellbar) oder die Bahnsuche keine machbare Verbindung fand. Für bis zu drei Flughafenpaare im Radius von 250 km gilt die Dauer von Tür zu Tür. Paare mit mehr
   großen Flughäfen stehen zuerst, bei Gleichstand zählt die Dauer. Die Abschätzung prüft keine Flugpläne
   (`config/preisregeln.json` → `flugdauer`) und so gekennzeichnet.
 - **Preisschätzung:** je Option immer vorhanden, nach `config/preisregeln.json` (Entfernung, Land, Verkehrsmittel).
 - **Welcher Preis gilt:** Handeingabe vor Anbieterpreis (abgefragt, hochgerechnet) vor KI-Recherche (`ki`) vor Schätzung.
 - **Vergleich:** je Verkehrsmittel Hin- und Rückreise zusammen. Das Budget für Green Travel gilt für Bahn und Fernbus,
-  das für Non-Green Travel für den Flug. Differenz = Budget minus Preis der von der Ampel empfohlenen Option.
+  das für Non-Green Travel für den Flug. Bei einer gewählten gemischten Reise gilt Green Travel, wenn mindestens
+  eine der beiden Richtungen mit Bahn oder Fernbus zurückgelegt wird. Die Differenz zeigt Budget minus Preis der
+  Empfehlung, bei einer gewählten gemischten Reise den Preis dieser Reise.
+- **Zusätzliche Reisetage:** Bei Green Travel sind bis zu vier zusätzliche Reisetage förderfähig (individuelle Unterstützung).
+  Das Toolkit berechnet dafür keinen Betrag.
+- **Expensive Travel:** Deckt die maßgebliche Pauschale weniger als 70 % der ermittelten Kosten der Empfehlung,
+  zeigt das Toolkit einen Prüfhinweis.
 - **Ampel:** grün = Budget deckt die Bahn, gelb = deckt nur Fernbus oder Flug, rot = deckt nichts, grau = Daten fehlen.
 - **DB-Gruppentarif:** ab 6 Personen Hinweis mit Link zur Gruppenseite von bahn.de, kein Live-Preis.
 
