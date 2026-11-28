@@ -258,7 +258,7 @@ test('Belegauswertung beugt Preise und Belege und zeigt Ausreißer in Euro je Pe
  const ui = { belegStats:{ geprueft:1, laender:[], relationen:[], vorlauf:[], ausreisser:['bp-1'] }, belege:{ preise:[price] } };
  const render = vm.runInNewContext(`(() => { ${rein[1]} ${source}; return belegAuswertung; })()`, {
   ui, esc:String, fareById:() => price, belegById:() => ({ bezeichnung:'Test' }),
-  belegTeiltabelle:() => '', dmy:() => '11.03.2027', eur:n => n + ' €'
+  belegTeiltabelle:() => '', belegAuswertungSchalter:() => '', dmy:() => '11.03.2027', eur:n => n + ' €'
  });
  assert.match(render(), /1 geprüfter Preis aus 1 Beleg<\/h2>/);
  assert.match(render(), /500,00 € je Person/);
@@ -281,4 +281,59 @@ test('belegKiMoeglich prüft gespeicherten Medientyp und die Größenlimits für
   ['image/png', 7e6, true], ['image/jpeg', 7e6 + 1, false], ['image/webp', 1, true],
   ['image/heic', 300, false], ['text/csv', 400, false], ['application/pdf', 0, false]
  ]) assert.equal(moeglich({ datei:{ media, bytes } }), expected, media + ' ' + bytes);
+});
+
+test('Schulname in Belegen unterscheidet gleichnamige Schulen durch Ort und Land', () => {
+ const label = belegFunktion('schulName');
+ assert.equal(label({ name:'Schule A', place:'Łódź', country:'PL' }), 'Schule A – Łódź (PL)');
+ assert.equal(label({ name:'Schule A', place:'Kraków', country:'PL' }), 'Schule A – Kraków (PL)');
+});
+
+test('Belegoberfläche bietet Sammellauf, Sammelübernahme und vorläufige Auswertung', () => {
+ for (const act of ['belegKiAlle', 'fareAcceptAll', 'belegVorlaeufig']) assert.ok(html.includes(`data-act="${act}"`), act);
+ assert.match(html, /run\("fares_accept"/);
+ assert.match(html, /run\("receipt_stats",\s*\{\s*vorlaeufig:/);
+ assert.match(html, /Vorläufig: enthält/);
+ assert.match(html, /Teilnahmebeiträge von/);
+});
+
+test('Sammellauf sendet in der Schleife genau eine KI-Anfrage je Beleg', () => {
+ const start = html.indexOf('async function belegKiSammellauf(');
+ assert.ok(start >= 0);
+ const end = html.indexOf('\nfunction ', start);
+ const source = html.slice(start, end === -1 ? undefined : end);
+ assert.equal([...source.matchAll(/HOST\.ki\(/g)].length, 1);
+ assert.match(source, /for\s*\([^)]*of belege(?:\.entries\(\))?\)\s*\{[\s\S]*?HOST\.ki\("reise\.beleg",\s*\{\s*beleg:/);
+ assert.doesNotMatch(source.slice(source.indexOf('catch')), /HOST\.ki\(/);
+});
+
+test('Bestätigungsdialog des Sammellaufs verwendet Einzahl und Mehrzahl', () => {
+ const source = html.slice(html.indexOf('function belegKiAlleDialog(){'), html.indexOf('function belegKiSammelPanel(){'));
+ let count = 1, content;
+ const open = vm.runInNewContext(`(() => { ${source}; return belegKiAlleDialog; })()`, {
+  BELEG_KI_LAUFLIMIT:20, esc:String, belegKiDaten:() => '', belegKiCent:String,
+  belegKiUngelesen:() => Array.from({ length:count }, (_, id) => ({ id })),
+  belegKiStatus:() => ({ moeglich:true, name:'Testmodell', maxCents:2 }),
+  dialog:value => { content = value; }
+ });
+ open();
+ assert.match(content, /1 Beleg, höchstens\s+2 ct/);
+ count = 7;
+ open();
+ assert.match(content, /7 Belege, zusammen höchstens\s+14 ct/);
+});
+
+test('Belegformular zeigt unter Projektwoche die Fundstelle des historischen Zielorts', () => {
+ const helpers = ['belegSelect', 'belegInput', 'belegField', 'belegKonfidenz', 'fareForm'].map(name => {
+  const start = html.indexOf(`function ${name}(`);
+  return html.slice(start, html.indexOf('\nfunction ', start + 1));
+ }).join('\n');
+ const render = vm.runInNewContext(`(() => { ${rein[1]} ${helpers}; return fareForm; })()`, {
+  esc:value => String(value ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;'),
+  D:{ schools:[], events:[] }, ev:() => undefined, canEdit:() => false,
+  belegAbzug:() => '', belegBerechnet:() => '', DIR:{}, BELEG_MODE:{}, BELEG_KONFIDENZ_MIN:0.8
+ });
+ const content = render({ event:null, ziel:{ name:'Ziel', lat:50, lon:10 },
+  felder:{ event:{ fundstelle:'Ort wie Projektwoche <West>, anderes Jahr', konfidenz:0.8 } } }, { id:'blg-1' });
+ assert.match(content, /Projektwoche<\/span><select data-f="event">[\s\S]*?<\/select><span class="src">\s*Ort wie Projektwoche &lt;West&gt;, anderes Jahr · 80 %/);
 });
