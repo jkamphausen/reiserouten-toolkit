@@ -2968,6 +2968,7 @@ async function uebernehmeBelegKi(beleg, { result, cents }, runId, ws){
       const personenOffen = (preis.jugendliche ?? 0) + (preis.erwachsene ?? 0) === 0;
       const { fare } = await run("fare_put", { ...fareFromKi(preis, beleg, result.waehrung), run:runId,
         ...(zuordnung ? { zuordnung } : {}), ...(personenOffen ? { personenOffen:true } : {}),
+        ...(personenOffen && preis.personen_gesamt != null ? { personenGesamt:preis.personen_gesamt } : {}),
         ...(result.abzug == null ? {} : { abzug:result.abzug }) }, true);
       ids.push(fare.id);
     } catch (error){

@@ -491,3 +491,7 @@ test('Modus- und Landfilter wählen dieselben Punkte für Diagramme und Datentab
  assert.deepEqual(Array.from(filter(data, ['andere'], ''), p => p.id), ['fr']);
  assert.deepEqual(Array.from(filter(data, [], ''), p => p.id), []);
 });
+
+test('KI-Übernahme gibt die Gesamtzahl der Reisenden an den Server weiter', () => {
+ assert.match(html, /personenGesamt:\s*preis\.personen_gesamt/);
+});
