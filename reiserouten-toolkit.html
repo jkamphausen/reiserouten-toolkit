@@ -333,6 +333,31 @@
   .tool-test [hidden]{ display:none; }
   .tool-test textarea{ min-height:12rem; font:12px/1.5 ui-monospace, Menlo, monospace; }
   .tool-row .src{ white-space:normal; }
+  table.list.tools td{ padding:8px; vertical-align:middle; border-top:1px solid var(--line); }
+  table.list.tools tr.tool-more td{ border-top:0; padding-top:0; vertical-align:top; }
+  table.list.tools tr[hidden]{ display:none; }
+  table.list.tools td:first-child{ width:36px; padding-right:0; }
+  .tool-warn{ color:var(--warn); font-size:12px; }
+  .tool-info{ display:grid; grid-template-columns:max-content minmax(0,1fr); gap:6px 16px; margin:0 0 6px; font-size:13px; overflow-wrap:anywhere; }
+  .tool-info a{ color:inherit; }
+  .tool-info dt{ color:var(--muted); } .tool-info dd{ margin:0; min-width:0; } .tool-info p{ margin:0; }
+  .tool-key{ align-items:flex-end; } .tool-key .field{ flex:1 1 220px; max-width:420px; }
+  input[type=password]{ min-height:36px; padding:0 10px; width:100%; border:1px solid var(--field-line); border-radius:9px; background:var(--field); color:var(--text); font:inherit; font-size:14px; }
+  .chev{ width:28px; height:28px; display:inline-grid; place-items:center; padding:0; border:0; border-radius:8px; background:none; color:var(--muted); cursor:pointer; }
+  .chev:hover{ background:var(--active); color:var(--text); }
+  .chev:focus-visible, .switch:focus-visible, .side-log-list:focus-visible{ outline:2px solid var(--text); outline-offset:2px; }
+  .chev::after{ content:""; width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0; transform:rotate(-45deg) translate(-1px,-1px); }
+  .chev[aria-expanded="true"]::after{ transform:rotate(45deg) translate(-1px,-1px); }
+  .switch{ position:relative; width:40px; height:24px; padding:0; flex:none; border:1px solid var(--dash); border-radius:12px; background:var(--stage); cursor:pointer; }
+  .switch span{ position:absolute; top:2px; left:2px; width:18px; height:18px; border-radius:50%; background:var(--muted); transition:transform .15s; }
+  .switch[aria-checked="true"]{ background:var(--accent); border-color:var(--accent); }
+  .switch[aria-checked="true"] span{ transform:translateX(16px); background:var(--accent-ink); }
+  .switch:disabled{ opacity:.45; cursor:not-allowed; }
+  @media (prefers-reduced-motion: reduce){ .switch span{ transition:none; } }
+  .side-log-list{ list-style:none; margin:0; padding:0 6px 0 0; max-height:min(70vh, 760px); overflow-y:auto; font-size:12px; overflow-wrap:anywhere; }
+  .side-log-list li{ padding:7px 0; border-top:1px solid var(--line); }
+  .side-log-list li.bad .src{ color:var(--warn); }
+  .side-log-head{ display:flex; justify-content:space-between; gap:8px; }
   /* SIDEUI-START – Seitenleiste: ein-/ausblenden und Breite ziehen (gleicher Baustein in allen Toolkits) */
   #app{ position:relative; }
   .sidehead{ display:flex; justify-content:flex-end; margin:-6px 0 -10px; }
@@ -1024,6 +1049,19 @@ function chartVerlauf(verlauf, vonKm, opts = {}){
     ${reihe("nonGreen", "Non-Green Travel", 20)}${reihe("green", "Green Travel", -12)}`);
 }
 
+/* Nutzung eines Werkzeugs für die Übersicht: Abrufe gegen das Limit, daneben der Grund, warum es gerade nicht läuft. */
+function toolNutzung(tool){
+  if (!tool.module) return { text:"noch kein Modul", warn:"" };
+  const zahl = n => Number(n ?? 0).toLocaleString("de-DE");
+  const abrufe = n => n === 1 ? "Abruf" : "Abrufen";
+  const { limit } = tool;
+  const text = limit.perDay != null ? `${zahl(limit.usedToday)} von ${zahl(limit.perDay)} ${abrufe(limit.perDay)} heute`
+    : limit.perMonth != null ? `${zahl(limit.usedMonth)} von ${zahl(limit.perMonth)} ${abrufe(limit.perMonth)} im Monat` : "ohne Limit";
+  // Ausgeschaltet zeigt der Schalter; ein zweiter Hinweis wäre doppelt.
+  const warn = !tool.enabled ? "" : tool.key.required && !tool.key.set ? "Schlüssel fehlt" : tool.blockedAt ? "gesperrt"
+    : tool.pausedUntil && tool.off ? "pausiert" : tool.off ?? "";
+  return { text, warn };
+}
 /* REIN-END */
 
 function budgetSum(budget, green, large = false){
@@ -1039,7 +1077,7 @@ const ui = {
   view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false,
   progress: null, weekTools: null, weekToolsFor: null, history: null, historyFor: null, historyCounts: new Map(), importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(),
   kiAgain: null, kiInfo: null, mapAll: false, budgetTried: new Set(), budgetPending: new Set(),
-  belegTab:"suche", belegSuchText:"", belegSuchZustand:"", analyse:null, analyseJahr:null, analyseBand:500, belege:null, belegStats:null, belegVisit:0, belegResult:null,
+  toolOpen:new Set(), belegTab:"suche", belegSuchText:"", belegSuchZustand:"", analyse:null, analyseJahr:null, analyseBand:500, belege:null, belegStats:null, belegVisit:0, belegResult:null,
   belegImport:null, belegProgress:null, belegConfirm:null, belegPreview:null, belegLoadFailed:false, belegStatsFailed:false,
   belegKiAgain:new Set(), belegKiSammel:null, belegVorlaeufig:false, belegLeseId:null,
   belegChartModi:new Set(Object.keys(chartModi)), belegChartLand:""
@@ -1780,6 +1818,7 @@ function sideHtml(){
     if (ui.view === "schule") return sideSchule();
     if (ui.view === "karte") return sideKarte();
     if (ui.view === "belege") return "";
+    if (ui.view === "quellen") return sideQuellen();
   }
   return `<p class="panel small muted">Hier erscheinen Kennzahlen und Aktionen, sobald eine Projektwoche oder Schule geöffnet ist.</p>`;
 }
@@ -1952,41 +1991,63 @@ const TOOL_LEGAL = new Map([
 ]);
 const toolCategory = category => TOOL_CATEGORY.get(category) ?? category;
 
-function toolState(on){
-  return on ? mark("an", "Werkzeug verfügbar", "abgefragt") : mark("aus", "Werkzeug nicht verfügbar", "warn");
-}
 function toolLegal(tool){
   const warn = ["inoffiziell", "grauzone"].includes(tool.legal);
   const label = TOOL_LEGAL.get(tool.legal) ?? tool.legal;
   return label ? mark(label, label, warn ? "warn" : "") : "–";
 }
-function toolSwitches(tool){
-  if (!tool.module || !isOwner()) return "";
-  const on = tool.enabled && !tool.blockedAt;
-  const reset = tool.switch != null && tool.switch !== tool.default;
-  return `<button class="btn small" data-act="toolSwitch" data-id="${esc(tool.id)}" data-value="${on ? "off" : "on"}">
-    ${on ? "Ausschalten" : "Einschalten"}</button>
-    ${reset ? `<button class="btn small" data-act="toolSwitch" data-id="${esc(tool.id)}" data-value="default">Voreinstellung</button>` : ""}`;
+function toolSwitch(tool, on, disabled){
+  return `<button class="switch" role="switch" aria-checked="${on ? "true" : "false"}" data-act="toolSwitch" data-id="${esc(tool.id)}"
+    data-value="${on ? "off" : "on"}" aria-label="${esc(tool.name)}" title="${esc(disabled || (on ? "Ausschalten" : "Einschalten"))}"${disabled ? " disabled" : ""}><span aria-hidden="true"></span></button>`;
 }
-function toolDetails(tool){
-  const { limit, cost, key } = tool;
-  const keyLine = key.required ? `<div class="src">Schlüssel ${key.set ? "hinterlegt" : "fehlt"}</div>` : "";
-  if (!tool.module) return `${mark("geplant", "noch kein Modul")}<div class="src">noch kein Modul</div>${keyLine}`;
-  const limits = [];
-  if (limit.perDay != null) limits.push(`Heute ${limit.usedToday ?? 0} / ${limit.perDay}`);
-  if (limit.perMonth != null) limits.push(`Monat ${limit.usedMonth ?? 0} / ${limit.perMonth}`);
-  if (limit.minIntervalMs > 0) limits.push(`Mindestabstand ${limit.minIntervalMs} ms`);
-  const month = euroCents(cost.monthCents) + (cost.monthCapCents == null ? " · ohne Deckel" : " / " + euroCents(cost.monthCapCents));
-  return `${toolState(tool.enabled && !tool.off)}${tool.off ? `<p class="src">${esc(tool.off)}</p>` : ""}
-    ${limits.length ? `<div class="src">${esc(limits.join(" · "))}</div>` : ""}
-    ${tool.cacheHours > 0 ? `<div class="src">Cache ${esc(tool.cacheHours)} h</div>` : ""}
-    ${cost.perCallCents > 0 || cost.monthCapCents != null
-      ? `<div class="src">Je Aufruf ${esc(euroCents(cost.perCallCents))} · Monat ${esc(month)}</div>` : ""}
-    ${keyLine}
-    ${tool.pausedUntil ? `<div class="src">Pause bis ${esc(stamp(tool.pausedUntil))}</div>` : ""}
-    ${tool.blockedAt ? `<div class="src">Gesperrt seit ${esc(stamp(tool.blockedAt))}</div>` : ""}
-    ${tool.lastError ? `<div class="src">Letzter Fehler: ${esc(tool.lastError)}</div>` : ""}
-    ${tool.attribution ? `<div class="src">Nachweis: ${esc(tool.attribution)}</div>` : ""}`;
+function toolKey(tool){
+  const { key } = tool;
+  if (!key.required) return "";
+  const state = key.source === "tresor" ? `Hinterlegt seit ${esc(stamp(key.updatedAt))}, verschlüsselt im Tresor des Arbeitsbereichs.`
+    : key.source === "umgebung" ? "Kommt aus der Umgebung der Function (lokale Einrichtung)." : "Noch kein Schlüssel hinterlegt.";
+  const link = key.url ? `<p><a href="${esc(key.url)}" target="_blank" rel="noopener noreferrer">Schlüssel holen ↗</a>
+    <span class="src">${esc(key.hint ?? "")}</span></p>` : "";
+  const form = isOwner() ? `<div class="row tool-key"><label class="field"><span class="lbl">${key.set ? "Schlüssel ersetzen" : "Schlüssel eintragen"}</span>
+      <input type="password" autocomplete="off" spellcheck="false" maxlength="500" data-tool-key="${esc(tool.id)}"></label>
+      <button class="btn small" data-act="toolKeySave" data-id="${esc(tool.id)}">Speichern</button>
+      ${key.source === "tresor" ? `<button class="btn small" data-act="toolKeyDelete" data-id="${esc(tool.id)}">Löschen</button>` : ""}</div>
+    <p class="src">Der Schlüssel wird nur an den Server geschickt, dort verschlüsselt gespeichert und nie wieder angezeigt.</p>`
+    : `<p class="src">Nur Owner können den Schlüssel eintragen.</p>`;
+  return `<dt>Schlüssel</dt><dd class="stack">${key.set ? `<span>${state}</span>` : `<span class="note warn">${state}</span>`}${link}${form}</dd>`;
+}
+function toolMore(tool){
+  const { limit, cost } = tool, rows = [];
+  const row = (label, html) => rows.push(`<dt>${esc(label)}</dt><dd>${html}</dd>`);
+  if (tool.off) row("Hinweis", `<span class="note warn">${esc(tool.off)}</span>`);
+  if (tool.module){
+    const limits = [];
+    if (limit.perDay != null) limits.push(`heute ${limit.usedToday ?? 0} von ${limit.perDay}`);
+    if (limit.perMonth != null) limits.push(`im Monat ${limit.usedMonth ?? 0} von ${limit.perMonth}`);
+    row("Abrufe", esc(limits.join(" · ") || "ohne Limit"));
+    if (limit.minIntervalMs > 0) row("Mindestabstand", esc(seconds(limit.minIntervalMs)) + " zwischen zwei Abrufen");
+    if (tool.cacheHours > 0) row("Zwischenspeicher", esc(tool.cacheHours) + " h");
+    if (cost.perCallCents > 0 || cost.monthCapCents != null) row("Kosten", esc(`je Abruf ${euroCents(cost.perCallCents)} · diesen Monat ${euroCents(cost.monthCents)}`
+      + (cost.monthCapCents == null ? " · ohne Deckel" : ` von ${euroCents(cost.monthCapCents)}`)));
+  }
+  if (tool.legal === "inoffiziell") row("Rechtsstatus", "inoffiziell – in der Voreinstellung aus");
+  if (tool.module && tool.switch != null && tool.switch !== tool.default) row("Schalter", `weicht von der Voreinstellung (${tool.default ? "an" : "aus"}) ab
+    ${isOwner() ? `<button class="btn small" data-act="toolSwitch" data-id="${esc(tool.id)}" data-value="default">Voreinstellung</button>` : ""}`);
+  if (tool.pausedUntil) row("Pause", "bis " + esc(stamp(tool.pausedUntil)));
+  if (tool.blockedAt) row("Gesperrt", "seit " + esc(stamp(tool.blockedAt)) + " – Einschalten hebt die Sperre auf");
+  if (tool.lastError) row("Letzter Fehler", esc(tool.lastError));
+  if (tool.lastAt) row("Letzter Abruf", esc(stamp(tool.lastAt)));
+  if (tool.attribution) row("Nachweis", esc(tool.attribution));
+  return `<dl class="tool-info">${rows.join("")}${toolKey(tool)}</dl>`;
+}
+function toolRow(tool, cells){
+  const open = ui.toolOpen.has(tool.id), more = `tool-more-${tool.id}`;
+  return `<tr class="tool-row">
+    <td><button class="chev" data-act="toolMore" data-id="${esc(tool.id)}" aria-expanded="${open ? "true" : "false"}" aria-controls="${esc(more)}"
+      aria-label="Einzelheiten zu ${esc(tool.name)}"></button></td>
+    <td><strong>${esc(tool.name)}</strong><div class="src">${esc(tool.delivers)}</div></td>
+    <td>${esc(toolCategory(tool.category))} <div>${toolLegal(tool)}</div></td>
+    <td>${cells.usage}</td><td>${cells.test}</td><td>${cells.toggle}</td>
+  </tr><tr class="tool-more" id="${esc(more)}"${open ? "" : " hidden"}><td></td><td colspan="5">${cells.more}</td></tr>`;
 }
 
 function viewQuellen(){
@@ -1994,40 +2055,41 @@ function viewQuellen(){
   if (!s) return `<section class="panel"><div class="empty"><span>Lade Werkzeuge …</span>
     <button class="btn" data-act="reload">Aktualisieren</button></div></section>`;
   const ki = ui.kiInfo;
-  const kiState = !ki ? mark("unbekannt", "KI-Status nicht verfügbar")
-    : ki.settings.enabled ? `${toolState(true)}<div class="src">${esc(kiModelName(ki))}</div>` : toolState(false);
-  const kiLimits = ki ? `<div class="src">Heute ${esc(dollars(ki.usage.dayCents))} / ${esc(dollars(ki.settings.dayLimitCents))}</div>
-    <div class="src">Monat ${esc(dollars(ki.usage.monthCents))} / ${esc(dollars(ki.settings.monthLimitCents))}</div>` : "";
+  const kiUsage = ki ? `${esc(dollars(ki.usage.dayCents))} von ${esc(dollars(ki.settings.dayLimitCents))} heute` : "Status nicht verfügbar";
+  const kiMore = `<dl class="tool-info"><dt>Ablauf</dt><dd>Feste Abfrage je Schule. Läuft nur auf Knopfdruck in der Schulansicht.</dd>
+    ${ki ? `<dt>Modell</dt><dd>${esc(kiModelName(ki))}</dd><dt>Kosten</dt><dd>heute ${esc(dollars(ki.usage.dayCents))} von ${esc(dollars(ki.settings.dayLimitCents))}
+      · im Monat ${esc(dollars(ki.usage.monthCents))} von ${esc(dollars(ki.settings.monthLimitCents))}</dd>` : ""}
+    <dt>Schalter</dt><dd>Schalter in der Shell: Startseite → KI-Anbindung</dd></dl>`;
   return `<section class="panel stack"><div class="vhead">
-    <div><h1>Werkzeuge</h1><p class="muted">Status, Abfragelimits und Tests für die Werkzeuge im Arbeitsbereich.</p></div>
+    <div><h1>Werkzeuge</h1><p class="muted">Ein- und ausschalten, Nutzung und Tests. Einzelheiten, Limits und Schlüssel stehen hinter dem Pfeil vor dem Werkzeug.</p></div>
     <button class="btn" data-act="reload">Aktualisieren</button></div>
-    ${s.contactSet ? "" : `<p class="note warn">Die Kontaktadresse fehlt (REISE_CONTACT). Transitous kann keine Daten abrufen.</p>`}
-    <div class="scroll"><table class="list"><thead><tr><th>Werkzeug</th><th>Kategorie</th><th>Zustand</th><th>Aktionen</th></tr></thead><tbody>
-    ${sortedTools(s.providers).map(tool => tool.id === "ki_recherche" ? `<tr class="tool-row">
-      <td><strong>KI-Recherche (Shell)</strong><div class="src">${esc(tool.delivers)}</div>
-        <div class="src">Feste Abfrage je Schule. Läuft nur auf Knopfdruck in der Schulansicht.</div></td>
-      <td>${esc(toolCategory(tool.category))} <div>${toolLegal(tool)}</div></td>
-      <td>${kiState}${kiLimits}</td>
-      <td class="src">Schalter in der Shell: Startseite → KI-Anbindung</td>
-    </tr>` : `<tr class="tool-row">
-      <td><strong>${esc(tool.name)}</strong><div class="src">${esc(tool.delivers)}</div></td>
-      <td>${esc(toolCategory(tool.category))} <div>${toolLegal(tool)}</div>
-        ${tool.legal === "inoffiziell" ? `<div class="src">inoffiziell – standardmäßig aus</div>` : ""}</td>
-      <td>${toolDetails(tool)}</td>
-      <td><div class="row">${toolSwitches(tool)}
-        ${canEdit() && tool.module && tool.runnable ? `<button class="btn small" data-act="toolTest" data-id="${esc(tool.id)}">Testen</button>` : ""}
-      </div></td>
-    </tr>`).join("")}
+    ${s.contactSet ? "" : `<p class="note warn">Die Kontaktadresse fehlt (REISE_CONTACT). Werkzeuge mit Netzabfrage können keine Daten abrufen.</p>`}
+    <div class="scroll"><table class="list tools"><thead><tr><th><span class="sr">Einzelheiten</span></th><th>Werkzeug</th><th>Kategorie</th><th>Nutzung</th>
+      <th><span class="sr">Testen</span></th><th>An/Aus</th></tr></thead><tbody>
+    ${sortedTools(s.providers).map(tool => {
+      if (tool.id === "ki_recherche") return toolRow({ ...tool, name:"KI-Recherche (Shell)" }, { usage:kiUsage, test:"", more:kiMore,
+        toggle:toolSwitch(tool, !!ki?.settings.enabled, "Schalter in der Shell: Startseite → KI-Anbindung") });
+      const usage = toolNutzung(tool), on = tool.enabled && !tool.blockedAt;
+      return toolRow(tool, {
+        usage:`${esc(usage.text)}${usage.warn ? `<div class="tool-warn">${esc(usage.warn)}</div>` : ""}`,
+        test:canEdit() && tool.module && tool.runnable ? `<button class="btn small" data-act="toolTest" data-id="${esc(tool.id)}">Testen</button>` : "",
+        toggle:toolSwitch(tool, tool.module && on, !tool.module ? "Noch kein Modul" : isOwner() ? "" : "Nur Owner können Werkzeuge schalten"),
+        more:toolMore(tool)
+      });
+    }).join("")}
     </tbody></table></div>
     <p class="src">Pauschalen für ${esc(s.programYears.join(", "))} · Flüge ab ${esc(s.settings.flug_ab_bahn_stunden)} h Bahnreisezeit</p>
-  </section>
-  <section class="panel stack"><h2>Protokoll der Werkzeugabfragen</h2>
-    ${ui.log?.entries.length ? `<div class="scroll"><table class="list"><thead><tr>
-      <th>Zeit</th><th>Werkzeug</th><th>Auftrag</th><th>Ergebnis</th><th class="num">Dauer</th></tr></thead><tbody>
-      ${ui.log.entries.map(l => `<tr><td class="num">${esc(stamp(l.at))}</td><td>${esc(l.provider)}</td>
-        <td class="small" title="${esc(l.request)}">${esc(l.job)}</td><td class="small">${esc(l.message)}</td>
-        <td class="num">${l.cached ? "–" : esc(seconds(l.ms))}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Noch keine Abfragen.</p>`}
   </section>`;
+}
+function sideQuellen(){
+  const entries = ui.log?.entries ?? [], names = new Map(registeredTools().map(tool => [tool.id, tool.name]));
+  return `<section class="panel stack side-log"><h2>Protokoll</h2>
+    ${entries.length ? `<p class="src">Die letzten ${entries.length} Abfragen der Werkzeuge, neueste zuerst.</p>
+    <ol class="side-log-list" tabindex="0" aria-label="Protokoll der Werkzeugabfragen">${entries.map(l => `<li${l.ok === false ? ` class="bad"` : ""}>
+      <div class="side-log-head"><strong>${esc(names.get(l.provider) ?? l.provider)}</strong><span class="num">${esc(stamp(l.at))}</span></div>
+      <div title="${esc(l.request)}">${esc(l.job)}</div>
+      <div class="src">${esc(l.message)}${l.cached ? "" : " · " + esc(seconds(l.ms))}</div></li>`).join("")}</ol>`
+    : `<p class="muted">Noch keine Abfragen.</p>`}</section>`;
 }
 
 /* ---------- Dialoge ---------- */
@@ -3661,6 +3723,31 @@ async function onClick(ev_){
   if (a === "runOpen" && !ui.busy) return openHistory(id);
   if (a === "toolTest") return openToolTest(id);
   if (a === "toolTestGo") return runToolTest(t);
+  if (a === "toolMore"){
+    // Ohne Neuzeichnen: Rollposition des Protokolls und ein angefangener Schlüssel bleiben erhalten.
+    const open = t.getAttribute("aria-expanded") !== "true";
+    if (open) ui.toolOpen.add(id); else ui.toolOpen.delete(id);
+    t.setAttribute("aria-expanded", String(open));
+    document.getElementById(t.getAttribute("aria-controls")).hidden = !open;
+    return;
+  }
+  if (a === "toolKeySave" && isOwner()){
+    const field = qs(`[data-tool-key="${CSS.escape(id)}"]`), value = field.value.trim();
+    if (!value){ field.focus(); return toast("Bitte den Schlüssel eintragen."); }
+    field.value = "";
+    return busy(async () => {
+      await run("set_provider_key", { provider:id, value });
+      toast("Schlüssel gespeichert.");
+      ui.weekToolsFor = null;
+      await loadStatus();
+    });
+  }
+  if (a === "toolKeyDelete" && isOwner()) return busy(async () => {
+    await run("set_provider_key", { provider:id, value:null });
+    toast("Schlüssel gelöscht.");
+    ui.weekToolsFor = null;
+    await loadStatus();
+  });
   if (a === "toolSwitch" && isOwner()) return busy(async () => {
     const enabled = t.dataset.value === "default" ? null : t.dataset.value === "on";
     await run("set_provider", { provider:id, enabled });

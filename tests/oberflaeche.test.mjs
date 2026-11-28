@@ -585,3 +585,48 @@ test('chartVerlauf zeichnet Green und Non-Green eines Bandes über die Programmj
  assert.match(html, /run\("analysis"/);
  for (const marke of ['data-analyse-jahr', 'data-analyse-band']) assert.ok(html.includes(marke), marke);
 });
+
+test('Nutzung eines Werkzeugs: Abrufe gegen das Limit, sonst der Grund, warum es nicht läuft', () => {
+ const toolNutzung = vm.runInNewContext(`(() => { ${rein?.[1] ?? ''}; return toolNutzung; })()`);
+ const tool = (over = {}) => ({ module: true, enabled: true, off: null, blockedAt: null, pausedUntil: null,
+   key: { required: false, set: false }, limit: { perDay: null, usedToday: 0, perMonth: null, usedMonth: 0, minIntervalMs: 0 }, ...over });
+ const limit = (over) => ({ perDay: null, usedToday: 0, perMonth: null, usedMonth: 0, minIntervalMs: 0, ...over });
+ const both = t => { const n = toolNutzung(t); return [n.text, n.warn]; };
+ assert.deepEqual(both(tool({ limit: limit({ perDay: 700, usedToday: 100 }) })), ['100 von 700 Abrufen heute', '']);
+ assert.deepEqual(both(tool({ limit: limit({ perDay: 1, usedToday: 1 }) })), ['1 von 1 Abruf heute', '']);
+ assert.deepEqual(both(tool({ limit: limit({ perMonth: 240, usedMonth: 12 }) })), ['12 von 240 Abrufen im Monat', '']);
+ assert.deepEqual(both(tool({ limit: limit({ perDay: 2000, usedToday: 1500, perMonth: 240 }) })), ['1.500 von 2.000 Abrufen heute', '']);
+ assert.deepEqual(both(tool()), ['ohne Limit', '']);
+ assert.deepEqual(both(tool({ module: false })), ['noch kein Modul', '']);
+ assert.deepEqual(both(tool({ key: { required: true, set: false }, off: 'Duffel: Schlüssel fehlt.' })), ['ohne Limit', 'Schlüssel fehlt']);
+ assert.deepEqual(both(tool({ blockedAt: '2026-11-28T10:00:00Z', off: 'hat blockiert' })), ['ohne Limit', 'gesperrt']);
+ assert.deepEqual(both(tool({ pausedUntil: '2026-11-28T10:00:00Z', off: 'bittet um Pause' })), ['ohne Limit', 'pausiert']);
+ assert.deepEqual(both(tool({ off: 'Transitous: Tageslimit erreicht.' })), ['ohne Limit', 'Transitous: Tageslimit erreicht.']);
+ // Ausgeschaltet zeigt der Schalter; dafür braucht es keinen zweiten Hinweis.
+ assert.deepEqual(both(tool({ enabled: false, off: 'Transitous ist ausgeschaltet (Arbeitsbereich).' })), ['ohne Limit', '']);
+});
+
+test('Werkzeugansicht: Schalter statt Zustand, Details zum Aufklappen, Schlüssel nur als Eingabe', () => {
+ const start = html.indexOf('function viewQuellen');
+ const view = html.slice(start, html.indexOf('\nfunction ', start + 10));
+ assert.ok(view.includes('<th>Nutzung</th>'));
+ assert.doesNotMatch(view, /<th>Zustand<\/th>|Protokoll der Werkzeugabfragen/);
+ assert.match(html, /role="switch" aria-checked=/);
+ assert.match(html, /data-act="toolMore"[^>]*aria-expanded=/);
+ for (const act of ['toolKeySave', 'toolKeyDelete']) assert.ok(html.includes(`data-act="${act}"`), act);
+ assert.ok(html.includes('run("set_provider_key"'));
+ assert.match(html, /<input type="password"[^>]*autocomplete="off"[^>]*data-tool-key=/);
+ // Der Schlüssel wird nie in den Zustand der Oberfläche gelegt und nie vorbelegt.
+ assert.doesNotMatch(html, /ui\.[a-zA-Z]*[kK]ey[a-zA-Z]* *= *[^=]*\.value/);
+ assert.doesNotMatch(html, /data-tool-key="[^"]*"[^>]*value=/);
+ assert.match(html, /rel="noopener noreferrer"[^>]*>Schlüssel holen/);
+});
+
+test('Das Werkzeugprotokoll steht in der rechten Leiste und rollt in sich', () => {
+ const start = html.indexOf('function sideQuellen');
+ assert.ok(start > 0);
+ const side = html.slice(start, html.indexOf('\nfunction ', start + 10));
+ assert.ok(side.includes('Protokoll'));
+ assert.match(html, /if \(ui\.view === "quellen"\) return sideQuellen\(\)/);
+ assert.match(html, /\.side-log-list\s*\{[^}]*overflow-y\s*:\s*auto/);
+});
