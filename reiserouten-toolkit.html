@@ -240,6 +240,13 @@
   dialog{ border:none; border-radius:18px; background:var(--panel); color:var(--text); padding:20px; width:min(760px, 94vw); }
   dialog::backdrop{ background:rgba(0,0,0,.45); }
   .busy{ opacity:.6; pointer-events:none; }
+  .busy .run-panel{ pointer-events:auto; }
+  .run-panel details, .tool-row{ min-width:0; overflow-wrap:anywhere; }
+  .run-panel details > :not(summary){ margin:4px 0 4px 10px; }
+  .run-panel pre.draft, .tool-result pre.draft{ max-height:14rem; }
+  .tool-test [hidden]{ display:none; }
+  .tool-test textarea{ min-height:12rem; font:12px/1.5 ui-monospace, Menlo, monospace; }
+  .tool-row .src{ white-space:normal; }
   /* SIDEUI-START – Seitenleiste: ein-/ausblenden und Breite ziehen (gleicher Baustein in allen Toolkits) */
   #app{ position:relative; }
   .sidehead{ display:flex; justify-content:flex-end; margin:-6px 0 -10px; }
@@ -413,15 +420,15 @@ const PRIO = ["manuell", "abgefragt", "hochgerechnet", "ki", "schaetzung"];
 const eur = n => n == null ? "–" : n.toLocaleString("de-DE", { maximumFractionDigits: 2 }) + " €";
 const dur = m => m == null ? "–" : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 const dmy = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : "";
-const stamp = iso => new Intl.DateTimeFormat("de-DE", { timeZone: TZ, day:"2-digit", month:"2-digit", year:"2-digit", hour:"2-digit", minute:"2-digit" }).format(new Date(iso)).replace(",", "");
 const clock = (iso, tz) => iso ? new Intl.DateTimeFormat("de-DE", { timeZone: tz || TZ, hour:"2-digit", minute:"2-digit" }).format(new Date(iso)) : "–";
 const dayClock = (iso, tz) => iso ? new Intl.DateTimeFormat("de-DE", { timeZone: tz || TZ, weekday:"short", day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" }).format(new Date(iso)).replace(",", "") : "offen";
 const best = o => { for (const s of PRIO){ const p = o.prices.find(x => x.status === s && x.total != null); if (p) return p; } return null; };
 const provenance = p => p ? `${p.source} · Stand ${stamp(p.at)}` : "Quelle und Stand fehlen";
 const mark = (label, title, cls = "") => `<span class="tag ${esc(cls)}" title="${esc(title)}">${esc(label)}</span>`;
-const priceLabel = p => STATUS[p.status] || p.status;
-const priceMark = p => mark(priceLabel(p), provenance(p), p.status);
-const priceMeta = p => `${priceMark(p)} <span class="src">Quelle: ${esc(provenance(p))}</span>`;
+const priceStatus = p => STATUS[p.status] || p.status;
+const priceTitle = p => `${provenance(p)} · ${priceLabel(p, registeredTools()).text}`;
+const priceMark = p => mark(priceStatus(p), priceTitle(p), p.status);
+const priceMeta = p => `${priceMark(p)} <span class="src">Quelle: ${esc(provenance(p))} · ${esc(priceLabel(p, registeredTools()).kind)}</span>`;
 const budgetMeta = b => `Leitfaden ${b.programYear} · ${provenance(b)}`;
 const budgetMark = (b, green, compact) => {
   const label = green ? "Green Travel" : "Non-Green Travel";
@@ -456,6 +463,65 @@ function eventBudget(groups, eventId){
 function budgetOpen(groups){
   return [...new Set(groups.filter(group => !group.budget).map(group => group.event))].sort();
 }
+function stamp(iso){
+  const date = new Date(iso);
+  return iso && Number.isFinite(+date) ? new Intl.DateTimeFormat("de-DE", {
+    timeZone:"Europe/Berlin", day:"2-digit", month:"2-digit", year:"2-digit", hour:"2-digit", minute:"2-digit"
+  }).format(date).replace(",", "") : "–";
+}
+function priceLabel(price, tools){
+  const entry = tools.find(item => item.id === price.tool);
+  const tool = entry?.name ?? price.source;
+  let kind = "Status unbekannt";
+  if (["schaetzung", "ki"].includes(price.status)) kind = "Schätzung";
+  else if (price.status === "manuell") kind = "von Hand";
+  else if (["abgefragt", "hochgerechnet"].includes(price.status)){
+    if (["inoffiziell", "grauzone"].includes(entry?.legal)) kind = "inoffiziell";
+    if (["offiziell", "partnervertrag", "intern"].includes(entry?.legal)) kind = "offiziell";
+  }
+  return { tool, kind, text: `${tool} · ${kind} · Stand ${stamp(price.at)}` };
+}
+function runView(events, groups, tools){
+  const ordered = tools.slice().sort((a, b) => a.order - b.order);
+  const callsByGroup = new Map();
+  for (const event of events.slice().sort((a, b) => a.id - b.id)){
+    if (!callsByGroup.has(event.group)) callsByGroup.set(event.group, new Map());
+    const providers = callsByGroup.get(event.group);
+    if (!providers.has(event.provider)) providers.set(event.provider, { calls: [], pending: [] });
+    const { calls, pending } = providers.get(event.provider);
+    if (event.state === "gestartet"){
+      const call = { ...event, state: "läuft", key: event.id, detailId: null };
+      calls.push(call);
+      pending.push(call);
+    } else if (event.state === "cache"){
+      const call = pending.find(item => !item.cached);
+      if (call){ call.cached = true; call.ms = event.ms; }
+    } else {
+      const call = pending.shift();
+      if (call) Object.assign(call, event, { cached: event.cached || call.cached, detailId: event.id });
+      else calls.push({ ...event, key: event.id, detailId: event.id });
+    }
+  }
+  return groups.map(group => {
+    const seen = callsByGroup.get(group.id);
+    const unknown = [...(seen?.keys() ?? [])].filter(id => !ordered.some(tool => tool.id === id)).map(id => ({ id, name: id }));
+    const rows = [...ordered, ...unknown].map(tool => {
+      const calls = seen?.get(tool.id)?.calls ?? [];
+      let state = "wartet";
+      if (calls.some(call => call.state === "fehler")) state = "Fehler";
+      else if (calls.some(call => call.state === "läuft")) state = "läuft";
+      else if (calls.length) state = calls.every(call => call.state === "uebersprungen") ? "übersprungen" : "fertig";
+      return { id: tool.id, name: tool.name ?? tool.id, state, calls, count: calls.length,
+        cached: calls.filter(call => call.cached).length, ms: calls.reduce((sum, call) => sum + (call.ms ?? 0), 0),
+        costCents: calls.reduce((sum, call) => sum + (call.costCents ?? 0), 0) };
+    });
+    const active = rows.filter(tool => tool.count);
+    const state = active.some(tool => tool.state === "Fehler") ? "Fehler"
+      : active.some(tool => tool.state === "läuft") ? "läuft"
+      : !active.length ? "wartet" : active.every(tool => tool.state === "übersprungen") ? "übersprungen" : "fertig";
+    return { ...group, state, tools: rows };
+  });
+}
 /* REIN-END */
 
 function budgetSum(budget, green, large = false){
@@ -469,16 +535,21 @@ function budgetSum(budget, green, large = false){
 let D = { events: [], schools: [], groups: [], options: [] };
 const ui = {
   view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false,
-  progress: null, importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(),
+  progress: null, weekTools: null, weekToolsFor: null, history: null, historyFor: null, historyCounts: new Map(), importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(),
   kiAgain: null, kiInfo: null, mapAll: false, budgetTried: new Set(), budgetPending: new Set()
 };
+const registeredTools = () => ui.status?.providers ?? [];
+const isOwner = () => HOST?.who()?.role === "owner";
+const sortedTools = tools => tools.slice().sort((a, b) => a.order - b.order);
+const euroCents = cents => (cents / 100).toLocaleString("de-DE", { minimumFractionDigits:2, maximumFractionDigits:2 }) + " €";
+const seconds = ms => (ms / 1000).toLocaleString("de-DE", { maximumFractionDigits:2 }) + " s";
 const canEdit = () => !!HOST && HOST.canEdit();
 const ev = id => D.events.find(e => e.id === id);
 const lastEvent = () => { try { return localStorage.getItem("reiserouten-toolkit-event"); } catch(e){ return null; } };
 
-async function run(action, params){
+async function run(action, params, quiet = false){
   try { return await HOST.run(action, params || {}); }
-  catch (e){ toast(e.message || "Fehler", 8000); throw e; }
+  catch (e){ if (!quiet) toast(e.message || "Fehler", 8000); throw e; }
 }
 async function busy(fn){
   if (ui.busy) return;
@@ -512,6 +583,7 @@ function applyRemote(changes){
 /* ---------- Routen: #/wochen · #/woche/<id> · #/schule/<gruppe> · #/karte/<id> · #/quellen ---------- */
 function go(view, id){ location.hash = "#/" + view + (id ? "/" + encodeURIComponent(id) : ""); }
 function applyRoute(){
+  const previous = currentScope();
   const m = /^#\/(\w+)(?:\/(.+))?$/.exec(location.hash) || [];
   ui.view = ["wochen", "woche", "schule", "karte", "quellen"].includes(m[1]) ? m[1] : "wochen";
   ui.id = m[2] ? decodeURIComponent(m[2]) : null;
@@ -519,7 +591,9 @@ function applyRoute(){
   if ((ui.view === "woche" || ui.view === "karte") && !ui.id) ui.view = "wochen";
   if (ui.view === "schule" && !D.groups.some(g => g.id === ui.id)) ui.view = "wochen";
   if (ui.view === "woche" || ui.view === "karte"){ try { localStorage.setItem("reiserouten-toolkit-event", ui.id); } catch(e){} if (ui.cmpFor !== ui.id) ui.cmp = null; loadCompare(true); }
-  if (ui.view === "quellen") loadStatus();
+  if (previous !== currentScope()) stopPolling(ui.progress);
+  if (ui.view === "quellen" && HOST?.status() === "in") void loadStatus();
+  if (HOST?.status() === "in" && ["woche", "schule"].includes(ui.view)) void loadWeekPanels();
   ui.resolve = null;
   render();
 }
@@ -532,7 +606,7 @@ function render(){
   const v = qs("#view");
   const mapAction = document.activeElement?.dataset.act;
   const restoreMapFocus = ui.view === "karte" && ["mapPrev", "mapNext", "mapAll"].includes(mapAction);
-  qs("#sideBody").innerHTML = sideHtml();
+  renderSide();
   if (!HOST || HOST.status() !== "in"){ v.innerHTML = `<section class="panel"><div class="empty"><strong>Das Reiserouten-Toolkit braucht die Toolkits-Shell mit Anmeldung.</strong><span>Verbindungen, Zwischenspeicher und Protokoll liegen auf dem Server. Öffne es in der Shell unter <code>/reise</code> und melde dich an.</span></div></section>`; return; }
   if (map){ map.remove(); map = null; } // vor dem Ersetzen der Ansicht, sonst laufen Leaflet-Animationen ins Leere
   v.innerHTML = ({ wochen: viewWochen, woche: viewWoche, schule: viewSchule, karte: viewKarte, quellen: viewQuellen })[ui.view]();
@@ -540,6 +614,14 @@ function render(){
     if (restoreMapFocus) qs(`[data-act="${mapAction}"]`, v)?.focus({ preventScroll: true });
     mountMap();
   }
+}
+function renderSide(){
+  const side = qs("#sideBody");
+  const focus = focusedRunKey(side);
+  const open = ["#weekToolSettings", "#weekRunHistory"].filter(id => qs(id, side)?.open);
+  side.innerHTML = sideHtml();
+  for (const id of open) if (qs(id, side)) qs(id, side).open = true;
+  restoreRunFocus(side, focus);
 }
 const dis = () => canEdit() ? "" : " disabled title=\"Nur mit Schreibrecht\"";
 
@@ -612,7 +694,7 @@ function viewWochen(){
 }
 
 function partSources(c){
-  return c.parts.filter(p => p.price).map(p => `${DIR[p.dir]}: ${priceLabel(p.price)} · ${provenance(p.price)}`).join(" · ");
+  return c.parts.filter(p => p.price).map(p => `${DIR[p.dir]}: ${priceStatus(p.price)} · ${priceTitle(p.price)}`).join(" · ");
 }
 function comparisonDate(date, requested){
   const weekday = new Intl.DateTimeFormat("de-DE", { weekday:"short", timeZone:"UTC" }).format(new Date(date)).replace(/\.$/, "");
@@ -694,16 +776,252 @@ function sideWoche(){
     ${typeof HOST.ki === "function" ? `<p class="src">Die Berechnung nutzt keine KI. KI-Recherche startest du je Schule; jede Abfrage kostet.</p>` : ""}
     ${lands.length ? `<label class="field"><span class="lbl">Land</span><select data-act="land"><option value="">alle</option>${lands.map(l => `<option${l === ui.land ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` : ""}
   </section>
-  ${ui.progress ? progressPanel() : ""}${ui.importResult ? importPanel() : ""}`;
+  ${weekToolPanel(e.id)}${visibleRun() ? progressPanel(ui.progress) : ""}${historyPanel(e.id)}${ui.importResult ? importPanel() : ""}`;
 }
-function progressPanel(){
-  const p = ui.progress;
-  return `<section class="panel stack"><div class="row"><h2 class="grow">${p.done ? "Berechnung fertig" : `Berechne … ${esc(p.groups.length)} von ${esc(p.total)} Gruppen`}</h2>${p.done ? `<button class="btn small" data-act="progressClose">Schließen</button>` : ""}</div>
-    ${p.groups.map(g => {
-      const budget = p.budgets?.get(g.group);
-      return `<details${g.ok ? "" : " open"}><summary>${g.ok ? "✓" : "⚠"} ${esc(g.school)}</summary><ul class="steps">${g.steps.map(s => `<li class="${s.ok ? "" : "bad"}">${s.ok ? "✓" : "–"} ${progressMessage(s, budget)}</li>`).join("")}</ul></details>`;
+function currentScope(){
+  return `${ui.view}:${ui.id ?? ""}`;
+}
+function weekId(){
+  return ui.view === "woche" ? ui.id : ui.view === "schule" ? D.groups.find(g => g.id === ui.id)?.event : null;
+}
+const visibleRun = () => ui.progress?.scope === currentScope();
+const terminalNames = { ok:"fertig", leer:"leer", fehler:"Fehler", uebersprungen:"übersprungen", läuft:"läuft" };
+const logClass = state => state === "Fehler" ? "warn" : state === "fertig" ? "abgefragt" : "";
+const jsonPre = value => `<pre class="draft">${esc(JSON.stringify(value ?? null, null, 2))}</pre>`;
+const runGroups = (event, group) => D.groups.filter(g => g.event === event && (!group || g.id === group))
+  .sort((a, b) => a.id.localeCompare(b.id)).map(g => ({ id:g.id, name:D.schools.find(s => s.id === g.school)?.name ?? g.id }));
+
+function logCall(call, p){
+  const state = terminalNames[call.state] ?? call.state;
+  const key = `log-${call.key}`;
+  const detail = p.details.get(call.detailId);
+  const content = detail?.data ? `<h4>Eingabe</h4>${jsonPre(detail.data.input)}<h4>Antwort</h4>${jsonPre(detail.data.output)}`
+    : `<p class="src">${detail?.error ? "Details konnten nicht geladen werden." : "Lade Details …"}</p>`;
+  return `<li><strong>${esc(call.job)}</strong> ${mark(state, state, logClass(state))}
+    <div class="src">${esc(seconds(call.ms ?? 0))} · ${esc(euroCents(call.costCents ?? 0))}${call.cached ? " · Zwischenspeicher" : ""}</div>
+    <div class="src">${esc(call.summary)}</div>
+    ${call.detailId == null ? "" : `<details data-run-key="${esc(key)}" data-act="logDetail" data-id="${esc(call.detailId)}"${p.open.has(key) ? " open" : ""}>
+      <summary>Eingabe und Antwort</summary><div class="stack" data-log-content>${content}</div></details>`}</li>`;
+}
+
+function progressPanel(p){
+  const groups = runView(p.events, p.schools, sortedTools(p.tools));
+  const title = p.historical ? "Früherer Lauf" : p.done ? (p.failed ? "Berechnung abgebrochen" : "Berechnung fertig") : "Berechnung läuft …";
+  return `<section id="runProgress" class="panel stack run-panel" data-run="${esc(p.run)}" aria-live="polite">
+    <div class="row"><h2 class="grow">${title}</h2>
+      ${p.done ? `<button class="btn small" data-act="progressClose" data-run-focus="close">Schließen</button>` : ""}</div>
+    ${!groups.length ? `<p class="src">Keine Schulen in diesem Lauf.</p>` : ""}
+    ${groups.map(group => {
+      const result = p.groups.find(item => item.group === group.id);
+      const state = group.state === "wartet" && result ? (result.ok ? "fertig" : "übersprungen") : group.state;
+      return `<section class="stack"><h3>${esc(group.name)} ${mark(state, state, logClass(state))}</h3>
+        ${group.tools.map(tool => {
+          const key = `tool-${group.id}-${tool.id}`;
+          const totals = `${tool.count} Abfragen · ${tool.cached} aus dem Zwischenspeicher · ${seconds(tool.ms)} · ${euroCents(tool.costCents)}`;
+          return `<details data-run-key="${esc(key)}"${p.open.has(key) ? " open" : ""}>
+            <summary>${esc(tool.name)} ${mark(tool.state, totals, logClass(tool.state))}
+              <span class="src">${esc(totals)}</span></summary>
+            ${tool.calls.length ? `<ul class="steps">${tool.calls.map(call => logCall(call, p)).join("")}</ul>` : `<p class="src">Noch keine Abfragen.</p>`}
+          </details>`;
+        }).join("")}
+        ${result ? `<details data-run-key="steps-${esc(group.id)}"${p.open.has("steps-" + group.id) ? " open" : ""}>
+          <summary>Ablauf</summary><ul class="steps">${result.steps.map(step => `<li class="${step.ok ? "" : "bad"}">
+            ${step.ok ? "✓" : "–"} ${progressMessage(step, p.budgets?.get(group.id))}</li>`).join("")}</ul></details>` : ""}
+      </section>`;
     }).join("")}</section>`;
 }
+
+function focusedRunKey(root){
+  const el = document.activeElement;
+  if (!root.contains(el) || !el.closest("#runProgress")) return null;
+  return el.dataset.runFocus ?? el.parentElement?.dataset.runKey ?? null;
+}
+function restoreRunFocus(root, key){
+  if (!key) return;
+  const detail = [...root.querySelectorAll("#runProgress details")].find(el => el.dataset.runKey === key);
+  const action = [...root.querySelectorAll("#runProgress [data-run-focus]")].find(el => el.dataset.runFocus === key);
+  (action ?? detail?.querySelector("summary"))?.focus({ preventScroll:true });
+}
+function redrawRun(p){
+  if (ui.progress !== p || !visibleRun()) return;
+  const panel = qs("#runProgress");
+  if (!panel || panel.dataset.run !== p.run) return renderSide();
+  const side = qs("#sideBody"), focus = focusedRunKey(side);
+  panel.outerHTML = progressPanel(p);
+  restoreRunFocus(side, focus);
+}
+
+async function loadLogDetail(p, el){
+  const id = Number(el.dataset.id);
+  if (p.details.has(id)) return;
+  p.details.set(id, {});
+  try { p.details.set(id, { data:await run("log_detail", { id }) }); }
+  catch { p.details.set(id, { error:true }); }
+  redrawRun(p);
+}
+
+function trackRunDetails(event){
+  const el = event.target, p = ui.progress;
+  if (!p || !el.isConnected || !el.dataset?.runKey || el.closest("#runProgress")?.dataset.run !== p.run) return;
+  if (el.open) p.open.add(el.dataset.runKey); else p.open.delete(el.dataset.runKey);
+  if (el.open && el.dataset.act === "logDetail") void loadLogDetail(p, el);
+}
+
+let logTail = Promise.resolve();
+function readRunLog(p, valid){
+  const next = logTail.then(async () => {
+    if (!valid()) return;
+    const { events } = await run("run_log", { run:p.run, after:p.afterLog }, true);
+    if (!valid() || !events.length) return;
+    p.events.push(...events);
+    p.afterLog = events.reduce((after, event) => Math.max(after, event.id), p.afterLog);
+    redrawRun(p);
+  });
+  logTail = next.catch(() => {});
+  return next;
+}
+function stopPolling(p){
+  if (!p) return;
+  clearTimeout(p.timer);
+  p.stopped = true;
+}
+function pollRun(p, last = false){
+  const valid = () => ui.progress === p && visibleRun() && !p.stopped;
+  if (!valid()) return;
+  return readRunLog(p, valid).catch(e => {
+    if (!valid()) return;
+    stopPolling(p);
+    toast(e.message || "Laufprotokoll konnte nicht geladen werden.");
+  }).finally(() => {
+    if (valid() && !last && !p.finishing) p.timer = setTimeout(() => void pollRun(p), 1500);
+  });
+}
+
+const runTools = event => (ui.weekToolsFor === event ? ui.weekTools : registeredTools())
+  .filter(tool => tool.module && tool.runnable && !tool.clickOnly);
+function newProgress(run, event, group){
+  const schools = runGroups(event, group);
+  const tools = runTools(event);
+  return { run, event, scope:currentScope(), schools, tools, groups:[], events:[], afterLog:0, details:new Map(), open:new Set(),
+    done:false, stopped:false, finishing:false };
+}
+
+function startCalculation(event, group, only){
+  return busy(async () => {
+    const p = newProgress(crypto.randomUUID(), event, group);
+    ui.progress = p;
+    renderSide();
+    void pollRun(p);
+    let after;
+    try {
+      for (;;){
+        const result = await run("run_event", { event, group, only, ...(only ? { fresh:true } : {}), run:p.run, after });
+        p.groups.push(...result.progress);
+        redrawRun(p);
+        if (result.done) break;
+        after = result.after;
+      }
+      await refresh();
+      p.budgets = new Map(D.groups.map(g => [g.id, g.budget]));
+      if (visibleRun() && ui.view === "schule") render();
+      if (ui.view === "woche" && ui.id === event) loadCompare(true);
+    } catch {
+      p.failed = true;
+    } finally {
+      p.finishing = true;
+      clearTimeout(p.timer);
+      await pollRun(p, true);
+      p.done = true;
+      redrawRun(p);
+      if (ui.view === "woche" && ui.id === event) void loadWeekPanels();
+    }
+  });
+}
+
+function historyPanel(event){
+  const history = ui.historyFor === event ? ui.history : null;
+  return `<details class="panel stack" id="weekRunHistory"><summary>Frühere Läufe</summary>
+    ${history == null ? `<p class="src">Lade frühere Läufe …</p>` : !history.length ? `<p class="src">Noch keine Läufe.</p>`
+      : `<ul class="steps">${history.map(item => {
+        const calls = ui.historyCounts.get(item.run);
+        const count = calls == null ? `${item.events} Ereignisse` : `${calls} Abfragen`;
+        return `<li class="stack">
+          <button class="btn small" data-act="runOpen" data-id="${esc(item.run)}"${ui.busy ? " disabled" : ""}>${esc(stamp(item.startedAt))}</button>
+          <span class="src">${esc(count)} · ${esc(item.errors)} Fehler · ${esc(item.skipped)} übersprungen · ${esc(euroCents(item.costCents))}</span>
+        </li>`;
+      }).join("")}</ul>`}</details>`;
+}
+
+async function openHistory(id){
+  const p = newProgress(id, ui.id);
+  p.historical = true;
+  stopPolling(ui.progress);
+  ui.progress = p;
+  renderSide();
+  await pollRun(p, true);
+  p.done = true;
+  if (ui.progress !== p || !visibleRun()) return;
+  if (!p.stopped){
+    ui.historyCounts.set(id, p.events.filter(event => event.state === "gestartet").length);
+    const present = new Set(p.events.map(event => event.group));
+    p.schools = p.schools.filter(school => present.delete(school.id));
+    for (const group of present) p.schools.push({ id:group, name:group ?? "Ohne Schulzuordnung" });
+  }
+  renderSide();
+}
+
+let weekPanelRequest = 0;
+async function loadWeekPanels(){
+  const event = weekId(), scope = currentScope(), request = ++weekPanelRequest;
+  if (!event) return;
+  const active = () => currentScope() === scope && request === weekPanelRequest;
+  const jobs = [
+    run("provider_status", { event }, true).then(status => {
+      if (!active()) return;
+      ui.weekTools = status.providers;
+      ui.weekToolsFor = event;
+      if (ui.progress?.event === event && !ui.progress.tools.length) ui.progress.tools = runTools(event);
+    })
+  ];
+  if (ui.view === "woche") jobs.push(run("runs", { event, limit:10 }, true).then(history => {
+    if (!active()) return;
+    ui.history = history;
+    ui.historyFor = event;
+  }));
+  const results = await Promise.allSettled(jobs);
+  if (!active()) return;
+  const error = results.find(result => result.status === "rejected");
+  if (error) toast(error.reason?.message || "Werkzeuge und Läufe konnten nicht geladen werden.");
+  renderSide();
+}
+
+function weekToolPanel(event){
+  const tools = ui.weekToolsFor === event ? ui.weekTools : null;
+  const disabled = isOwner() ? "" : " disabled";
+  return `<details class="panel stack" id="weekToolSettings"><summary>Werkzeuge für diese Projektwoche</summary>
+    ${tools ? sortedTools(tools).filter(tool => tool.module).map(tool => {
+      const inherited = tool.switch ?? tool.default;
+      return `<label class="field"><span class="lbl">${esc(tool.name)}</span>
+        <select data-act="toolEvent" data-id="${esc(tool.id)}" data-event="${esc(event)}"${disabled}>
+          <option value="default"${tool.override == null ? " selected" : ""}>wie Arbeitsbereich (${inherited ? "an" : "aus"})</option>
+          <option value="on"${tool.override === true ? " selected" : ""}>an</option>
+          <option value="off"${tool.override === false ? " selected" : ""}>aus</option>
+        </select></label>`;
+    }).join("") : `<p class="src">Lade Werkzeuge …</p>`}</details>`;
+}
+
+function toolOnlyPanel(group){
+  if (!canEdit()) return "";
+  const tools = ui.weekToolsFor === group.event ? ui.weekTools : registeredTools();
+  const runnable = sortedTools(tools).filter(tool => tool.module && tool.runnable && !tool.clickOnly);
+  if (!runnable.length) return "";
+  return `<section class="panel stack"><h2>Einzeln neu abfragen</h2><div class="row">${runnable.map(tool => {
+    const reason = ui.weekToolsFor !== group.event ? "Werkzeugstatus wird geladen" : tool.off || (!tool.enabled ? "ausgeschaltet" : "");
+    return `<button class="btn small" data-act="toolOnly" data-id="${esc(tool.id)}"${reason ? ` disabled title="${esc(reason)}"` : ""}>
+      ${esc(tool.name)}</button>`;
+  }).join("")}</div></section>`;
+}
+
 function progressMessage(step, budget){
   if (step.step !== "budget" || !step.ok) return esc(step.message);
   if (!budget) return "Budget berechnet · Quelle und Stand noch nicht geladen";
@@ -793,8 +1111,8 @@ function optionCard(o){
       <div class="opt-price stack">
         <strong>${price ? esc(eur(price.total)) : "kein Preis"}</strong>
         ${price ? `<span class="small">${esc(eur(price.perPerson))} pro Person</span>` : ""}
-        ${meta ? priceMark(meta) : ""}
-        <button class="btn small${o.selected ? "" : " primary"}" data-act="select" data-id="${esc(o.id)}" data-on="${o.selected ? "0" : "1"}"${dis()}>${o.selected ? "Auswahl aufheben" : invalid ? "Trotzdem wählen" : "Als Vorschlag wählen"}</button>
+        ${meta ? `${priceMark(meta)}<span class="src">Quelle: ${esc(priceLabel(meta, registeredTools()).tool)} · ${esc(priceLabel(meta, registeredTools()).kind)}</span>` : ""}
+        <button class="btn small${o.selected || invalid ? "" : " primary"}" data-act="select" data-id="${esc(o.id)}" data-on="${o.selected ? "0" : "1"}"${dis()}>${o.selected ? "Auswahl aufheben" : invalid ? "Trotzdem wählen" : "Als Vorschlag wählen"}</button>
       </div>
     </div>
     <div id="${esc(detailId)}" class="opt-details stack"${open ? "" : " hidden"}>
@@ -809,7 +1127,7 @@ function optionCard(o){
         ${o.links.map(l => `<a class="btn small" href="${safeUrl(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} öffnen</a>`).join("")}
         <button class="btn small" data-act="manual" data-id="${esc(o.id)}"${dis()}>Preis von Hand</button>
         ${o.prices.some(p => p.status === "manuell") ? `<button class="btn small danger" data-act="manualDel" data-id="${esc(o.id)}"${dis()}>Handpreis entfernen</button>` : ""}
-        <button class="btn small" data-act="fetch" data-id="${esc(o.id)}"${dis()} title="Preis bei einer Quelle abrufen">Quelle fragen</button>
+        <button class="btn small" data-act="fetch" data-id="${esc(o.id)}"${dis()} title="Preis bei einem Werkzeug abrufen">Werkzeug fragen</button>
       </div>
     </div></article>`;
 }
@@ -880,7 +1198,7 @@ function sideSchule(){
     ${ui.resolve ? resolveList(ui.resolve, true) : ""}
     <div class="row"><button class="btn small primary" data-act="search"${dis()}>Verbindungen suchen</button><button class="btn small" data-act="proposal">Reisevorschlag (Entwurf)</button>${HOST && typeof HOST.ki === "function" ? `<button class="btn small" data-act="ki"${ui.kiInfo?.settings.enabled === false ? " disabled" : dis()} title="Preise von der KI der Shell einschätzen lassen. Kostet Geld; Limits und Schlüssel verwaltet die Shell.">${ui.kiAgain === ui.id ? "Erneut fragen (kostet erneut)" : "KI-Recherche"}</button>` : ""}</div>
     ${kiInfoLine()}
-  </section>`;
+  </section>${toolOnlyPanel(g)}${visibleRun() ? progressPanel(ui.progress) : ""}`;
 }
 function sideHtml(){
   if (HOST && HOST.status() === "in"){
@@ -1049,46 +1367,125 @@ async function loadStatus(){
     if (ui.view === "quellen") render();
   } catch (e){ toast(e.message); }
 }
+function toolState(on){
+  return on ? mark("an", "Werkzeug verfügbar", "abgefragt") : mark("aus", "Werkzeug nicht verfügbar", "warn");
+}
+function toolLegal(tool){
+  const warn = ["inoffiziell", "grauzone"].includes(tool.legal);
+  return tool.legal ? mark(tool.legal, tool.legal, warn ? "warn" : "") : "–";
+}
+function toolSwitches(tool){
+  if (!tool.module) return `<span class="src">noch kein Modul</span>`;
+  if (!isOwner()) return "";
+  const on = tool.enabled && !tool.blockedAt;
+  const reset = tool.switch != null && tool.switch !== tool.default;
+  return `<button class="btn small" data-act="toolSwitch" data-id="${esc(tool.id)}" data-value="${on ? "off" : "on"}">
+    ${on ? "Ausschalten" : "Einschalten"}</button>
+    ${reset ? `<button class="btn small" data-act="toolSwitch" data-id="${esc(tool.id)}" data-value="default">Voreinstellung</button>` : ""}`;
+}
+function toolDetails(tool){
+  const { limit, cost, key } = tool;
+  const count = (used, max) => `${used ?? 0} / ${max ?? "ohne Limit"}`;
+  const month = euroCents(cost.monthCents) + (cost.monthCapCents == null ? " · ohne Deckel" : " / " + euroCents(cost.monthCapCents));
+  return `<div class="src">Heute ${esc(count(limit.usedToday, limit.perDay))} · Monat ${esc(count(limit.usedMonth, limit.perMonth))}</div>
+    <div class="src">Cache ${esc(tool.cacheHours)} h · je Aufruf ${esc(euroCents(cost.perCallCents))} · Monat ${esc(month)}</div>
+    ${key.required ? `<div class="src">Schlüssel ${key.set ? "hinterlegt" : "fehlt"}</div>` : ""}
+    ${tool.pausedUntil ? `<div class="src">Pause bis ${esc(stamp(tool.pausedUntil))}</div>` : ""}
+    ${tool.blockedAt ? `<div class="src">Gesperrt seit ${esc(stamp(tool.blockedAt))}</div>` : ""}
+    ${tool.lastError ? `<div class="src">Letzter Fehler: ${esc(tool.lastError)}</div>` : ""}
+    ${tool.attribution ? `<div class="src">Nachweis: ${esc(tool.attribution)}</div>` : ""}`;
+}
+
 function viewQuellen(){
   const s = ui.status;
-  if (!s) return `<section class="panel"><div class="empty"><span>Lade Werkzeuge …</span></div></section>`;
-  const owner = HOST.who() && HOST.who().role === "owner";
+  if (!s) return `<section class="panel"><div class="empty"><span>Lade Werkzeuge …</span>
+    <button class="btn" data-act="reload">Aktualisieren</button></div></section>`;
   const ki = ui.kiInfo;
   const kiState = !ki ? mark("unbekannt", "KI-Status nicht verfügbar")
-    : ki.settings.enabled ? `<span class="tag abgefragt">an</span><div class="src">${esc(kiModelName(ki))}</div>`
-    : `<span class="tag warn">aus</span>`;
-  const kiLimits = ki ? `${esc(dollars(ki.usage.dayCents))} / ${esc(dollars(ki.settings.dayLimitCents))}
-    <div class="src">Monat ${esc(dollars(ki.usage.monthCents))} / ${esc(dollars(ki.settings.monthLimitCents))}</div>` : "–";
-  return `<section class="panel stack"><div class="vhead"><div><h1>Werkzeuge</h1><p class="muted">Jede Quelle ist ein eigenes Modul mit Ausschalter und Abfragelimit. Blockiert eine Quelle, schaltet sich ihr Modul ab.</p></div><button class="btn" data-act="reload">Aktualisieren</button></div>
-    ${s.contactSet ? "" : `<p class="note warn">Die Kontaktadresse für den User-Agent fehlt (REISE_CONTACT in supabase/functions/.env). Ohne sie fragt Transitous-Modul nichts an.</p>`}
-    <div class="scroll"><table class="list"><thead><tr><th>Quelle</th><th>Kategorie</th><th>Liefert</th><th>Stand</th><th>Limit heute</th><th>Letzter Fehler</th><th></th></tr></thead><tbody>
-    ${s.providers.filter(p => p.id !== "ki_recherche" || typeof HOST.ki !== "function").map(p => `<tr><td><strong>${esc(p.name)}</strong>${p.legal ? ` <span class="tag${p.legal === "inoffiziell" ? " warn" : ""}">${esc(p.legal)}</span>` : ""}${p.attribution ? `<div class="src">${esc(p.attribution)}</div>` : ""}</td><td>${esc(p.category)}</td><td class="small">${esc(p.delivers)}</td>
-      <td>${p.off ? `<span class="tag warn">aus</span><div class="src">${esc(p.off)}</div>` : `<span class="tag abgefragt">an</span>`}</td>
-      <td class="num">${p.limit?.perDay != null ? `${esc(p.limit.usedToday)} / ${esc(p.limit.perDay)}<div class="src">mind. ${esc(p.limit.minIntervalMs)} ms Abstand</div>` : "–"}</td><td class="small">${esc(p.lastError || "–")}</td>
-      <td>${p.module && owner ? `<button class="btn small" data-act="provider" data-id="${esc(p.id)}" data-on="${(p.enabled && !p.blockedAt) ? "0" : "1"}">${p.enabled && !p.blockedAt ? "Ausschalten" : "Einschalten"}</button>` : ""}</td></tr>`).join("")}
-    ${typeof HOST.ki === "function" ? `<tr>
-      <td><strong>KI-Recherche (Shell)</strong>
-        <div class="src">Feste Abfrage je Schule über die KI-Anbindung der Shell.
-          Läuft nur auf Knopfdruck in der Schulansicht, nie bei „Alles berechnen“.</div></td>
-      <td>–</td>
-      <td class="small">Preisspanne je Verbindung aus einer Websuche (Status „KI-Recherche“)</td>
-      <td>${kiState}</td>
-      <td class="num">${kiLimits}</td>
-      <td>–</td>
+    : ki.settings.enabled ? `${toolState(true)}<div class="src">${esc(kiModelName(ki))}</div>` : toolState(false);
+  const kiLimits = ki ? `<div class="src">Heute ${esc(dollars(ki.usage.dayCents))} / ${esc(dollars(ki.settings.dayLimitCents))}</div>
+    <div class="src">Monat ${esc(dollars(ki.usage.monthCents))} / ${esc(dollars(ki.settings.monthLimitCents))}</div>` : "";
+  return `<section class="panel stack"><div class="vhead">
+    <div><h1>Werkzeuge</h1><p class="muted">Status, Abfragelimits und Tests für die Werkzeuge im Arbeitsbereich.</p></div>
+    <button class="btn" data-act="reload">Aktualisieren</button></div>
+    ${s.contactSet ? "" : `<p class="note warn">Die Kontaktadresse fehlt (REISE_CONTACT). Transitous kann keine Daten abrufen.</p>`}
+    <div class="scroll"><table class="list"><thead><tr><th>Werkzeug</th><th>Kategorie</th><th>Zustand</th><th>Aktionen</th></tr></thead><tbody>
+    ${sortedTools(s.providers).map(tool => tool.id === "ki_recherche" ? `<tr class="tool-row">
+      <td><strong>KI-Recherche (Shell)</strong><div class="src">${esc(tool.delivers)}</div>
+        <div class="src">Feste Abfrage je Schule. Läuft nur auf Knopfdruck in der Schulansicht.</div></td>
+      <td>${esc(tool.category)} <div>${toolLegal(tool)}</div></td>
+      <td>${kiState}${kiLimits}</td>
       <td class="src">Schalter in der Shell: Startseite → KI-Anbindung</td>
-    </tr>` : ""}
+    </tr>` : `<tr class="tool-row">
+      <td><strong>${esc(tool.name)}</strong><div class="src">${esc(tool.delivers)}</div></td>
+      <td>${esc(tool.category)} <div>${toolLegal(tool)}</div>
+        ${tool.legal === "inoffiziell" ? `<div class="src">inoffiziell – standardmäßig aus</div>` : ""}</td>
+      <td>${toolState(tool.enabled && !tool.off)}${tool.off ? `<p class="src">${esc(tool.off)}</p>` : ""}${toolDetails(tool)}</td>
+      <td><div class="row">${toolSwitches(tool)}
+        ${canEdit() && tool.runnable ? `<button class="btn small" data-act="toolTest" data-id="${esc(tool.id)}">Testen</button>` : ""}
+      </div></td>
+    </tr>`).join("")}
     </tbody></table></div>
-    <p class="src">Einstellungen (config/quellen.json): Verbindungen gelten ${s.settings.verbindungen_gueltig_tage} Tage, Preise ${s.settings.preise_gueltig_stunden} Stunden · Flüge ab ${s.settings.flug_ab_bahn_stunden} h Bahnreisezeit · ${s.settings.optionen_je_richtung} Verbindungen je Richtung · Pauschalen für ${esc(s.programYears.join(", "))}</p>
+    <p class="src">Pauschalen für ${esc(s.programYears.join(", "))} · Flüge ab ${esc(s.settings.flug_ab_bahn_stunden)} h Bahnreisezeit</p>
   </section>
-  <section class="panel stack"><h2>Protokoll der Anbieterabfragen</h2>
-    ${ui.log && ui.log.entries.length ? `<div class="scroll"><table class="list"><thead><tr><th>Zeit</th><th>Quelle</th><th>Auftrag</th><th>Ergebnis</th><th class="num">Dauer</th></tr></thead><tbody>
-      ${ui.log.entries.map(l => `<tr><td class="num">${esc(stamp(l.at))}</td><td>${esc(l.provider)}</td><td class="small" title="${esc(l.request)}">${esc(l.job)}</td><td class="small"${l.ok ? "" : ` style="color:var(--warn)"`}>${esc(l.message)}${l.status ? ` (HTTP ${l.status})` : ""}</td><td class="num">${l.cached ? "–" : l.ms + " ms"}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Noch keine Abfragen.</p>`}
+  <section class="panel stack"><h2>Protokoll der Werkzeugabfragen</h2>
+    ${ui.log?.entries.length ? `<div class="scroll"><table class="list"><thead><tr>
+      <th>Zeit</th><th>Werkzeug</th><th>Auftrag</th><th>Ergebnis</th><th class="num">Dauer</th></tr></thead><tbody>
+      ${ui.log.entries.map(l => `<tr><td class="num">${esc(stamp(l.at))}</td><td>${esc(l.provider)}</td>
+        <td class="small" title="${esc(l.request)}">${esc(l.job)}</td><td class="small">${esc(l.message)}</td>
+        <td class="num">${l.cached ? "–" : esc(seconds(l.ms))}</td></tr>`).join("")}</tbody></table></div>` : `<p class="muted">Noch keine Abfragen.</p>`}
   </section>`;
 }
 
 /* ---------- Dialoge ---------- */
 function dialog(html){ const d = qs("#dlg"); d.innerHTML = html; if (!d.open) d.showModal(); }
 const closeDialog = () => qs("#dlg").close();
+function openToolTest(id){
+  const tool = registeredTools().find(item => item.id === id);
+  if (!tool?.runnable || !canEdit()) return;
+  dialog(`<div class="stack tool-test"><h2>${esc(tool.name)} testen</h2>
+    <label class="field"><span class="lbl">Eingabe (JSON)</span><textarea id="toolTestInput" spellcheck="false">${esc(JSON.stringify(tool.example ?? {}, null, 2))}</textarea></label>
+    <label class="row"><input type="checkbox" id="toolTestFresh"> ohne Zwischenspeicher</label>
+    <p class="src">Der Test zählt zum Abfragelimit und kann Kosten des Werkzeugs verursachen.</p>
+    <div class="row"><button class="btn primary" data-act="toolTestGo" data-id="${esc(id)}">Ausführen</button>
+      <button class="btn" data-act="dlgClose">Schließen</button></div>
+    <div class="note warn" data-test-error role="alert" hidden></div><div class="stack tool-result" data-test-result aria-live="polite"></div>
+  </div>`);
+}
+async function runToolTest(button){
+  const root = button.closest(".tool-test"), error = qs("[data-test-error]", root), output = qs("[data-test-result]", root);
+  const field = qs("#toolTestInput", root);
+  error.hidden = true;
+  output.innerHTML = "";
+  let input;
+  try { input = JSON.parse(field.value); }
+  catch {
+    error.textContent = "Die Eingabe ist kein gültiges JSON.";
+    error.hidden = false;
+    field.focus();
+    return;
+  }
+  button.disabled = true;
+  const started = performance.now();
+  try {
+    const { result, events } = await run("provider_run", { provider:button.dataset.id, input, fresh:qs("#toolTestFresh", root).checked }, true);
+    const state = terminalNames[result.status] ?? result.status;
+    const duration = events.at(-1)?.ms ?? performance.now() - started;
+    output.innerHTML = `<div>${mark(state, state, logClass(state))} <strong>${esc(result.kurz)}</strong></div>
+      ${result.grund && result.grund !== result.kurz ? `<p class="src">${esc(result.grund)}</p>` : ""}
+      <p class="src">Quelle: ${esc(result.quelle)} · Stand ${esc(stamp(result.stand))} · ${esc(euroCents(result.kosten))} · ${esc(seconds(duration))}</p>
+      <h3>Ereignisse</h3><ul class="steps">${events.map(e => `<li>
+        ${esc(e.job)} · ${esc(terminalNames[e.state] ?? e.state)} · ${esc(seconds(e.ms))} · ${esc(euroCents(e.costCents))}
+        <div class="src">${esc(e.summary)}</div></li>`).join("")}</ul>
+      <h3>Rohantwort</h3>${jsonPre(result.daten)}`;
+  } catch (e){
+    error.textContent = e.message || "Der Werkzeugtest ist fehlgeschlagen.";
+    error.hidden = false;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function proposalHtml(text){
   return text.split("\n").map(line => {
     const price = /^(Preis: [\d.,]+ € gesamt \([\d.,]+ € pro Person\), )([^·]+?)( · Quelle: .+?)$/u.exec(line);
@@ -1131,7 +1528,7 @@ async function onClick(ev_){
   if (a === "mapNext") return moveMap(1);
   if (a === "mapAll"){ ui.mapAll = !ui.mapAll; return render(); }
   if (a === "sort"){ ui.sort = { key: t.dataset.key, dir: ui.sort.key === t.dataset.key ? -ui.sort.dir : 1 }; return render(); }
-  if (a === "progressClose"){ ui.progress = null; return render(); }
+  if (a === "progressClose"){ stopPolling(ui.progress); ui.progress = null; return render(); }
   if (a === "importClose"){ ui.importResult = null; return render(); }
   if (a === "resolveClose"){ keepForm(); ui.resolve = null; return render(); }
   if (a === "reload") return loadStatus();
@@ -1157,19 +1554,20 @@ async function onClick(ev_){
 
   if (a === "import") return qs("#fileImport").click();
   if (a === "excel") return busy(async () => { const r = await run("export_event", { event: ui.id }); download(new Blob([Uint8Array.from(atob(r.xlsx), c => c.charCodeAt(0))], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), r.filename); });
-  if (a === "runAll") return busy(async () => {
-    ui.progress = { groups: [], total: D.groups.filter(g => g.event === ui.id).length, done: false }; render();
-    let after;
-    // Der Sammelauftrag arbeitet in Abschnitten und lässt sich fortsetzen.
-    for (;;){
-      const r = await run("run_event", { event: ui.id, ...(after != null ? { after } : {}) });
-      ui.progress.groups.push(...r.progress); ui.progress.total = r.total; render();
-      if (r.done) break; after = r.after;
-    }
-    await refresh();
-    ui.progress.budgets = new Map(D.groups.map(g => [g.id, g.budget]));
-    ui.progress.done = true; loadCompare(true);
-  }).then(() => { if (ui.progress && !ui.progress.done){ ui.progress.done = true; render(); } });
+  if (a === "runAll") return startCalculation(ui.id);
+  if (a === "toolOnly" && canEdit()){
+    const group = D.groups.find(g => g.id === ui.id);
+    if (group) return startCalculation(group.event, group.id, id);
+  }
+  if (a === "runOpen" && !ui.busy) return openHistory(id);
+  if (a === "toolTest") return openToolTest(id);
+  if (a === "toolTestGo") return runToolTest(t);
+  if (a === "toolSwitch" && isOwner()) return busy(async () => {
+    const enabled = t.dataset.value === "default" ? null : t.dataset.value === "on";
+    await run("set_provider", { provider:id, enabled });
+    ui.weekToolsFor = null;
+    await loadStatus();
+  });
 
   if (a === "ki") return busy(async () => {
     const again = ui.kiAgain === ui.id; ui.kiAgain = null;
@@ -1214,14 +1612,13 @@ async function onClick(ev_){
   if (a === "manualDel") return busy(async () => { await run("set_manual_price", { option: id, remove: true }); await refresh(); render(); });
   if (a === "fetch"){
     const s = ui.status || (ui.status = await run("provider_status"));
-    return dialog(`<div class="stack"><h2>Preis bei einer Quelle abrufen</h2><label class="field"><span class="lbl">Quelle</span><select id="fSrc">${s.providers.filter(p => p.id !== "manuell").map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)}${p.off ? ", aus" : ""})</option>`).join("")}</select></label>
-      <p class="src">In Stufe 1 liefert nur die eigene Berechnung Beträge. Jede andere Quelle ergibt einen Eintrag ohne Betrag mit Grund.</p>
+    return dialog(`<div class="stack"><h2>Preis bei einem Werkzeug abrufen</h2><label class="field"><span class="lbl">Werkzeug</span><select id="fSrc">${s.providers.filter(p => p.id !== "manuell").map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(p.category)}${p.off ? ", aus" : ""})</option>`).join("")}</select></label>
+      <p class="src">Die eigene Berechnung liefert einen Schätzpreis. Andere Werkzeuge melden, ob ein Preis verfügbar ist.</p>
       <div class="row"><button class="btn primary" data-act="fetchGo" data-id="${esc(id)}">Abrufen</button><button class="btn" data-act="dlgClose">Abbrechen</button></div></div>`);
   }
   if (a === "fetchGo"){ const source = qs("#fSrc").value; closeDialog(); return busy(async () => { const r = await run("fetch_prices", { option: id, source }); await refresh(); render(); toast(r.price.total == null ? (r.price.note || STATUS[r.price.status]) : "Preis aktualisiert.", 7000); }); }
   if (a === "proposal") return busy(async () => { const r = await run("render_proposal", { group: ui.id });
     dialog(`<div class="stack"><h2>Reisevorschlag – Entwurf</h2><p class="src">Aus der Textvorlage erzeugt. Wird nirgends gespeichert oder versendet.</p><pre class="draft">${proposalHtml(r.text)}</pre><div class="row"><button class="btn primary" data-act="copy">Kopieren</button><button class="btn" data-act="dlgClose">Schließen</button></div></div>`); });
-  if (a === "provider") return busy(async () => { await run("set_provider", { provider: id, enabled: t.dataset.on === "1" }); await loadStatus(); });
 }
 async function onImport(file){
   await busy(async () => {
@@ -1302,6 +1699,17 @@ async function init(){
   setTheme(theme || (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
   bindSideControls();
   document.addEventListener("click", e => { onClick(e).catch(() => {}); });
+  document.addEventListener("toggle", trackRunDetails, true);
+  addEventListener("pagehide", () => stopPolling(ui.progress));
+  document.addEventListener("change", e => {
+    const select = e.target;
+    if (select.dataset?.act !== "toolEvent" || !isOwner() || ui.busy) return;
+    const enabled = select.value === "default" ? null : select.value === "on";
+    void busy(async () => {
+      try { await run("set_provider", { provider:select.dataset.id, event:select.dataset.event, enabled }); }
+      finally { await loadWeekPanels(); }
+    });
+  });
   document.addEventListener("keydown", e => {
     if (ui.view !== "karte" || !["ArrowLeft", "ArrowRight"].includes(e.key) || e.defaultPrevented
         || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || qs("#dlg").open
@@ -1328,7 +1736,14 @@ async function init(){
   }
   applyRoute();
   if (HOST?.status() === "in"){
-    void loadKiInfo().then(() => { if (ui.view === "schule") render(); });
+    if (ui.view !== "quellen") {
+      void run("provider_status", undefined, true).then(status => {
+        ui.status = status;
+        if (ui.progress && !ui.progress.tools.length) ui.progress.tools = runTools(ui.progress.event);
+        if (ui.view === "woche" || ui.view === "schule") render();
+      }).catch(() => {});
+      void loadKiInfo().then(() => { if (ui.view === "schule") renderSide(); });
+    }
     void autoBudget();
   }
 }

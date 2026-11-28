@@ -59,3 +59,58 @@ test('Quellenansicht nennt die KI-Recherche und den Schalter in der Shell', () =
  assert.ok(view.includes('KI-Recherche (Shell)'));
  assert.ok(view.includes('Schalter in der Shell'));
 });
+
+test('runView fasst Aufrufe je Schule und Werkzeug zusammen', () => {
+ const runView = vm.runInNewContext(`(() => { ${rein?.[1] ?? ''}; return runView; })()`);
+ const tools = [
+   { id: 'unused', order: 5 }, { id: 'waiting', order: 4 }, { id: 'done', order: 2 },
+   { id: 'skipped', order: 3 }, { id: 'failed', order: 1 }
+ ];
+ const groups = [{ id: 'a', name: 'Schule A' }, { id: 'b', name: 'Schule B' }];
+ let id = 0;
+ const entry = (provider, state, fields = {}) => ({ id: ++id, group: 'a', provider, state, ms: 0, costCents: 0, ...fields });
+ const rows = runView([
+   entry('done', 'gestartet'), entry('done', 'cache', { ms: 10 }), entry('done', 'ok', { ms: 30, cached: true }),
+   entry('done', 'gestartet'), entry('done', 'leer', { ms: 1170, costCents: 20 }),
+   entry('waiting', 'gestartet'),
+   entry('skipped', 'gestartet'), entry('skipped', 'uebersprungen'),
+   entry('failed', 'gestartet'), entry('failed', 'fehler'), entry('failed', 'gestartet')
+ ], groups, tools);
+ assert.deepEqual(Array.from(rows, row => row.state), ['Fehler', 'wartet']);
+ assert.deepEqual(Array.from(rows[0].tools, tool => [tool.id, tool.state]), [
+   ['failed', 'Fehler'], ['done', 'fertig'], ['skipped', 'übersprungen'], ['waiting', 'läuft'], ['unused', 'wartet']
+ ]);
+ assert.ok(rows[1].tools.every(tool => tool.state === 'wartet'));
+ const done = rows[0].tools[1];
+ assert.deepEqual([done.count, done.cached, done.ms, done.costCents], [2, 1, 1200, 20]);
+ assert.deepEqual(Array.from(done.calls, call => call.state), ['ok', 'leer']);
+});
+
+test('priceLabel nutzt Werkzeugnamen, Rechtsstatus und Stand', () => {
+ const priceLabel = vm.runInNewContext(`(() => { ${rein?.[1] ?? ''}; return priceLabel; })()`);
+ const tools = ['offiziell', 'inoffiziell', 'grauzone', 'partnervertrag', 'intern'].map(legal => ({ id: legal, legal, name: 'Werkzeug ' + legal }));
+ const price = { source: 'Alte Quelle', at: '2027-03-11T10:02:00Z' };
+ for (const [status, tool, kind] of [
+   ['schaetzung', 'intern', 'Schätzung'], ['ki', 'offiziell', 'Schätzung'], ['manuell', 'intern', 'von Hand'],
+   ['abgefragt', 'offiziell', 'offiziell'], ['hochgerechnet', 'partnervertrag', 'offiziell'], ['abgefragt', 'intern', 'offiziell'],
+   ['abgefragt', 'inoffiziell', 'inoffiziell'], ['hochgerechnet', 'grauzone', 'inoffiziell'], ['abgefragt', undefined, 'Status unbekannt']
+ ]) {
+   const label = priceLabel({ ...price, status, tool }, tools), name = tool ? 'Werkzeug ' + tool : price.source;
+   assert.deepEqual([label.tool, label.kind, label.text], [name, kind, name + ' · ' + kind + ' · Stand 11.03.27 11:02']);
+ }
+});
+
+test('Werkzeugaktionen und Protokoll verwenden die Serveraktionen', () => {
+ for (const act of ['toolSwitch', 'toolTest', 'toolTestGo', 'toolEvent', 'logDetail', 'runOpen', 'toolOnly']) {
+   assert.ok(html.includes(`data-act="${act}"`), act);
+ }
+ for (const action of ['run_log', 'log_detail', 'runs', 'provider_run']) {
+   assert.ok(html.includes(`run("${action}"`), action);
+ }
+});
+
+test('Trotzdem wählen hat keine Hervorhebung', () => {
+ const template = html.match(/<button[^\n]*Trotzdem wählen[^\n]*<\/button>/)?.[0];
+ assert.ok(template);
+ assert.doesNotMatch(template, /o\.selected\s*\?\s*""\s*:\s*" primary"/);
+});
