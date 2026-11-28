@@ -96,7 +96,8 @@ export interface PlanReq { from: string; to: string; time: string; arriveBy: boo
 export function planUrl(q: PlanReq): string {
 	const p = new URLSearchParams({
 		fromPlace: q.from, toPlace: q.to, time: q.time, arriveBy: String(q.arriveBy), transitModes: TRANSIT[q.mode],
-		searchWindow: String(EINST.suchfenster_stunden * 3600), detailedLegs: 'false', withFares: 'false', language: 'de'
+		searchWindow: String(EINST.suchfenster_stunden * 3600), minTransferTime: String(EINST.umstieg_min_min),
+		detailedLegs: 'false', withFares: 'false', language: 'de'
 	});
 	return `${Q.transitous.basis}/api/v6/plan?${p}`;
 }

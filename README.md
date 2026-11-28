@@ -160,23 +160,22 @@ Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
   zählen mit. Werte in `config/erasmus_2027.json`, geprüft am 27.11.2026 gegen den Programme Guide 2027
   (Version 1 vom 18.11.2026, Abschnitt Youth exchanges). Ein neues Jahr ist eine neue Datei.
 - **Bandwarnung:** wenn die Luftlinie weniger als 10 km von einer Bandgrenze liegt.
-- **Verbindungen:** Hinreise mit Ankunft bis zur spätesten Ankunft, Rückreise mit Abfahrt ab der frühesten
-  Abfahrt. Gespeichert werden je Richtung und Verkehrsmittel die besten drei nach Dauer plus 45 Minuten je Umstieg
-  und weiteren 60 Minuten je knappem Umstieg (unter 10 Minuten).
-- **Ersatztag:** Zuerst wird der echte Reisetag abgefragt (Transitous lädt Fahrpläne bis zu einem Jahr voraus;
-  für deutsche Strecken liegen sie meist schon vor). Kennt die Quelle für ihn keine Fahrt und liegt er mehr als
-  21 Tage voraus, wird mit dem nächsten gleichen Wochentag ab heute in 7 Tagen gerechnet und die Option
-  gekennzeichnet. Buchungslinks zeigen auf den echten Reisetag.
+- **Verbindungen:** Machbar heißt fristgerecht, mindestens 10 Minuten je Umstieg und höchstens 60 Minuten
+  Wartezeit, wenn sie in die Nacht zwischen 23:00 und 05:00 fällt. Je Richtung und Verkehrsmittel werden bis zu
+  drei machbare Verbindungen und zwei mit Verstoß gespeichert. Die Wertung nutzt Dauer plus 45 Minuten je Umstieg.
+- **Vergleichsdatum:** Zuerst wird der Reisetag abgefragt, sofern er nicht vergangen ist. Danach folgen bis zu zwei
+  Vergleichsdaten am gleichen Wochentag. Das verwendete Datum steht an der Option. Buchungslinks zeigen auf den Reisetag.
 - **Reisetag:** Es zählen nur Verbindungen, die am Anreisetag ankommen bzw. am Abreisetag abfahren.
 - **Zusatztag:** Mit Zusatztag zählen auch Ankunft am Vortag und Abfahrt am Folgetag, und Fahrten über Nacht
   stehen nicht mehr hinten.
 - **Flug:** wird geprüft, wenn die beste Bahnverbindung mindestens 12 Stunden braucht (je Projektwoche
-  einstellbar) oder die Bahnsuche nichts fand. In Stufe 1 ist der Flug eine Abschätzung ohne Flugplandaten
+  einstellbar) oder die Bahnsuche keine machbare Verbindung fand. Für bis zu drei Flughafenpaare im Radius von 250 km gilt die Dauer von Tür zu Tür. Paare mit mehr
+  großen Flughäfen stehen zuerst, bei Gleichstand zählt die Dauer. Die Abschätzung prüft keine Flugpläne
   (`config/preisregeln.json` → `flugdauer`) und so gekennzeichnet.
 - **Preisschätzung:** je Option immer vorhanden, nach `config/preisregeln.json` (Entfernung, Land, Verkehrsmittel).
 - **Welcher Preis gilt:** Handeingabe vor Anbieterpreis (abgefragt, hochgerechnet) vor KI-Recherche (`ki`) vor Schätzung.
 - **Vergleich:** je Verkehrsmittel Hin- und Rückreise zusammen. Das Budget für Green Travel gilt für Bahn und Fernbus,
-  das für Non-Green Travel für den Flug. Differenz = Budget minus günstigste Option.
+  das für Non-Green Travel für den Flug. Differenz = Budget minus Preis der von der Ampel empfohlenen Option.
 - **Ampel:** grün = Budget deckt die Bahn, gelb = deckt nur Fernbus oder Flug, rot = deckt nichts, grau = Daten fehlen.
 - **DB-Gruppentarif:** ab 6 Personen Hinweis mit Link zur Gruppenseite von bahn.de, kein Live-Preis.
 
@@ -199,7 +198,9 @@ Inoffizielle Quellen sind ab Werk aus und werden einzeln eingeschaltet.
 
 ## Bekannte Grenzen
 
-- Ausländische Fahrpläne reichen oft nur wenige Wochen voraus: Für solche Strecken wird mit Ersatztagen gerechnet.
+- Ausländische Fahrpläne reichen oft nur wenige Wochen voraus: Für solche Strecken wird mit einem Vergleichsdatum gerechnet.
+- Die offenen Bahn-Feeds für Rumänien und Bulgarien enden am 12.12.2026. Für spätere Fahrten dorthin wird
+  mit Vergleichsdatum gerechnet (Stand der Angabe: Recherche vom 27.11.2026).
 - Die Flix-Suche lässt sich nur mit Datum und Personenzahl vorbelegen; Start und Ziel sind dort zu wählen
   (Flix verlangt eigene Stadt-Kennungen). Der bahn.de-Link nennt alle Reisenden (Begleitungen als Erwachsene, Schüler:innen als Jugendliche 15–26).
 - Wer in der Shell Schreibrecht hat, kann Reise-Dokumente über die allgemeine Function löschen, aber nicht

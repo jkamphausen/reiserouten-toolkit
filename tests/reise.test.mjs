@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { bandFor, budget, estimate, haversine, travelDate, zonedToUtc, STATUS } from '../supabase/functions/_shared/reise/rechnen.ts';
+import { bandFor, budget, estimate, haversine, travelDates, zonedToUtc, STATUS } from '../supabase/functions/_shared/reise/rechnen.ts';
 import { parseCsv, readImport, readXlsx, writeXlsx, fromBase64 } from '../supabase/functions/_shared/reise/tabelle.ts';
 import { bestPrice, priceError, validate } from '../supabase/functions/_shared/reise/modell.ts';
 import { ask, SourceError } from '../supabase/functions/_shared/reise/quellen.ts';
@@ -56,14 +56,13 @@ test('Preisschätzung nach festen Regeln', () => {
 	assert.deepEqual(estimate('bahn', 1000, 'DE', 7), estimate('bahn', 1000, 'DE', 7));
 });
 
-test('Zeit und Ersatztag', () => {
+test('Zeit und Vergleichsdaten', () => {
 	assert.equal(zonedToUtc('2027-09-19', '18:00', 'Europe/Berlin').toISOString(), '2027-09-19T16:00:00.000Z');
 	assert.equal(zonedToUtc('2026-12-06', '18:00', 'Europe/Berlin').toISOString(), '2026-12-06T17:00:00.000Z');
-	assert.deepEqual(travelDate('2026-12-06', '2026-11-27'), { date: '2026-12-06', substitute: false });
-	// 19.09.2027 ist ein Sonntag → nächster Sonntag ab heute + 7 Tage
-	assert.deepEqual(travelDate('2027-09-19', '2026-11-27'), { date: '2026-12-06', substitute: true });
-	assert.deepEqual(travelDate('2027-09-19', '2026-11-30', '2026-12-06'), { date: '2026-12-06', substitute: true }, 'früherer Ersatztag bleibt');
-	assert.deepEqual(travelDate('2027-09-19', '2026-12-08', '2026-12-06'), { date: '2026-12-20', substitute: true }, 'vergangener Ersatztag wird ersetzt');
+	assert.deepEqual(travelDates('2026-12-06', '2026-11-27'), [{ date: '2026-12-06', substitute: false }, { date: '2026-11-29', substitute: true }]);
+	assert.deepEqual(travelDates('2027-09-19', '2026-11-27').map(x => x.date), ['2027-09-19', '2026-12-06', '2026-11-29']);
+	assert.equal(travelDates('2027-09-19', '2026-11-30', '2026-12-06')[1].date, '2026-12-06', 'früheres Vergleichsdatum bleibt');
+	assert.equal(travelDates('2027-09-19', '2026-12-08', '2026-12-06')[1].date, '2026-12-20', 'vergangenes Vergleichsdatum wird ersetzt');
 });
 
 test('Import: fehlerhafte Zeilen einzeln, Rest wird übernommen; Excel wie CSV', async () => {
@@ -160,7 +159,7 @@ test('Ablauf vom Import bis zum Excel-Export, zweiter Lauf ohne Netz, Ausfall ei
 	r = await run(env, 'run_event', { event: EV });
 	assert.equal(r.done, true);
 	const kr = r.progress.find((g) => g.group.includes('krakow'));
-	assert.match(kr.steps.find((s) => s.step === 'hin.bahn').message, /Ersatztag 2026-12-06/);
+	assert.match(kr.steps.find((s) => s.step === 'hin.bahn').message, /keine Fahrplandaten.*06\.12\.2026/);
 	assert.match(kr.steps.find((s) => s.step === 'rueck.bahn').message, /0 Verbindung/);
 
 	const cmp = await run(env, 'compare_event', { event: EV });
@@ -168,18 +167,20 @@ test('Ablauf vom Import bis zum Excel-Export, zweiter Lauf ohne Netz, Ausfall ei
 	assert.equal(cmp.sums.persons, 54);
 	const row = cmp.rows.find((x) => x.group.includes('budapest'));
 	assert.equal(row.budget.green, 9 * 417);
-	assert.match(cmp.rows.find((x) => x.group.includes('krakow')).modes.bahn.note, /keine Verbindung gefunden/, 'Krakau: begründeter Status statt Bahn');
-	assert.equal(row.modes.bahn.parts.length, 1);
-	assert.equal(row.modes.bahn.parts[0].substitute, true);
-	assert.match(row.modes.bahn.note, /keine Verbindung gefunden/);
-	assert.deepEqual([row.light, row.lightText, row.cheapest.mode], ['gelb', 'Budget deckt nur Flug', 'flug'], 'Bahn nur in einer Richtung, Flug abgeschätzt');
+	assert.match(cmp.rows.find((x) => x.group.includes('krakow')).modes.bahn.note, /keine Fahrplandaten/, 'Krakau: begründeter Status statt Bahn');
+	assert.equal(row.modes.bahn.parts.length, 0);
+	assert.match(row.modes.bahn.note, /keine machbare Verbindung gefunden.*keine Fahrplandaten/);
+	assert.deepEqual([row.light, row.lightText, row.cheapest.mode], ['gelb', 'Budget deckt nur Flug', 'flug'], 'Bahn mit Verstößen, Flug abgeschätzt');
 
-	// F7: höchstens drei je Richtung und Verkehrsmittel, nach Dauer und Umstiegen
+	// F7: je Richtung und Verkehrsmittel bis zu drei machbare und bis zu zwei mit Verstoß
 	const opts = [...t.store.docs.option.values()];
 	for (const g of ['krakow', 'budapest', 'lyon']) for (const m of ['bahn', 'fernbus']) {
 		const mine = opts.filter((o) => o.group.includes(g) && o.mode === m && o.dir === 'hin').sort((a, b) => a.rank - b.rank);
-		assert.ok(mine.length >= (g === 'krakow' && m === 'bahn' ? 0 : 1) && mine.length <= 3, `${g} ${m}: ${mine.length}`);
-		assert.ok(mine.every((o) => Date.parse(o.arr) <= Date.parse('2026-12-06T17:00:00Z')), 'Ankunft vor der spätesten Ankunft');
+		assert.ok(mine.length >= (g === 'krakow' && m === 'bahn' ? 0 : 1) && mine.length <= 5, `${g} ${m}: ${mine.length}`);
+		assert.ok(mine.filter((o) => !o.violations.length).length <= 3);
+		assert.ok(mine.filter((o) => o.violations.length).length <= 2);
+		assert.ok(mine.every((o) => o.violations.length || Date.parse(o.arr) <= Date.parse('2026-12-06T17:00:00Z')),
+			'machbare Optionen kommen vor der spätesten Ankunft an');
 		assert.ok(mine.every((o) => g === 'budapest' || o.arr >= '2026-12-05T23:00:00Z'), 'Ankunft am Anreisetag (Budapest hat Zusatztag: auch am Vortag)');
 		if (m === 'fernbus') assert.ok(mine.every((o) => o.legs.some((l) => l.kind === 'fernbus')));
 		else assert.ok(mine.every((o) => !o.legs.some((l) => l.kind === 'fernbus')));
@@ -187,7 +188,7 @@ test('Ablauf vom Import bis zum Excel-Export, zweiter Lauf ohne Netz, Ausfall ei
 	// kein Betrag ohne Quelle, Zeit und Status – und jede Option hat eine Schätzung
 	for (const o of opts) { assert.equal(validate('option', o), null); assert.ok(o.prices.every((p) => priceError(p) === null)); }
 	// F15
-	const bahn = opts.find((o) => o.group.includes('budapest') && o.mode === 'bahn' && o.rank === 1);
+	const bahn = opts.find((o) => o.group.includes('budapest') && o.mode === 'bahn' && o.rank === 51);
 	assert.match(bahn.hints[0].text, /DB-Gruppentarif möglich/);
 	assert.match(bahn.links[0].url, /^https:\/\/www\.bahn\.de\/buchung\/fahrplan\/suche#sts=true&so=Budapest%20Hbf&zo=Travem%C3%BCnde-Priwall&soid=A%3D2%40O%3DBudapest%20Hbf%40X%3D19040200%40Y%3D47497900%40&zoid=.*&r=13:16:KLASSENLOS:2,9:16:KLASSENLOS:7&hd=2027-09-19T\d\d:\d\d:00&/);
 	assert.match(opts.find((o) => o.mode === 'fernbus').links[0].url, /^https:\/\/shop\.flixbus\.de\/search\?rideDate=19\.09\.2027&adult=\d+/);
@@ -199,15 +200,15 @@ test('Ablauf vom Import bis zum Excel-Export, zweiter Lauf ohne Netz, Ausfall ei
 	const man = await run(env, 'set_manual_price', { option: bahn.id, perPerson: 89.5, note: 'Angebot am Schalter' });
 	assert.deepEqual([man.effective.status, man.effective.total, man.effective.source], ['manuell', 805.5, 'Handeingabe']);
 	await assert.rejects(run(env, 'set_manual_price', { option: bahn.id }), /Entweder/);
+	await run(env, 'select_option', { option: bahn.id });
 	const fp = await run(env, 'fetch_prices', { option: bahn.id, source: 'db_vendo' });
 	assert.deepEqual([fp.price.status, fp.price.total], ['nicht_verfuegbar', null]);
 	assert.equal(fp.effective.status, 'manuell');
-	await run(env, 'select_option', { option: bahn.id });
 	const text = (await run(env, 'render_proposal', { group: bahn.group })).text;
 	assert.match(text, /^ENTWURF/);
 	assert.match(text, /805,5 € gesamt \(89,5 € pro Person\), von Hand · Quelle: Handeingabe · Stand 27\.11\.2026/);
 	assert.match(text, /bahn\.de: https:\/\/www\.bahn\.de/);
-	assert.match(text, /gerechnet mit dem 06\.12\.2026/);
+	assert.match(text, /Vergleichsdatum So 06\.12\.2026/);
 
 	const x = await run(env, 'export_event', { event: EV });
 	const table = await readXlsx(fromBase64(x.xlsx));
@@ -270,7 +271,7 @@ test('Orte werden ohne Handeingabe zugeordnet: Projektwoche beim Speichern, Schu
 	assert.deepEqual([a.step, a.ok, b.step, b.ok], ['budget', true, 'ort', false], 'nur der offene Ort wird erneut geprüft');
 });
 
-test('Echter Reisetag zuerst, Ersatztag nur als Rückgriff; knappe Umstiege fallen in der Rangfolge zurück', async () => {
+test('Reisetag zuerst, dann Vergleichsdaten; knappe Umstiege werden als Verstoß gespeichert', async () => {
 	const leg = (mode, from, to, a, b) => ({ mode, startTime: a, endTime: b, displayName: mode, agencyName: 'Bahn', from: { name: from, tz: 'Europe/Berlin' }, to: { name: to, tz: 'Europe/Berlin' } });
 	const trip = (legs) => ({ startTime: legs[0].startTime, endTime: legs.at(-1).endTime, duration: (Date.parse(legs.at(-1).endTime) - Date.parse(legs[0].startTime)) / 1000, transfers: legs.length - 1, legs });
 	// gleiche Zahl an Umstiegen – einmal mit 4 Minuten Umstiegszeit, einmal 16 Minuten länger unterwegs mit 20 Minuten Umstiegszeit
@@ -288,13 +289,14 @@ test('Echter Reisetag zuerst, Ersatztag nur als Rückgriff; knappe Umstiege fall
 	const e = await run(env, 'upsert_event', { name: 'Woche', place: 'C', lat: 48.78, lon: 9.18, arrivalDate: '2027-01-21', departureDate: '2027-01-29' });
 	const imp = await run(env, 'import_groups', { event: e.id, csv: 'schule;ort;land;schueler;begleitungen;altersgruppen;zusatztag;lat;lon\nA;A-Stadt;DE;6;1;;0;50.65;6.79' });
 	const r = await run(env, 'search_connections', { group: imp.groups[0].group, mode: 'bahn' });
-	assert.match(r.results.find((x) => x.dir === 'hin').message, /2 Verbindung\(en\)$/, 'echter Tag, kein Ersatztag');
+	assert.match(r.results.find((x) => x.dir === 'hin').message, /1 Verbindung\(en\), 1 weitere mit Verstoß$/, 'echter Tag, kein Vergleichsdatum');
 	assert.match(r.results.find((x) => x.dir === 'rueck').message, /keine Verbindung|0 Verbindung/);
 	assert.deepEqual(asked.filter((a) => a.startsWith('true')), ['true 2027-01-21'], 'Hinreise: eine Abfrage, kein zweiter Versuch');
-	assert.equal(asked.filter((a) => a.startsWith('false')).length, 2, 'Rückreise: echter Tag, dann Ersatztag');
+	assert.equal(asked.filter((a) => a.startsWith('false')).length, 2, 'Rückreise: identische Vergleichsdaten werden nur einmal versucht');
 	const g = (await run(env, 'list_groups', { event: e.id }))[0];
-	assert.deepEqual(Object.keys(g.substitute), ['rueck']);
+	assert.deepEqual(Object.keys(g.substitute), [], 'kein erfolgloses Vergleichsdatum wird gespeichert');
 	const opts = (await env.store.list('option')).filter((o) => o.dir === 'hin').sort((a, b) => a.rank - b.rank);
+	assert.deepEqual(opts.map((o) => o.rank), [1, 51]);
 	assert.deepEqual(opts.map((o) => [o.substitute, o.date, o.legs[0].arr]), [[false, '2027-01-21', '2027-01-21T09:44:00Z'], [false, '2027-01-21', '2027-01-21T10:00:00Z']], 'ruhiger Umstieg vor knappem');
 });
 

@@ -91,10 +91,12 @@ export interface Airport { iata: string; name: string; city: string; country: st
 const AIRPORTS: Airport[] = (FLUGHAEFEN.liste as (string | number)[][]).map((a) => ({ iata: a[0] as string, name: a[1] as string, city: a[2] as string, country: a[3] as string, lat: a[4] as number, lon: a[5] as number, large: a[6] === 1 }));
 export const airport = (iata: string) => AIRPORTS.find((a) => a.iata === iata) ?? null;
 /** Nächste Flughäfen per Luftlinie; kleine zählen wie 60 km weiter weg. */
-export function nearestAirports(p: Pos, n = 3): Airport[] {
-	return AIRPORTS.map((a) => ({ ...a, km: Math.round(haversine(p, a)) }))
+export function airportsNear(p: Pos, radiusKm: number, n: number): Airport[] {
+	return AIRPORTS.map((a) => ({ ...a, km: haversine(p, a) })).filter((a) => a.km <= radiusKm)
+		.map((a) => ({ ...a, km: Math.round(a.km) }))
 		.sort((a, b) => a.km + (a.large ? 0 : 60) - (b.km + (b.large ? 0 : 60)) || a.iata.localeCompare(b.iata)).slice(0, n);
 }
+export const nearestAirports = (p: Pos, n = 3) => airportsNear(p, Infinity, n);
 
 // ---------- Datum und Zeit ----------
 const DATE = /^\d{4}-\d{2}-\d{2}$/, TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -113,19 +115,92 @@ export function zonedToUtc(date: string, time: string, tz: string): Date {
 	const t = guess - off(guess);
 	return new Date(guess - off(t));
 }
-/**
- * F8 Ersatztag: Liegt der Reisetag weiter weg als der Fahrplan reicht, wird mit dem
- * gleichen Wochentag in der Woche ab `heute + Vorlauf` gerechnet. Ein früher gewählter
- * Ersatztag bleibt, solange er nicht in der Vergangenheit liegt (Wiederholbarkeit).
- */
-export function travelDate(requested: string, today: string, previous?: string | null): { date: string; substitute: boolean } {
-	const days = (a: string, b: string) => Math.round((Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 86400000);
-	if (days(requested, today) <= EINST.fahrplan_horizont_tage && days(requested, today) >= 0) return { date: requested, substitute: false };
-	const wd = (d: string) => new Date(d + 'T00:00:00Z').getUTCDay();
-	if (previous && isDate(previous) && days(previous, today) >= 0 && wd(previous) === wd(requested)) return { date: previous, substitute: true };
-	let d = addDays(today, EINST.ersatztag_vorlauf_tage);
-	while (wd(d) !== wd(requested)) d = addDays(d, 1);
-	return { date: d, substitute: true };
+export const localDay = (iso: string | Date, tz?: string) =>
+	new Intl.DateTimeFormat('sv-SE', { timeZone: tz || EINST.zeitzone_ziel, year: 'numeric', month: '2-digit', day: '2-digit' })
+		.format(typeof iso === 'string' ? new Date(iso) : iso);
+
+const weekday = (day: string) => new Date(day + 'T00:00:00Z').getUTCDay();
+
+export function travelDates(requested: string, today: string, previous?: string | null): { date: string; substitute: boolean }[] {
+	const sameWeekday = (from: string) => addDays(from, (weekday(requested) - weekday(from) + 7) % 7);
+	const saved = previous && isDate(previous) && previous >= today && previous !== requested && weekday(previous) === weekday(requested);
+	const dates = [
+		...(requested >= today ? [requested] : []),
+		saved ? previous : sameWeekday(addDays(today, EINST.ersatztag_vorlauf_tage)),
+		sameWeekday(addDays(today, 1))
+	];
+	return [...new Set(dates)].map((date) => ({ date, substitute: date !== requested }));
+}
+
+type TimedLeg = { arr?: string | null; dep?: string | null; from?: string; to?: string; fromTz?: string; toTz?: string };
+type TimedTrip = { dep: string | null; arr: string | null; legs: readonly TimedLeg[] };
+const localTime = (time: Date, tz: string) =>
+	new Intl.DateTimeFormat('de-DE', { timeZone: tz, hour: '2-digit', minute: '2-digit' }).format(time);
+
+function crossesNight(arr: Date, dep: Date, tz: string): boolean {
+	const from = localDay(arr, tz), until = localDay(dep, tz);
+	const overnight = EINST.nacht_von >= EINST.nacht_bis;
+	for (let day = overnight ? addDays(from, -1) : from; day <= until; day = addDays(day, 1)) {
+		const start = zonedToUtc(day, EINST.nacht_von, tz);
+		const end = zonedToUtc(overnight ? addDays(day, 1) : day, EINST.nacht_bis, tz);
+		if (arr < end && dep > start) return true;
+	}
+	return false;
+}
+
+export function violations(it: TimedTrip, { dir, deadline, tz }: { dir: Dir; deadline: Date; tz: string }): string[] {
+	const result: string[] = [];
+	if (dir === 'hin' && it.arr && new Date(it.arr) > deadline) {
+		result.push(`Ankunft ${localTime(new Date(it.arr), tz)} – nach der spätesten Ankunft ${localTime(deadline, tz)}`);
+	} else if (dir === 'rueck' && it.dep && new Date(it.dep) < deadline) {
+		result.push(`Abfahrt ${localTime(new Date(it.dep), tz)} – vor der frühesten Abfahrt ${localTime(deadline, tz)}`);
+	}
+	for (let i = 1; i < it.legs.length; i++) {
+		const before = it.legs[i - 1], after = it.legs[i];
+		if (!before.arr || !after.dep) continue;
+		const arr = new Date(before.arr), dep = new Date(after.dep);
+		const minutes = (+dep - +arr) / 60000;
+		const place = before.to || after.from || 'unbekanntem Ort';
+		if (minutes < EINST.umstieg_min_min) {
+			result.push(`Umstieg in ${place} nur ${Math.floor(minutes)} min (mindestens ${EINST.umstieg_min_min})`);
+		}
+		if (minutes > EINST.nacht_wartezeit_max_min && crossesNight(arr, dep, before.toTz || tz)) {
+			const duration = `${Math.floor(minutes / 60)} h ${String(Math.floor(minutes % 60)).padStart(2, '0')}`;
+			result.push(`${duration} Wartezeit in ${place} zwischen ${EINST.nacht_von} und ${EINST.nacht_bis}`);
+		}
+	}
+	return result;
+}
+
+const shortDay = (day: string) => `${['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][weekday(day)]} ${day.slice(8)}.${day.slice(5, 7)}.`;
+export function comparisonDate(date: string, requested: string): string {
+	return `Vergleichsdatum ${shortDay(date)}${date.slice(0, 4)} – für den ${requested.slice(8)}.${requested.slice(5, 7)}.${requested.slice(0, 4)} liegen noch keine Fahrplandaten vor (gleicher Wochentag)`;
+}
+
+const daysBetween = (from: string, to: string) =>
+	(Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000;
+
+export function dayNote(it: TimedTrip, { dir, day, tz }: { dir: Dir; day: string; tz: string }): string | null {
+	if (dir === 'hin') {
+		const before = addDays(day, -1);
+		if (it.arr && localDay(it.arr, tz) === before) return `Ankunft am Vortag (${shortDay(before)}) – Zusatznacht am Zielort`;
+		if (it.dep) {
+			const start = localDay(it.dep, it.legs[0]?.fromTz || tz);
+			const days = daysBetween(start, day);
+			if (days === 1) return `Abfahrt am Vortag (${shortDay(start)}), Fahrt über Nacht`;
+			if (days > 1) return `Abfahrt ${days} Tage vorher (${shortDay(start)}), ${days} Nächte unterwegs`;
+		}
+	} else {
+		const after = addDays(day, 1);
+		if (it.dep && localDay(it.dep, tz) === after) return `Abfahrt am Folgetag (${shortDay(after)}) – Zusatznacht am Zielort`;
+		if (it.arr) {
+			const end = localDay(it.arr, it.legs[it.legs.length - 1]?.toTz || tz);
+			const days = daysBetween(day, end);
+			if (days === 1) return `Ankunft am Folgetag (${shortDay(end)}), Fahrt über Nacht`;
+			if (days > 1) return `Ankunft ${days} Tage später (${shortDay(end)}), ${days} Nächte unterwegs`;
+		}
+	}
+	return null;
 }
 
 // ---------- Kleinkram ----------

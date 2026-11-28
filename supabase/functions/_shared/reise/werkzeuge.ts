@@ -6,9 +6,12 @@
  */
 import { bestPrice, Fail, validate, type AnyDoc, type Env, type Event, type Group, type Kind, type Leg, type Option, type Price, type School, type Station } from './modell.ts';
 import { ask, bookingLinks, estimatePrice, geocodeUrl, isRailStop, offReason, planUrl, Q, reduceGeocode, reducePlan, sourcePrice, SourceError, type Itinerary } from './quellen.ts';
-import { addDays, airport, budget, DIRS, EINST, ERASMUS, flightMinutes, hash, haversine, isDate, isTime, MODES, nearestAirports, slug, travelDate, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
+import {
+	addDays, airport, airportsNear, budget, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, hash, haversine,
+	isDate, isTime, localDay, MODES, slug, travelDates, violations, zonedToUtc, type Airport, type Dir, type Mode, type Pos
+} from './rechnen.ts';
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
-import { compare, exportTable, MODE_NAME, pick, proposal } from './vergleich.ts';
+import { compare, exportTable, fmtDate, MODE_NAME, proposal } from './vergleich.ts';
 
 type P = Record<string, unknown>;
 type Role = 'viewer' | 'editor' | 'owner';
@@ -75,6 +78,12 @@ async function budgetFor(db: Db, env: Env, g: Group, lookupUntil?: number): Prom
 }
 
 // ---------- Ortssuche: Vorschläge für Koordinaten, Bahnhöfe und Flughäfen ----------
+const nearby = (pos: Pos) => airportsNear(pos, EINST.flug_umkreis_km, EINST.flug_kandidaten);
+const airportCodes = (pos: Pos) => nearby(pos).map((a) => a.iata);
+const flightAirports = (pos: Pos, saved: string[]) => saved.length
+	? [...new Set(saved)].map(airport).filter((a): a is Airport => a !== null && haversine(pos, a) <= EINST.flug_umkreis_km)
+	: nearby(pos);
+
 async function lookup(env: Env, text: string, country: string, sch: School | null, until?: number) {
 	const remaining = () => until === undefined ? Infinity : Math.max(0, until - env.now().getTime());
 	// Das Zeitfenster gilt auch nach der Wartezeit für das Abfragelimit.
@@ -107,7 +116,7 @@ async function lookup(env: Env, text: string, country: string, sch: School | nul
 	];
 	const at = coordinates[0];
 	return {
-		query: { text, country }, coordinates, stations, airports: at ? nearestAirports(at, 3).map((a) => ({ iata: a.iata, name: a.name, km: a.km })) : [],
+		query: { text, country }, coordinates, stations, airports: at ? nearby(at).map((a) => ({ iata: a.iata, name: a.name, km: a.km })) : [],
 		notes, source: Q.transitous.nachweis, at: env.now().toISOString(), confirmed: sch?.confirmed ?? null
 	};
 }
@@ -117,14 +126,12 @@ async function autoPlace(db: Db, env: Env, s: School, until?: number): Promise<{
 	if (!c) return { ok: false, message: `${s.name}: „${s.place}“ (${s.country}) nicht gefunden${r.notes.length ? ' – ' + r.notes[0] : ''}. Bitte den Ort von Hand zuordnen.` };
 	const st = r.stations.find((x) => x.country === s.country && haversine(x, c) < 30);
 	s.lat = c.lat; s.lon = c.lon; s.station = st ? { name: st.name, id: st.id, lat: st.lat, lon: st.lon } : null;
-	s.airports = nearestAirports(c, 2).map((a) => a.iata);
+	s.airports = airportCodes(c);
 	await db.save('school', s);
 	return { ok: true, message: `${s.name}: automatisch zugeordnet – ${c.name}${st ? ', ' + st.name : ''}. Bitte prüfen.` };
 }
 
 // ---------- Verbindungen (F6–F8), Flug-Abschätzung, Schätzpreis (F12), Links, Gruppenhinweis (F15) ----------
-const localDay = (iso: string, tz?: string) => new Intl.DateTimeFormat('sv-SE', { timeZone: tz || EINST.zeitzone_ziel }).format(new Date(iso));
-
 async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise<{ dir: Dir; mode: Mode; ok: boolean; options: number; message: string }> {
 	const s = await db.get<School>('school', g.school, 'Schule'), e = await db.get<Event>('event', g.event, 'Projektwoche');
 	const noteKey = `${dir}.${mode}`, n = persons(g), now = env.now().toISOString();
@@ -142,40 +149,51 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 	let note: string | null = null, message: string;
 
 	if (mode === 'flug') {
-		// Flüge werden erst geprüft, wenn die Bahn länger braucht als die Schwelle (oder keine Bahn gefunden wurde).
-		const rail = pick(await db.all<Option>('option'), g.id, dir, 'bahn');
-		const a = airport(s.airports[0] ?? ''), b = airport(e.airports[0] ?? '');
-		// „Keine Bahn gefunden“ zählt nur, wenn die Suche wirklich lief – nicht, wenn die Quelle aus war.
-		if (!rail && !g.notes[`${dir}.bahn`]?.startsWith('keine Verbindung gefunden')) note = 'erst nach einer gelungenen Bahnsuche geprüft';
+		const rail = (await db.all<Option>('option'))
+			.filter((o) => o.group === g.id && o.dir === dir && o.mode === 'bahn' && !o.stale && !o.violations?.length)
+			.sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id))[0];
+		const railNote = g.notes[`${dir}.bahn`];
+		const railSearched = rail || ['keine Fahrplandaten', 'keine machbare Verbindung gefunden', 'keine Verbindung gefunden']
+			.some((text) => railNote?.startsWith(text));
+		const schoolPos = { lat: s.lat, lon: s.lon };
+		const [start, goal] = dir === 'hin' ? [schoolPos, e] : [e, schoolPos];
+		const [starts, goals] = dir === 'hin' ? [flightAirports(start, s.airports), flightAirports(goal, e.airports)]
+			: [flightAirports(start, e.airports), flightAirports(goal, s.airports)];
+		if (!railSearched) note = 'erst nach einer gelungenen Bahnsuche geprüft';
 		else if (rail && rail.minutes < e.flightFromHours * 60) note = `nicht geprüft: Bahn braucht ${Math.floor(rail.minutes / 60)} h, Flüge erst ab ${e.flightFromHours} h`;
-		else if (!a || !b) note = 'kein Flughafen zugeordnet';
-		else if (a.iata === b.iata) note = 'Start- und Zielflughafen sind gleich';
+		else if (!starts.length || !goals.length) note = `kein Flughafen im Umkreis von ${EINST.flug_umkreis_km} km`;
 		else {
-			const [from, to] = dir === 'hin' ? [a, b] : [b, a];
-			const here = { lat: s.lat, lon: s.lon };
-			const m = dir === 'hin' ? flightMinutes(haversine(here, a), haversine(a, b), haversine(b, e)) : flightMinutes(haversine(e, b), haversine(a, b), haversine(a, here));
-			const [first, last] = [m.before, m.after];
-			const legs: Leg[] = [
-				{ kind: 'zubringer', line: 'Weg zum Flughafen und Vorlauf', agency: '', from: dir === 'hin' ? s.place : e.place, to: from.name, dep: null, arr: null, minutes: first },
-				{ kind: 'flug', line: `${from.iata} → ${to.iata}`, agency: '', from: from.name, to: to.name, dep: null, arr: null, minutes: m.air },
-				{ kind: 'zubringer', line: 'Weg vom Flughafen', agency: '', from: to.name, to: dir === 'hin' ? e.place : s.place, dep: null, arr: null, minutes: last }
-			];
-			const id = `op-${hash([g.id, dir, mode, from.iata, to.iata].join('|'))}`;
-			fresh.push({
-				...base, id, dep: null, arr: null, minutes: m.total, transfers: 0, legs, agencies: [], rank: 1, date: requested, substitute: false, needsExtraDay: false, estimated: true,
-				source: { name: 'Eigene Berechnung (Abschätzung ohne Flugplandaten)', at: now }, prices: [], links: bookingLinks({ mode, dir, legs, dep: null, requestedDate: requested, date: requested }, g, null, { from: from.iata, to: to.iata })
-			});
+			const pairs = starts.flatMap((from) => goals.filter((to) => from.iata !== to.iata).map((to) => ({
+				from, to, largeCount: Number(from.large) + Number(to.large),
+				duration: flightMinutes(haversine(start, from), haversine(from, to), haversine(to, goal))
+			}))).sort((a, b) => b.largeCount - a.largeCount || a.duration.total - b.duration.total
+				|| a.from.iata.localeCompare(b.from.iata) || a.to.iata.localeCompare(b.to.iata));
+			for (const { from, to, duration } of pairs.slice(0, EINST.optionen_je_richtung)) {
+				const legs: Leg[] = [
+					{ kind: 'zubringer', line: 'Weg zum Flughafen und Vorlauf', agency: '', from: dir === 'hin' ? s.place : e.place, to: from.name, dep: null, arr: null, minutes: duration.before },
+					{ kind: 'flug', line: `${from.iata} → ${to.iata}`, agency: '', from: from.name, to: to.name, dep: null, arr: null, minutes: duration.air },
+					{ kind: 'zubringer', line: 'Weg vom Flughafen', agency: '', from: to.name, to: dir === 'hin' ? e.place : s.place, dep: null, arr: null, minutes: duration.after }
+				];
+				const id = `op-${hash([g.id, dir, mode, from.iata, to.iata].join('|'))}`;
+				fresh.push({
+					...base, id, dep: null, arr: null, minutes: duration.total, transfers: 0, legs, agencies: [],
+					rank: fresh.length + 1, date: requested, substitute: false, needsExtraDay: false, estimated: true, violations: [], dayNote: null,
+					source: {
+						name: 'Eigene Berechnung (Abschätzung ohne Flugplandaten; ob die Strecke geflogen wird, ist nicht geprüft)', at: now
+					},
+					prices: [],
+					links: bookingLinks({ mode, dir, legs, dep: null, requestedDate: requested, date: requested }, g, null, { from: from.iata, to: to.iata })
+				});
+			}
+			if (!fresh.length) note = 'Start- und Zielflughafen sind gleich';
 		}
-		message = fresh.length ? `Flug ${fresh[0].legs[1].line} abgeschätzt` : `Flug: ${note}`;
+		message = fresh.length ? `Flug: ${fresh.length} Verbindung(en) von Tür zu Tür abgeschätzt` : `Flug: ${note}`;
 	} else {
-		const sub = travelDate(requested, today(env), g.substitute[dir]);
-		// Der echte Reisetag zuerst: Viele Fahrpläne reichen weit über den angenommenen Horizont hinaus.
-		// Erst wenn die Quelle für ihn keine Fahrt am Tag selbst kennt, wird mit dem Ersatztag gerechnet.
-		const tries = sub.substitute && requested >= today(env) ? [{ date: requested, substitute: false }, sub] : [sub];
+		const tries = travelDates(requested, today(env), g.substitute[dir]);
 		// Gesucht wird von Bahnhof zu Bahnhof, wo einer zugeordnet ist – sonst hängt die Quelle Stadtverkehr bis zur Ortsmitte an.
 		const sp = s.station ?? { lat: s.lat, lon: s.lon }, ep = e.station ?? e, here = `${sp.lat},${sp.lon}`, there = `${ep.lat},${ep.lon}`;
 		const extraOk = g.extraDay > 0;
-		let t = tries[0], deadline = new Date(0), at = now, stale: string | null = null, inTime: Itinerary[] = [], onDay: Itinerary[] = [];
+		let t = tries[0], deadline = new Date(0), at = now, stale: string | null = null, onDay: Itinerary[] = [];
 		for (t of tries) {
 			deadline = zonedToUtc(t.date, dir === 'hin' ? e.latestArrival : e.earliestDeparture, e.tz);
 			let its: Itinerary[];
@@ -188,46 +206,50 @@ async function search(db: Db, env: Env, g: Group, dir: Dir, mode: Mode): Promise
 				// Fehler einer Quelle bricht nichts ab: Bestehendes bleibt, der Grund steht an der Gruppe.
 				return done(false, old.length, `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${err.message}`, err.message);
 			}
-			const limit = +deadline, day0 = t.date;
-			inTime = its
-				.filter((it) => it.legs.length && (mode !== 'fernbus' || it.legs.some((l) => l.kind === 'fernbus')))
-				.filter((it) => (dir === 'hin' ? Date.parse(it.arr) <= limit : Date.parse(it.dep) >= limit));
-			// Ankunft am Anreisetag, Abfahrt am Abreisetag (Ortszeit am Ziel). Mit Zusatztag auch am Vortag bzw. Folgetag.
-			onDay = inTime.filter((it) => {
-				const day = localDay(dir === 'hin' ? it.arr : it.dep, e.tz);
-				return day === day0 || (extraOk && day === addDays(day0, dir === 'hin' ? -1 : 1));
+			onDay = its.filter((it) => {
+				if (!it.legs.length || (mode === 'fernbus' && !it.legs.some((l) => l.kind === 'fernbus'))) return false;
+				const arrivalOrDeparture = dir === 'hin' ? it.arr : it.dep;
+				if (!arrivalOrDeparture || !Number.isFinite(Date.parse(arrivalOrDeparture))) return false;
+				const day = localDay(arrivalOrDeparture, e.tz);
+				return day === t.date || (extraOk && day === addDays(t.date, dir === 'hin' ? -1 : 1));
 			});
 			if (onDay.length) break;
 		}
-		if (t.substitute) g.substitute[dir] = t.date; else delete g.substitute[dir];
-		// Kennt die Quelle für den Tag selbst keine Fahrt (etwa weil ein örtlicher Fahrplan dort endet), weicht sie auf
-		// andere Tage aus. Dann gilt die nächstliegende Fahrt – gekennzeichnet, nicht stillschweigend.
-		const offDay = !onDay.length && inTime.length > 0;
-		if (offDay) stale = `${stale ? stale + ' ' : ''}Für den ${t.date} selbst kennt die Quelle keine passende Fahrt; gezeigt werden die nächstliegenden Fahrten an anderen Tagen.`;
-		const ranked = (offDay ? inTime : onDay)
-			.map((it) => {
-				// Ohne Zusatztag soll die Reise am Reisetag selbst beginnen (hin) bzw. enden (rück).
-				const needsExtraDay = dir === 'hin' ? localDay(it.dep, it.legs[0].fromTz) < localDay(it.arr, e.tz) : localDay(it.arr, it.legs[it.legs.length - 1].toTz) > localDay(it.dep, e.tz);
-				// Wenige Umstiege zählen, knappe Umstiege (Gruppe mit Gepäck) zählen doppelt gegen eine Fahrt.
-				const tight = it.legs.slice(1).filter((l, k) => l.dep && it.legs[k].arr && (Date.parse(l.dep) - Date.parse(it.legs[k].arr!)) / 60000 < EINST.umstieg_knapp_min).length;
-				return { it, needsExtraDay, score: it.minutes + EINST.umstieg_malus_min * it.transfers + EINST.umstieg_knapp_malus_min * tight + (needsExtraDay && !extraOk ? 100000 : 0) };
-			})
-			.sort((a, b) => a.score - b.score || a.it.dep.localeCompare(b.it.dep))
-			.slice(0, EINST.optionen_je_richtung);
-		ranked.forEach(({ it, needsExtraDay }, i) => {
+		if (onDay.length) {
+			if (t.substitute) g.substitute[dir] = t.date; else delete g.substitute[dir];
+		}
+		const ranked = onDay.map((it) => {
+			const needsExtraDay = dir === 'hin'
+				? localDay(it.dep, it.legs[0].fromTz) < localDay(it.arr, e.tz)
+				: localDay(it.arr, it.legs[it.legs.length - 1].toTz) > localDay(it.dep, e.tz);
+			const score = it.minutes + EINST.umstieg_malus_min * it.transfers + (needsExtraDay && !extraOk ? EINST.fehlender_zusatztag_malus_min : 0);
+			return { it, needsExtraDay, score, violations: violations(it, { dir, deadline, tz: e.tz }).slice(0, 5).map((v) => v.slice(0, 200)) };
+		}).sort((a, b) => a.score - b.score || a.it.dep.localeCompare(b.it.dep));
+		const feasible = ranked.filter((r) => !r.violations.length).slice(0, EINST.optionen_je_richtung);
+		const rejected = ranked.filter((r) => r.violations.length).slice(0, EINST.optionen_mit_verstoss_je_richtung);
+		const saved = [...feasible.map((r, i) => ({ ...r, rank: i + 1 })), ...rejected.map((r, i) => ({ ...r, rank: i + 51 }))];
+		for (const { it, needsExtraDay, rank, violations } of saved) {
 			const id = `op-${hash([g.id, dir, mode, ...it.legs.map((l) => `${l.dep}${l.fromStop ?? l.from}${l.toStop ?? l.to}${l.line}`)].join('|'))}`;
 			const o: Option = {
 				...base, id, dep: it.dep, arr: it.arr, minutes: it.minutes, transfers: it.transfers, legs: it.legs, agencies: [...new Set(it.legs.map((l) => l.agency).filter(Boolean))],
-				rank: i + 1, date: t.date, substitute: t.substitute, needsExtraDay, estimated: false,
+				rank, date: t.date, substitute: t.substitute, needsExtraDay, estimated: false, violations,
+				dayNote: dayNote(it, { dir, day: t.date, tz: e.tz }),
 				source: { name: Q.transitous.name, at, ...(stale ? { note: stale } : {}) }, prices: [], links: []
 			};
 			const home = { name: s.station?.name || s.place, lat: sp.lat, lon: sp.lon }, venue = { name: e.station?.name || e.place, lat: ep.lat, lon: ep.lon };
 			o.links = bookingLinks(o, g, dir === 'hin' ? { from: home, to: venue } : { from: venue, to: home }, null);
 			if (mode === 'bahn' && n >= EINST.gruppentarif_ab_personen) o.hints = [{ text: `DB-Gruppentarif möglich (ab ${EINST.gruppentarif_ab_personen} Personen, kein Live-Preis)`, url: EINST.gruppentarif_link }];
 			fresh.push(o);
-		});
-		if (!fresh.length) note = `keine Verbindung gefunden (${t.substitute ? 'Ersatztag ' : ''}${t.date}, ${dir === 'hin' ? 'Ankunft bis ' + e.latestArrival : 'Abfahrt ab ' + e.earliestDeparture})`;
-		message = `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${fresh.length} Verbindung(en)${t.substitute ? `, gerechnet mit Ersatztag ${t.date}` : ''}${stale ? `. ${stale}` : ''}`;
+		}
+		if (!onDay.length) {
+			const dates = tries.filter((attempt) => attempt.substitute).map((attempt) => fmtDate(attempt.date));
+			note = `keine Fahrplandaten für den ${fmtDate(requested)}${dates.length ? ' und die Vergleichsdaten ' + dates.join(', ') : ''}`;
+		} else if (!feasible.length) {
+			note = `keine machbare Verbindung gefunden (${rejected.length} mit Verstoß)`;
+		}
+		const fallback = onDay.length && t.substitute ? `. ${comparisonDate(t.date, requested)}` : '';
+		const withViolations = rejected.length ? `, ${rejected.length} weitere mit Verstoß` : '';
+		message = `${MODE_NAME[mode]} ${DIR_NAME[dir]}: ${feasible.length} Verbindung(en)${withViolations}${fallback}${note ? '. ' + note : ''}${stale ? '. ' + stale : ''}`;
 	}
 
 	// speichern: Bisheriges mit gleicher Kennung behält Auswahl und Preise; die Schätzung ist immer da
@@ -285,7 +307,9 @@ export const TOOLS: Record<string, Tool> = {
 			if (typeof lat !== 'number' || typeof lon !== 'number') throw new Fail('Zielkoordinaten fehlen.');
 			const arrivalDate = v('arrivalDate');
 			const e: Event = {
-				id, name: v('name'), place: v('place'), lat, lon, station: p.station == null && found !== undefined ? found : v('station', null), airports: found !== undefined && p.airports === undefined ? nearestAirports({ lat, lon }, 2).filter((a) => a.large).map((a) => a.iata) : v('airports', nearestAirports({ lat, lon }, 2).filter((a) => a.large).map((a) => a.iata)),
+				id, name: v('name'), place: v('place'), lat, lon,
+				station: p.station == null && found !== undefined ? found : v('station', null),
+				airports: p.airports !== undefined ? v('airports') : (found !== undefined || !old ? airportCodes({ lat, lon }) : old.airports),
 				arrivalDate, departureDate: v('departureDate'), latestArrival: v('latestArrival', '18:00'), earliestDeparture: v('earliestDeparture', '09:00'),
 				programYear: v('programYear', isDate(arrivalDate) ? +arrivalDate.slice(0, 4) : 0), flightFromHours: v('flightFromHours', EINST.flug_ab_bahn_stunden), tz: v('tz', EINST.zeitzone_ziel)
 			};
@@ -361,7 +385,7 @@ export const TOOLS: Record<string, Tool> = {
 			s.lat = N(p.lat, 'lat', -90, 90); s.lon = N(p.lon, 'lon', -180, 180);
 			const st = p.station as P | null | undefined;
 			s.station = st ? { name: S(st.name, 'station.name'), id: typeof st.id === 'string' ? st.id.slice(0, 300) : '', lat: N(st.lat, 'station.lat', -90, 90), lon: N(st.lon, 'station.lon', -180, 180) } : null;
-			s.airports = Array.isArray(p.airports) ? p.airports.map((a) => S(a, 'airports', 3).toUpperCase()) : nearestAirports({ lat: s.lat, lon: s.lon }, 3).map((a) => a.iata);
+			s.airports = Array.isArray(p.airports) ? p.airports.map((a) => S(a, 'airports', 3).toUpperCase()) : airportCodes({ lat: s.lat, lon: s.lon });
 			const unknown = s.airports.filter((a) => !airport(a));
 			if (unknown.length) throw new Fail(`Flughafen unbekannt: ${unknown.join(', ')}`);
 			s.confirmed = true;
@@ -400,6 +424,9 @@ export const TOOLS: Record<string, Tool> = {
 		run: async (env, p) => {
 			const db = await open(env), o = await db.get<Option>('option', p.option, 'Option');
 			const src = p.source == null ? 'schaetzung' : S(p.source, 'source', 40);
+			if (src !== 'schaetzung' && !o.selected && o.violations?.length) {
+				throw new Fail(`Diese Verbindung ist nicht machbar (${o.violations.join('; ')}); dafür wird kein Preis abgefragt.`);
+			}
 			if (src === 'manuell') throw new Fail('Handpreise trägt set_manual_price ein.');
 			const g = await db.get<Group>('group', o.group, 'Gruppe'), s = await db.get<School>('school', o.school, 'Schule'), e = await db.get<Event>('event', o.event, 'Projektwoche');
 			let price: Price;

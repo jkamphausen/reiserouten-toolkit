@@ -165,6 +165,8 @@
   .route-col{ padding:12px; }
   .route-mode + .route-mode{ margin-top:4px; }
   .opt{ border:1px solid var(--line); border-radius:14px; background:var(--card); }
+  .opt.infeasible{ background:var(--stage); color:var(--muted); }
+  .opt.infeasible .violations{ color:var(--warn); }
   .opt.sel{ border-color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
   .opt-head{ display:grid; grid-template-columns:minmax(0,1fr) clamp(100px, 30%, 144px); }
   .opt-summary, .opt-price, .opt-details{ padding:9px; }
@@ -194,7 +196,6 @@
   .opt-details[hidden]{ display:none; }
   .legs{ margin:0; padding:0; list-style:none; font-size:12px; }
   .legs time{ color:var(--muted); font-variant-numeric:tabular-nums; }
-  .legs .tight{ color:var(--warn); }
   .prices{ margin:0; padding:0; list-style:none; display:flex; flex-direction:column; gap:6px; font-size:13px; }
   .prices li{ display:flex; flex-wrap:wrap; gap:6px; align-items:baseline; }
   .steps{ margin:0; padding:0; list-style:none; font-size:12px; display:flex; flex-direction:column; gap:3px; }
@@ -409,7 +410,6 @@ const MODES = ["bahn", "fernbus", "flug"], MODE = { bahn:"Bahn", fernbus:"Fernbu
 const STATUS = { schaetzung:"Schätzung", abgefragt:"abgefragt", hochgerechnet:"hochgerechnet", ki:"KI-Recherche", manuell:"von Hand", nicht_veroeffentlicht:"noch nicht veröffentlicht", nicht_verfuegbar:"nicht verfügbar" };
 const SHORT_STATUS = { schaetzung:"S", abgefragt:"A", hochgerechnet:"H", ki:"K", manuell:"M" };
 const PRIO = ["manuell", "abgefragt", "hochgerechnet", "ki", "schaetzung"];
-const KNAPP_MIN = 10;
 const eur = n => n == null ? "–" : n.toLocaleString("de-DE", { maximumFractionDigits: 2 }) + " €";
 const dur = m => m == null ? "–" : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 const dmy = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : "";
@@ -614,20 +614,33 @@ function viewWochen(){
 function partSources(c){
   return c.parts.filter(p => p.price).map(p => `${DIR[p.dir]}: ${priceLabel(p.price)} · ${provenance(p.price)}`).join(" · ");
 }
-function modeCell(c){
-  const note = c.note ? `<div class="clip muted" title="${esc(c.note)}">${esc(c.note)}</div>` : "";
+function comparisonDate(date, requested){
+  const weekday = new Intl.DateTimeFormat("de-DE", { weekday:"short", timeZone:"UTC" }).format(new Date(date)).replace(/\.$/, "");
+  return `Vergleichsdatum ${weekday} ${dmy(date)} – für den ${dmy(requested)} liegen noch keine Fahrplandaten vor (gleicher Wochentag)`;
+}
+const infeasible = o => Boolean(o.violations?.length);
+const violationFlag = texts => `<span class="warn-symbol" aria-label="Nicht machbar" title="${esc(texts.join("\n"))}">⚠</span>`;
+
+function modeCell(c, mode){
+  const unavailable = c.note?.includes("keine machbare Verbindung gefunden");
+  const note = c.note ? `<div class="clip muted" title="${esc(c.note)}">
+    ${unavailable ? violationFlag([c.note]) : ""} ${esc(c.note)}</div>` : "";
   if (!c.parts.length) return `<td>${note || "–"}</td>`;
+  const dates = c.parts.filter(p => p.substitute && p.date && p.requestedDate).map(p => comparisonDate(p.date, p.requestedDate));
+  const violations = c.parts.flatMap(p => p.violations ?? []);
   const flags = [
-    c.parts.some(p => p.substitute) ? `<span class="warn-symbol" title="Ersatztag · Fahrplan für den Reisetag noch nicht veröffentlicht; gerechnet mit gleichem Wochentag" aria-label="Ersatztag">↷</span>` : "",
-    c.parts.some(p => p.estimated) ? `<span class="warn-symbol" title="Abschätzung · keine echte Verbindung" aria-label="Abschätzung">≈</span>` : ""
+    dates.length ? `<span class="warn-symbol" title="${esc(dates.join(" · "))}" aria-label="Vergleichsdatum">↷</span>` : "",
+    c.parts.some(p => p.estimated) ? `<span class="warn-symbol" title="Abschätzung · keine echte Verbindung" aria-label="Abschätzung">≈</span>` : "",
+    violations.length ? violationFlag(violations) : ""
   ].filter(Boolean).join(" ");
   const status = STATUS[c.status] || c.status;
-  return `<td><div>${esc(dur(c.minutes))} · ${esc(c.transfers)} Umst. ${flags}</div>
+  const duration = mode === "flug" ? `${esc(dur(c.minutes))} Tür zu Tür` : `${esc(dur(c.minutes))} · ${esc(c.transfers)} Umst.`;
+  return `<td><div>${duration} ${flags}</div>
     ${c.total == null ? (note || "–") : `<div class="mode-price"><strong>${esc(eur(c.total))}</strong> ${mark(SHORT_STATUS[c.status] || status, `${status} · ${partSources(c)}`, "compact " + c.status)}
     ${c.covered === true ? `<span class="covered" title="Budget deckt diese Option" aria-label="Budget deckt diese Option">✓</span>` : ""}</div>`}</td>`;
 }
 const SORT = { school: r => r.school.name.toLowerCase(), persons: r => r.persons, km: r => r.km ?? -1, budget: r => r.budget ? r.budget.green : -1, bahn: r => r.modes.bahn.total ?? 1e9, fernbus: r => r.modes.fernbus.total ?? 1e9, flug: r => r.modes.flug.total ?? 1e9, diff: r => r.diff ?? -1e9, light: r => ["gruen", "gelb", "rot", "offen"].indexOf(r.light) };
-const diffSources = r => `Berechnete Differenz · ${budgetMeta(r.budget)} · ${partSources(r.modes[r.cheapest.mode])}`;
+const diffSources = r => `Berechnete Differenz · ${budgetMeta(r.budget)} · ${partSources(r.modes[r.recommended.mode])}`;
 const diffAmount = r => (r.diff > 0 ? "+" : "") + eur(r.diff);
 function viewWoche(){
   const e = ev(ui.id), c = ui.cmp;
@@ -649,8 +662,8 @@ function viewWoche(){
       <td class="num">${esc(r.persons)}<div class="src">${esc(r.students)} + ${esc(r.adults)}</div></td>
       <td class="num">${r.km == null ? "–" : esc(r.km.toLocaleString("de-DE")) + " km"}<div class="src clip" title="${esc([r.band, r.warning].filter(Boolean).join(" · "))}">${r.warning ? `<span class="warn-symbol" aria-label="Bandgrenze">⚠</span> ` : ""}${esc(r.band || "")}</div></td>
       <td class="num budget-line">${r.budget ? `${esc(eur(r.budget.green))} ${budgetMark(r.budget, true, true)} · ${esc(eur(r.budget.nonGreen))} ${budgetMark(r.budget, false, true)}` : "–"}</td>
-      ${MODES.map(m => modeCell(r.modes[m])).join("")}
-      <td class="num diff">${r.diff == null ? "–" : `<strong style="color:var(${r.diff < 0 ? "--err" : "--ok"})">${esc(diffAmount(r))}</strong> ${mark("Δ", diffSources(r), "compact")}<div class="src">gegen ${esc(MODE[r.cheapest.mode])}</div>`}</td>
+      ${MODES.map(m => modeCell(r.modes[m], m)).join("")}
+      <td class="num diff">${!r.recommended ? "–" : `<strong style="color:var(${r.diff < 0 ? "--err" : "--ok"})">${esc(diffAmount(r))}</strong> ${mark("Δ", diffSources(r), "compact")}<div class="src">gegen ${esc(MODE[r.recommended.mode])}</div>`}</td>
       <td><span class="light ${esc(r.light)}" title="${esc(r.lightText)}"><i></i>${esc(lightLabel)}</span></td></tr>`;
     }).join("")}
     </tbody></table>
@@ -666,7 +679,7 @@ function sideWoche(){
   const e = ev(ui.id), c = ui.cmp, s = c && c.sums;
   const lands = c ? [...new Set(c.rows.map(r => r.school.country))].sort() : [];
   const budgets = c ? c.rows.filter(r => r.budget).map(r => budgetMeta(r.budget)) : [];
-  const cheapest = c ? c.rows.filter(r => r.cheapest).map(r => `${r.school.name} · ${MODE[r.cheapest.mode]} · ${partSources(r.modes[r.cheapest.mode])}`) : [];
+  const recommended = c ? c.rows.filter(r => r.recommended).map(r => `${r.school.name} · ${MODE[r.recommended.mode]} · ${partSources(r.modes[r.recommended.mode])}`) : [];
   return `<section class="panel stack">
     <p class="muted small">${esc(e.place)} · ${esc(dmy(e.arrivalDate))} bis ${esc(dmy(e.departureDate))} · Ankunft bis ${esc(e.latestArrival)}, Abfahrt ab ${esc(e.earliestDeparture)}</p>
     ${s ? `<div class="kpis"><div class="kpi"><span class="lbl">Schulen</span><b>${esc(s.schools)}</b></div><div class="kpi"><span class="lbl">Personen</span><b>${esc(s.persons)}</b></div>
@@ -674,9 +687,9 @@ function sideWoche(){
         <div>${esc(eur(s.budgetNonGreen))} ${mark("Summe Non-Green Travel", budgets.join("\n") || "Keine Budgetberechnungen")}</div>
         ${s.budgetMissing ? `<p class="src">${esc(s.budgetMissing)} ohne Budget</p>` : ""}
         ${sumDetails("Quellen und Stände der Budgets", budgets)}</div>
-      <div class="kpi wide"><span class="lbl">Summe günstigste Optionen</span><b class="with-price">${esc(eur(s.cheapest))} ${mark("Summe", cheapest.join("\n") || "Keine Preise")}</b>
-        <p class="src">${s.cheapestMissing ? `ohne ${esc(s.cheapestMissing)} Schule(n) ohne Preis · ` : ""}Vergleichswerte, Status je Zeile</p>
-        ${sumDetails("Status, Quellen und Stände der Preise", cheapest)}</div></div>` : ""}
+      <div class="kpi wide"><span class="lbl">Summe empfohlene Optionen</span><b class="with-price">${esc(eur(s.recommended))} ${mark("Summe", recommended.join("\n") || "Keine Empfehlungen")}</b>
+        <p class="src">${s.recommendedMissing ? `ohne ${esc(s.recommendedMissing)} Schule(n) ohne Empfehlung · ` : ""}Vergleichswerte, Status je Zeile</p>
+        ${sumDetails("Status, Quellen und Stände der Preise", recommended)}</div></div>` : ""}
     <div class="row"><button class="btn primary" data-act="runAll"${dis()} title="Budget, Verbindungen und Preise für alle Gruppen">Alles berechnen</button><button class="btn" data-act="import"${dis()}>Schulen importieren</button><button class="btn" data-act="excel">Excel</button><button class="btn" data-act="map">Karte</button></div>
     ${typeof HOST.ki === "function" ? `<p class="src">Die Berechnung nutzt keine KI. KI-Recherche startest du je Schule; jede Abfrage kostet.</p>` : ""}
     ${lands.length ? `<label class="field"><span class="lbl">Land</span><select data-act="land"><option value="">alle</option>${lands.map(l => `<option${l === ui.land ? " selected" : ""}>${esc(l)}</option>`).join("")}</select></label>` : ""}
@@ -737,20 +750,20 @@ function legDuration(l){
 function optionCard(o){
   const first = o.legs[0], last = o.legs[o.legs.length - 1];
   const fromTz = first?.fromTz, toTz = last?.toTz, waits = gaps(o);
-  const shortest = Math.min(...waits.filter(m => m != null));
+  const invalid = infeasible(o);
   const days = o.dep && o.arr ? localDay(o.arr, toTz) - localDay(o.dep, fromTz) : 0;
   const tripDate = o.dep ? `${dayClock(o.dep, fromTz)} → ${dayClock(o.arr, toTz)}` : `Reisetag ${dmy(o.requestedDate)}, Zeiten offen`;
   const flags = [
     o.selected ? mark("Vorschlag", "Als Reisevorschlag gewählt", "manuell") : "",
-    o.substitute ? mark(`Ersatztag ${dmy(o.date).slice(0, 6)}`, `Ersatztag ${dmy(o.date)} · Fahrplan für den ${dmy(o.requestedDate)} ist noch nicht veröffentlicht`, "warn") : "",
-    o.needsExtraDay ? `<span class="tag warn">braucht Zusatztag</span>` : "",
+    o.substitute ? mark(`Vergleichsdatum ${dmy(o.date)}`, comparisonDate(o.date, o.requestedDate), "warn") : "",
+    o.dayNote ? mark(o.dayNote, o.dayNote, "warn") : o.needsExtraDay ? `<span class="tag warn">braucht Zusatztag</span>` : "",
     o.estimated ? mark("Abschätzung", "Abschätzung, keine echte Verbindung", "warn") : "",
     o.stale ? `<span class="tag warn">nicht mehr im Suchergebnis</span>` : "",
-    shortest < KNAPP_MIN ? `<span class="tag warn">knapper Umstieg ${esc(Math.floor(shortest))} min</span>` : ""
+    invalid ? violationFlag(o.violations) : ""
   ].filter(Boolean).join("");
   const segments = o.legs.map((l, i) => {
     const label = l.line || "–", title = [label, l.agency].filter(Boolean).join(" · ");
-    const gap = waits[i] > 60 ? `<span class="leg-gap muted" title="Umstieg ${esc(Math.floor(waits[i]))} min" aria-label="Umstieg ${esc(Math.floor(waits[i]))} Minuten">→</span>` : "";
+    const gap = waits[i] > 0 ? `<span class="leg-gap muted" title="Umstieg ${esc(Math.floor(waits[i]))} min" aria-label="Umstieg ${esc(Math.floor(waits[i]))} Minuten">→</span>` : "";
     return `<span class="leg-segment ${esc(LEG_KINDS.has(l.kind) ? l.kind : "nahverkehr")}" style="--weight:${esc(Math.max(1, legDuration(l) ?? 1))}" title="${esc(title)}">${esc(label)}</span>${gap}`;
   }).join("");
   const legs = o.legs.map((l, i) => {
@@ -758,20 +771,21 @@ function optionCard(o){
     const duration = dur(legDuration(l));
     const middle = [l.line, l.agency].filter(Boolean);
     if (timed) middle.push(duration);
-    const wait = waits[i] == null ? "" : ` <span class="${waits[i] < KNAPP_MIN ? "tight" : "muted"}">· Umstieg ${esc(Math.floor(waits[i]))} min</span>`;
+    const wait = waits[i] == null ? "" : ` <span class="muted">· Umstieg ${esc(Math.floor(waits[i]))} min</span>`;
     return `<li>${l.dep ? `<time>${esc(clock(l.dep, l.fromTz))}</time> ` : !timed ? `<span class="muted">${esc(duration)} · </span>` : ""}${esc(l.from)} → ${l.arr ? `<time>${esc(clock(l.arr, l.toTz))}</time> ` : ""}${esc(l.to)}${middle.length ? ` · ${esc(middle.join(" · "))}` : ""}${wait}</li>`;
   }).join("");
   const price = best(o), meta = price || o.prices[0];
   const open = ui.openOptions.has(o.id), detailId = `details-${o.id}`;
   const transfers = o.estimated ? "Umstiege offen" : `${o.transfers} Umstieg${o.transfers === 1 ? "" : "e"}`;
-  return `<article class="opt${o.selected ? " sel" : ""}">
+  return `<article class="opt${o.selected ? " sel" : ""}${invalid ? " infeasible" : ""}">
     <div class="opt-head">
       <div class="opt-summary stack">
         <div class="opt-times">
           <strong title="${esc(tripDate)}">${o.dep || o.arr ? `${esc(clock(o.dep, fromTz))} – ${esc(clock(o.arr, toTz))}` : "Zeiten offen"}${days > 0 ? ` <sup title="Ankunft ${esc(days)} Tag(e) später">+${esc(days)}</sup>` : ""}</strong>
-          <span class="muted">| ${o.estimated ? "etwa " : ""}${esc(dur(o.minutes))}</span><span class="muted">| ${esc(transfers)}</span>
+          <span class="muted">| ${o.estimated ? "etwa " : ""}${esc(dur(o.minutes))}${o.mode === "flug" ? " Tür zu Tür" : ""}</span><span class="muted">| ${esc(transfers)}</span>
           ${flags ? `<div class="row opt-flags">${flags}</div>` : ""}
         </div>
+        ${invalid ? `<ul class="steps violations">${o.violations.map(text => `<li>${esc(text)}</li>`).join("")}</ul>` : ""}
         ${segments ? `<div class="leg-bar">${segments}</div>
           <div class="opt-stops"><span>${esc(first.from)}</span><span>${esc(last.to)}</span></div>` : ""}
         <button type="button" class="btn small opt-toggle" data-act="optionDetails" data-id="${esc(o.id)}" aria-controls="${esc(detailId)}" aria-expanded="${esc(open)}">Details</button>
@@ -780,7 +794,7 @@ function optionCard(o){
         <strong>${price ? esc(eur(price.total)) : "kein Preis"}</strong>
         ${price ? `<span class="small">${esc(eur(price.perPerson))} pro Person</span>` : ""}
         ${meta ? priceMark(meta) : ""}
-        <button class="btn small${o.selected ? "" : " primary"}" data-act="select" data-id="${esc(o.id)}" data-on="${o.selected ? "0" : "1"}"${dis()}>${o.selected ? "Auswahl aufheben" : "Als Vorschlag wählen"}</button>
+        <button class="btn small${o.selected ? "" : " primary"}" data-act="select" data-id="${esc(o.id)}" data-on="${o.selected ? "0" : "1"}"${dis()}>${o.selected ? "Auswahl aufheben" : invalid ? "Trotzdem wählen" : "Als Vorschlag wählen"}</button>
       </div>
     </div>
     <div id="${esc(detailId)}" class="opt-details stack"${open ? "" : " hidden"}>
@@ -802,7 +816,7 @@ function optionCard(o){
 function viewSchule(){
   const g = D.groups.find(x => x.id === ui.id), s = D.schools.find(x => x.id === g.school), e = ev(g.event);
   const col = dir => {
-    const mine = D.options.filter(o => o.group === g.id && o.dir === dir).sort((a, b) => a.rank - b.rank);
+    const mine = D.options.filter(o => o.group === g.id && o.dir === dir).sort((a, b) => Number(infeasible(a)) - Number(infeasible(b)) || a.rank - b.rank);
     const modes = MODES.map(mode => {
       const options = mine.filter(o => o.mode === mode), note = g.notes?.[`${dir}.${mode}`];
       return options.length || note ? `<section class="stack route-mode"><h3>${esc(MODE[mode])}</h3>
@@ -849,7 +863,7 @@ function sideSchule(){
     ${b?.warning ? `<p class="note warn">${esc(b.warning)}</p>` : ""}
     ${comparison ? `<details class="src"><summary>Angaben aus dem Projektwochenvergleich</summary><p>${esc(comparison.lightText)}</p>
       ${MODES.map(m => comparison.modes[m].note ? `<p>${esc(MODE[m])} · ${esc(comparison.modes[m].note)}</p>` : "").join("")}
-      ${comparison.diff == null ? "" : `<p><strong>${esc(diffAmount(comparison))}</strong> ${mark("Differenz", diffSources(comparison))} gegen ${esc(MODE[comparison.cheapest.mode])}</p><p>${esc(diffSources(comparison))}</p>`}</details>` : ""}
+      ${!comparison.recommended ? "" : `<p><strong>${esc(diffAmount(comparison))}</strong> ${mark("Differenz", diffSources(comparison))} gegen ${esc(MODE[comparison.recommended.mode])}</p><p>${esc(diffSources(comparison))}</p>`}</details>` : ""}
   </section>
   <section class="panel stack">
     <h2>Gruppe bearbeiten</h2>

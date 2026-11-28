@@ -30,6 +30,7 @@ export interface Option {
 	id: string; group: string; event: string; school: string; dir: Dir; mode: Mode;
 	dep: string | null; arr: string | null; minutes: number; transfers: number; legs: Leg[]; agencies: string[];
 	selected: boolean; rank: number;
+	violations?: string[]; dayNote?: string | null;
 	/** gewünschter Reisetag und der Tag, mit dem gerechnet wurde (F8) */
 	requestedDate: string; date: string; substitute: boolean;
 	needsExtraDay: boolean;
@@ -94,6 +95,8 @@ export function validate(kind: Kind, d: unknown): string | null {
 	} else if (kind === 'option') {
 		const p = d as Option;
 		if (!str(p.group, 120, 1) || !DIRS.includes(p.dir) || !MODES.includes(p.mode)) return 'Option braucht Gruppe, Richtung und Verkehrsmittel';
+		if (p.violations !== undefined && (!Array.isArray(p.violations) || p.violations.length > 5 || !p.violations.every((v) => str(v, 200)))) return 'Verstöße ungültig';
+		if (p.dayNote !== undefined && p.dayNote !== null && !str(p.dayNote, 200)) return 'Tageshinweis ungültig';
 		if (!int(p.minutes, 0, 20000) || !int(p.transfers, 0, 30) || !Array.isArray(p.legs) || p.legs.length > 40) return 'Dauer, Umstiege oder Teilstrecken ungültig';
 		if (!isDate(p.requestedDate) || !isDate(p.date) || typeof p.substitute !== 'boolean' || typeof p.selected !== 'boolean') return 'Reisetag oder Kennzeichen ungültig';
 		if (!p.source || !str(p.source.name, 200, 1) || !iso(p.source.at)) return 'Option ohne Quelle und Abfragezeit';
