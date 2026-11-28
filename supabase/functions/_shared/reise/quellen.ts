@@ -1,10 +1,10 @@
 /**
  * Werkzeuge und ihre gemeinsame Netzabfrage. Ein Modul erhält nur den eigenen Zugang.
- * 429 und Serverfehler erlauben einen Wiederholungsversuch; 403, 451 und Sperrseiten
- * blockieren sofort. Bot-Schutz wird nie umgangen.
+ * 429 und Serverfehler erlauben einen Wiederholungsversuch. 451 und Sperrseiten
+ * blockieren sofort, 403 bei Werkzeugen ohne Schlüssel ebenso. Bot-Schutz wird nie umgangen.
  */
 import { Fail, FAHRZEUGE, isCurrency, type Env, type Fahrzeug, type Leg, type Option, type LogState, type Belegpreis, type School } from './modell.ts';
-import { addDays, DIRS, EINST, estimate, hash, haversine, isDate, isTime, MODES, QUELLEN, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
+import { addDays, airportsNear, DIRS, EINST, estimate, hash, haversine, isDate, isTime, MODES, QUELLEN, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
 
 import { tarif, type Verbindung, type TarifAbschnitt } from './tarif.ts';
 
@@ -21,9 +21,11 @@ export interface QCfg {
 }
 export const Q: Record<string, QCfg> = QUELLEN.quellen;
 
+interface WerkzeugOrt { lat: number; lon: number; name?: string; land?: string; iata?: string }
+
 export interface Eingabe {
-	von: { lat: number; lon: number; name?: string; land?: string };
-	nach: { lat: number; lon: number; name?: string; land?: string };
+	von: WerkzeugOrt;
+	nach: WerkzeugOrt;
 	datum: string; zeit?: string; richtung?: Dir; verkehrsmittel?: Mode;
 	personen?: { jugendliche: number; erwachsene: number }; zeitzone?: string; verbindung?: Verbindung; waehrung?: string;
 	/** nur für die Straße: Pkw oder Reisebus */
@@ -35,8 +37,10 @@ export interface Ergebnis<T = unknown> {
 	kurz: string; grund?: string; cache: boolean; veraltet: boolean;
 }
 export interface Lauf { run: string; event?: string; group?: string; job?: string; fresh?: boolean }
+interface NetzOptionen { headers?: HeadersInit }
 interface ModulCtx {
-	get(url: string | URL, options?: { headers?: HeadersInit }): Promise<unknown>;
+	get(url: string | URL, options?: NetzOptionen): Promise<unknown>;
+	post(url: string | URL, body: unknown, options?: NetzOptionen): Promise<unknown>;
 	secret(): Promise<string | null>;
 	basis: string;
 	now(): Date;
@@ -52,6 +56,9 @@ const place = (value: unknown) => record(value) && coord(value.lat, -90, 90) && 
 	&& (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 120))
 	&& (value.land === undefined || (typeof value.land === 'string' && /^[A-Z]{2}$/.test(value.land)));
 
+const isIata = (value: unknown): value is string =>
+	typeof value === 'string' && value.length === 3 && /^[A-Z]{3}$/.test(value);
+
 const legFields = ['produkt', 'vonHalt', 'nachHalt', 'zeitzone'] as const;
 const isoTime = (value: unknown): value is string => typeof value === 'string' && value.length <= 40
 	&& /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
@@ -63,7 +70,11 @@ function validConnection(value: unknown): boolean {
 }
 
 export function eingabeError(value: unknown): string | null {
-	if (!record(value) || !place(value.von) || !place(value.nach)) return 'Start und Ziel brauchen gültige Koordinaten.';
+	if (!record(value)) return 'Start und Ziel brauchen gültige Koordinaten.';
+	for (const ort of [value.von, value.nach]) {
+		if (record(ort) && ort.iata !== undefined && !isIata(ort.iata)) return 'Ungültiger Flughafencode.';
+		if (!place(ort)) return 'Start und Ziel brauchen gültige Koordinaten.';
+	}
 	if (!isDate(value.datum) || new Date(value.datum + 'T00:00:00Z').toISOString().slice(0, 10) !== value.datum) return 'Ungültiges Datum.';
 	if (value.zeit !== undefined && !isTime(value.zeit)) return 'Die Zeit muss HH:MM sein.';
 	if (value.richtung !== undefined && !DIRS.includes(value.richtung as Dir)) return 'Ungültige Richtung.';
@@ -200,8 +211,196 @@ const strassenModell = (fahrzeug: Fahrzeug): Modul => ({
 	}
 });
 
+const FLUG_BEISPIEL: Eingabe = {
+	von: { lat: 50.04, lon: 8.56, iata: 'FRA' },
+	nach: { lat: 38.77, lon: -9.13, iata: 'LIS' },
+	datum: '2027-03-11'
+};
+export type FlugWerkzeug = 'duffel' | 'serpapi_flights' | 'aerodatabox';
+export const isFlugWerkzeug = (id: unknown): id is FlugWerkzeug =>
+	id === 'duffel' || id === 'serpapi_flights' || id === 'aerodatabox';
+
+const flugIata = (ort: WerkzeugOrt) => ort.iata ?? airportsNear(ort, EINST.flug_umkreis_km, 1)[0]?.iata;
+const flugOrtFehlt = () => ({
+	daten: null, leer: true, kurz: `kein Flughafen im Umkreis von ${EINST.flug_umkreis_km} km`
+});
+
+const ors_strasse: Modul = {
+	beispiel: { ...FLUG_BEISPIEL, fahrzeug: 'pkw' },
+	async run(ctx, input) {
+		const fahrzeug = input.fahrzeug ?? 'pkw';
+		const profil = fahrzeug === 'reisebus' ? 'driving-hgv' : 'driving-car';
+		const coords = (ort: WerkzeugOrt) => [ort.lon, ort.lat];
+		const body = {
+			coordinates: [coords(input.von), coords(input.nach)],
+			instructions: false, geometry: false,
+			...(fahrzeug === 'reisebus' ? { options: { vehicle_type: 'bus' } } : {})
+		};
+		const headers = { Authorization: (await ctx.secret()) ?? '' };
+		const response = await ctx.post(`${ctx.basis}/v2/directions/${profil}`, body, { headers }) as {
+			routes?: { summary?: { distance?: number; duration?: number } }[];
+		} | null;
+		const { distance, duration } = response?.routes?.[0]?.summary ?? {};
+		if (typeof distance !== 'number' || !Number.isFinite(distance) || distance < 0
+			|| typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0) {
+			return { daten: null, leer: true, kurz: 'keine Route gefunden' };
+		}
+		const daten = strasse(distance / 1000, fahrzeug, 'route', duration / 60);
+		return { daten, leer: false, kurz: strasseKurz(daten) };
+	}
+};
+
+export interface FlugAngebot {
+	betrag: number; waehrung: string; proPerson: number; airline: string;
+	fluege: string[]; ab: string; an: string; umstiege: number;
+	gueltigBis?: string; dauerMin?: number;
+}
+export interface FlugAngebote { abgefragtePersonen: number; angebote: FlugAngebot[]; testmodus?: boolean }
+
+const duffelPersonen = (input: Eingabe) => {
+	const { erwachsene = 0, jugendliche = 0 } = input.personen ?? {};
+	return Math.max(1, Math.min(9, erwachsene + jugendliche));
+};
+export const umstiegeText = (n: number) => n === 0 ? 'direkt' : n === 1 ? '1 Umstieg' : `${n} Umstiege`;
+
+function flugAngebote(angebote: FlugAngebot[], abgefragtePersonen: number, testmodus?: boolean): ModulResult {
+	const sortiert = angebote.sort((a, b) => a.betrag - b.betrag);
+	const daten: FlugAngebote = {
+		abgefragtePersonen, angebote: sortiert.slice(0, 5),
+		...(testmodus === undefined ? {} : { testmodus })
+	};
+	const angebot = sortiert[0];
+	if (!angebot) return { daten, leer: true, kurz: 'kein Flugangebot gefunden' };
+	const prefix = testmodus ? 'TESTMODUS – keine echten Preise: ' : '';
+	const info = [angebot.airline, umstiegeText(angebot.umstiege)].filter(Boolean).join(', ');
+	const anzahl = `${sortiert.length} ${sortiert.length === 1 ? 'Angebot' : 'Angebote'}`;
+	const kurz = `${prefix}ab ${decimal(angebot.proPerson)} ${angebot.waehrung} je Person (${info}) · ${anzahl}`;
+	return { daten, leer: false, kurz };
+}
+
+interface DuffelSegment {
+	marketing_carrier?: { iata_code?: string };
+	marketing_carrier_flight_number?: string;
+	departing_at?: string;
+	arriving_at?: string;
+}
+interface DuffelAngebot {
+	total_amount?: string; total_currency?: string; owner?: { name?: string };
+	slices?: { segments?: DuffelSegment[] }[]; expires_at?: string;
+}
+const duffel: Modul = {
+	beispiel: FLUG_BEISPIEL,
+	async run(ctx, input) {
+		const { iata: origin } = input.von;
+		const { iata: destination } = input.nach;
+		if (!origin || !destination) return flugOrtFehlt();
+		const n = duffelPersonen(input);
+		const headers = {
+			Authorization: `Bearer ${await ctx.secret()}`, 'Duffel-Version': 'v2', Accept: 'application/json'
+		};
+		const url = `${ctx.basis}/air/offer_requests?return_offers=true&supplier_timeout=15000`;
+		const response = await ctx.post(url, { data: {
+			slices: [{ origin, destination, departure_date: input.datum }],
+			passengers: Array.from({ length: n }, () => ({ type: 'adult' })),
+			cabin_class: 'economy', max_connections: 1
+		} }, { headers }) as { data?: { live_mode?: boolean; offers?: DuffelAngebot[] } } | null;
+		const angebote = (response?.data?.offers ?? []).flatMap((offer): FlugAngebot[] => {
+			const waehrung = offer.total_currency;
+			const betrag = offer.total_amount?.trim() ? Number(offer.total_amount) : NaN;
+			const seg = offer.slices?.[0]?.segments ?? [];
+			if (!isCurrency(waehrung) || !Number.isFinite(betrag) || betrag < 0 || !seg.length) return [];
+			const fluege = seg.flatMap(s => {
+				const carrier = s.marketing_carrier?.iata_code;
+				const nummer = s.marketing_carrier_flight_number;
+				return carrier && nummer ? [`${carrier} ${nummer}`] : [];
+			});
+			return [{
+				betrag, waehrung, proPerson: Math.round(betrag / n * 100) / 100, airline: offer.owner?.name ?? '',
+				fluege, ab: seg[0].departing_at ?? '', an: seg.at(-1)?.arriving_at ?? '',
+				umstiege: seg.length - 1, gueltigBis: offer.expires_at ?? ''
+			}];
+		});
+		return flugAngebote(angebote, n, response?.data?.live_mode === false);
+	}
+};
+
+interface SerpFlug {
+	airline?: string; flight_number?: string;
+	departure_airport?: { time?: string }; arrival_airport?: { time?: string };
+}
+interface SerpAngebot { price?: number; flights?: SerpFlug[]; total_duration?: number }
+
+const serpapi_flights: Modul = {
+	beispiel: FLUG_BEISPIEL,
+	async run(ctx, input) {
+		const { iata: departure_id } = input.von;
+		const { iata: arrival_id } = input.nach;
+		if (!departure_id || !arrival_id) return flugOrtFehlt();
+		const key = await ctx.secret();
+		const query = new URLSearchParams({
+			engine: 'google_flights', type: '2', departure_id, arrival_id, outbound_date: input.datum,
+			adults: '1', currency: 'EUR', hl: 'de', gl: 'de', api_key: key ?? ''
+		});
+		const data = await ctx.get(`${ctx.basis}/search?${query}`) as {
+			best_flights?: SerpAngebot[]; other_flights?: SerpAngebot[]; error?: string;
+		} | null;
+		if (typeof data?.error === 'string') {
+			if (data.error.includes("hasn't returned any results")) return flugAngebote([], 1);
+			const message = String(redact(data.error, secretVariants(key))).slice(0, 200);
+			throw new ToolStop(`SerpApi Flights: ${message}`);
+		}
+		const angebote = [...data?.best_flights ?? [], ...data?.other_flights ?? []].flatMap((offer): FlugAngebot[] => {
+			const { price, flights } = offer;
+			if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) return [];
+			const seg = flights ?? [];
+			return [{
+				betrag: price, waehrung: 'EUR', proPerson: price, airline: seg[0]?.airline ?? '',
+				fluege: seg.flatMap(f => f.flight_number ? [f.flight_number] : []),
+				ab: seg[0]?.departure_airport?.time ?? '', an: seg.at(-1)?.arrival_airport?.time ?? '',
+				umstiege: Math.max(0, seg.length - 1), dauerMin: offer.total_duration
+			}];
+		});
+		return flugAngebote(angebote, 1);
+	}
+};
+
+export interface FlughafenZiele {
+	flughafen: string;
+	ziele: { iata: string; name: string; fluegeProTag: number; airlines: string[] }[];
+}
+interface AeroRoute {
+	destination?: { iata?: string; name?: string };
+	averageDailyFlights?: number;
+	operators?: { name?: string }[];
+}
+const aerodatabox: Modul = {
+	beispiel: FLUG_BEISPIEL,
+	async run(ctx, input) {
+		const flughafen = input.von.iata;
+		if (!flughafen) return flugOrtFehlt();
+		const headers = {
+			'X-RapidAPI-Key': (await ctx.secret()) ?? '', 'X-RapidAPI-Host': new URL(ctx.basis).host
+		};
+		const url = `${ctx.basis}/airports/iata/${flughafen}/stats/routes/daily`;
+		const response = await ctx.get(url, { headers }) as { routes?: AeroRoute[] } | null;
+		const ziele = (response?.routes ?? []).flatMap((route): FlughafenZiele['ziele'] => {
+			const iata = route.destination?.iata;
+			const durchschnitt = route.averageDailyFlights;
+			if (!isIata(iata) || typeof durchschnitt !== 'number' || !Number.isFinite(durchschnitt) || durchschnitt < 0) return [];
+			return [{
+				iata, name: route.destination?.name ?? '', fluegeProTag: Math.round(durchschnitt * 10) / 10,
+				airlines: (route.operators ?? []).flatMap(a => a.name ? [a.name] : []).slice(0, 5)
+			}];
+		}).sort((a, b) => a.iata.localeCompare(b.iata));
+		const daten: FlughafenZiele = { flughafen, ziele };
+		const kurz = `${flughafen}: ${ziele.length} Ziele im Flugplan der letzten 7 Tage`;
+		return { daten, leer: !ziele.length, kurz };
+	}
+};
+
 export const MODULE: Record<string, Modul> = {
-	transitous, formel, tarifregel, ezb_kurs, belege_historie, pkw_modell: strassenModell('pkw'), reisebus_modell: strassenModell('reisebus')
+	transitous, formel, tarifregel, ezb_kurs, belege_historie, ors_strasse, duffel, serpapi_flights, aerodatabox,
+	pkw_modell: strassenModell('pkw'), reisebus_modell: strassenModell('reisebus')
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -294,6 +493,16 @@ function queued<T>(id: string, fn: () => Promise<T>): Promise<T> {
 function normalized(input: Eingabe, id: string): Eingabe {
 	if (id === 'ezb_kurs') return { von: { lat: 0, lon: 0 }, nach: { lat: 0, lon: 0 }, datum: input.datum, waehrung: input.waehrung };
 	const pos = (p: Eingabe['von']) => ({ lat: Number(p.lat.toFixed(5)), lon: Number(p.lon.toFixed(5)) });
+	if (isFlugWerkzeug(id)) {
+		return {
+			von: { ...pos(input.von), iata: flugIata(input.von) },
+			nach: { ...pos(input.nach), iata: id === 'aerodatabox' ? undefined : flugIata(input.nach) },
+			datum: input.datum, personen: input.personen
+		};
+	}
+	if (id === 'ors_strasse') {
+		return { von: pos(input.von), nach: pos(input.nach), datum: '2000-01-01', fahrzeug: input.fahrzeug ?? 'pkw' };
+	}
 	if (id === 'pkw_modell' || id === 'reisebus_modell') return { von: pos(input.von), nach: pos(input.nach), datum: input.datum };
 	const mode = input.verkehrsmittel ?? 'bahn';
 	if (id === 'transitous') return {
@@ -318,17 +527,33 @@ function normalized(input: Eingabe, id: string): Eingabe {
 	};
 }
 
+function flugCache(input: Eingabe, id: FlugWerkzeug) {
+	const ort = ({ iata, lat, lon }: WerkzeugOrt) => iata ? { iata } : { lat, lon };
+	const von = ort(input.von);
+	if (id === 'aerodatabox') return { von, nach: { lat: 0, lon: 0 }, datum: '2000-01-01' };
+	return {
+		von, nach: ort(input.nach), datum: input.datum,
+		...(id === 'duffel' ? { personen: duffelPersonen(input) } : {})
+	};
+}
+
 function canonical(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(canonical);
 	if (!record(value)) return value;
 	return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
 }
 
-function redact(value: unknown, key: string | null): unknown {
-	if (typeof value === 'string') return key ? value.split(key).join('[entfernt]') : value;
-	if (Array.isArray(value)) return value.map((item) => redact(item, key));
+function redact(value: unknown, secrets: string[]): unknown {
+	if (typeof value === 'string') return secrets.reduce((text, key) => text.split(key).join('[entfernt]'), value);
+	if (Array.isArray(value)) return value.map((item) => redact(item, secrets));
 	if (!record(value)) return value;
-	return Object.fromEntries(Object.entries(value).map(([name, item]) => [redact(name, key), redact(item, key)]));
+	return Object.fromEntries(Object.entries(value).map(([name, item]) => [redact(name, secrets), redact(item, secrets)]));
+}
+
+function secretVariants(key: string | null): string[] {
+	if (!key) return [];
+	const form = new URLSearchParams({ key }).toString().slice(4);
+	return [...new Set([key, encodeURIComponent(key), form])].sort((a, b) => b.length - a.length);
 }
 
 const clipped = (value: unknown) => {
@@ -341,21 +566,33 @@ const retryMs = (response: Response, now: number) => {
 	return value && Number.isFinite(Date.parse(value)) ? Math.max(0, Date.parse(value) - now) : 2000;
 };
 
-async function get(env: Env, id: string, basis: string, url: string | URL, options?: { headers?: HeadersInit }): Promise<unknown> {
+async function request(
+	env: Env, id: string, basis: string, url: string | URL, init: RequestInit, beforeFetch: () => Promise<void>
+): Promise<unknown> {
 	const c = Q[id], target = new URL(url, basis);
 	if (target.protocol !== 'https:' || target.origin !== new URL(basis).origin || target.username || target.password) {
 		throw new ToolStop(`${c.name}: ungültige Werkzeugadresse.`);
 	}
-	const headers = new Headers(options?.headers);
+	const headers = new Headers(init.headers);
 	headers.set('User-Agent', `${QUELLEN.projekt.name}/${QUELLEN.projekt.version} (${env.contact})`);
-	headers.set('Accept', 'application/json');
+	if (!headers.has('Accept')) headers.set('Accept', 'application/json');
 	for (let attempt = 0; ; attempt++) {
+		await beforeFetch();
 		let response: Response;
-		try { response = await env.fetch(target.href, { headers, redirect: 'manual', signal: AbortSignal.timeout(30000) }); }
+		try {
+			response = await env.fetch(target.href, { ...init, headers, redirect: 'manual', signal: AbortSignal.timeout(30000) });
+		}
 		catch (error) {
 			const cause = error instanceof Error && error.name === 'TimeoutError' ? 'Zeitüberschreitung' : 'kein Netz';
 			throw new ToolStop(`${c.name} nicht erreichbar (${cause}).`, 'fehler', true);
 		}
+		if (c.schluessel && (response.status === 401 || response.status === 403)) {
+			await response.body?.cancel();
+			if (response.status === 401) throw new ToolStop(`${c.name}: Der Schlüssel wurde abgelehnt (HTTP 401).`);
+			await env.store.pause(id, new Date(+env.now() + 3600000).toISOString());
+			throw new ToolStop(`${c.name}: Zugriff abgelehnt (HTTP 403) – Schlüssel oder Kontingent prüfen.`, 'uebersprungen');
+		}
+		if (response.status === 204 && id === 'aerodatabox') return null;
 		const json = response.headers.get('content-type')?.includes('json');
 		if (response.status === 403 || response.status === 451 || (response.ok && !json && id !== 'ezb_kurs')) {
 			const reason = response.ok ? 'Sperrseite statt Daten' : `HTTP ${response.status}`;
@@ -379,7 +616,12 @@ async function get(env: Env, id: string, basis: string, url: string | URL, optio
 			throw new ToolStop(`${c.name} meldet einen Fehler (HTTP ${response.status}).`, 'fehler', true);
 		}
 		if (!response.ok) {
-			await response.body?.cancel();
+			if (id === 'serpapi_flights' && json) {
+				const data: unknown = await response.json().catch(() => null);
+				if (record(data) && typeof data.error === 'string') return data;
+			} else {
+				await response.body?.cancel();
+			}
 			throw new ToolStop(`${c.name} meldet einen Fehler (HTTP ${response.status}).`);
 		}
 		if (id === 'ezb_kurs') {
@@ -404,11 +646,12 @@ async function execute(
 ): Promise<Ergebnis> {
 	const c = Q[id], started = +env.now();
 	const keyValue = await schluessel(env, c);
+	const secrets = secretVariants(keyValue);
 	const log = (state: LogState, summary: string, cached: boolean, costCents = 0, final?: Ergebnis) =>
 		env.store.log({
-			run: lauf.run, event: lauf.event ?? null, group: lauf.group ?? null, provider: id, job: String(redact(lauf.job ?? c.name, keyValue)).slice(0, 200),
-			state, ms: Math.max(0, +env.now() - started), costCents, summary: String(redact(summary, keyValue)).slice(0, 300), cached,
-			...(final ? { input: clipped(redact(input, keyValue)), output: clipped(final.daten) } : {})
+			run: lauf.run, event: lauf.event ?? null, group: lauf.group ?? null, provider: id, job: String(redact(lauf.job ?? c.name, secrets)).slice(0, 200),
+			state, ms: Math.max(0, +env.now() - started), costCents, summary: String(redact(summary, secrets)).slice(0, 300), cached,
+			...(final ? { input: clipped(redact(input, secrets)), output: clipped(final.daten) } : {})
 		});
 	await log('gestartet', 'gestartet', false);
 	return queued(id, async () => {
@@ -419,8 +662,8 @@ async function execute(
 		const cached = async (reason?: string) => {
 			const saved = hit!.response as Omit<ModulResult, 'kosten'>;
 			await log('cache', 'aus dem Zwischenspeicher', true);
-			return { ...result, status: reason ? 'ok' as const : saved.leer ? 'leer' as const : 'ok' as const, daten: redact(saved.daten, keyValue),
-				stand: hit!.at, kurz: String(redact(saved.kurz, keyValue)), cache: true, kosten: 0, veraltet: !!reason, ...(reason ? { grund: reason } : {}) };
+			return { ...result, status: reason ? 'ok' as const : saved.leer ? 'leer' as const : 'ok' as const, daten: redact(saved.daten, secrets),
+				stand: hit!.at, kurz: String(redact(saved.kurz, secrets)), cache: true, kosten: 0, veraltet: !!reason, ...(reason ? { grund: reason } : {}) };
 		};
 		try {
 			const info = await providerInfo(env, id, lauf.event);
@@ -445,8 +688,9 @@ async function execute(
 				if (!hit) throw new ToolStop('Lauf ohne Netz.', 'uebersprungen');
 				result = await cached('Lauf ohne Netz.');
 			} else {
-				const ohneKurs = id === 'ezb_kurs' && !network;
-				if (!ohneKurs && (network || c.tageslimit !== null || c.monatslimit !== null || c.kosten_cent_je_aufruf > 0)) {
+				const ohneAbfrage = !network && (id === 'ezb_kurs' || isFlugWerkzeug(id));
+				const mitLimit = c.tageslimit !== null || c.monatslimit !== null || c.kosten_cent_je_aufruf > 0;
+				if (!ohneAbfrage && (network || mitLimit)) {
 					const billing = { perCallCents: c.kosten_cent_je_aufruf, capCents: c.monatsdeckel_cent };
 					let slot = await env.store.claim(id, c.abstand_ms, c.tageslimit, c.monatslimit, billing);
 					for (let i = 0; slot.reason === 'busy' && i < 60; i++) {
@@ -463,20 +707,37 @@ async function execute(
 					if (slot.waitMs) await env.sleep(slot.waitMs);
 				}
 				cost = c.kosten_cent_je_aufruf;
+				let lastAt: number | undefined;
+				let pending: Promise<unknown> = Promise.resolve();
+				const send = (url: string | URL, init: RequestInit) => {
+					const next = pending.then(() => request(env, id, basis, url, init, async () => {
+						const wait = lastAt === undefined ? 0 : lastAt + c.abstand_ms - +env.now();
+						if (wait > 0) await env.sleep(wait);
+						lastAt = +env.now();
+					}));
+					pending = next;
+					return next;
+				};
 				const raw = await invoke({
-					get: (url, options) => get(env, id, basis, url, options), secret: async () => keyValue, basis, now: env.now,
+					get: (url, options) => send(url, { headers: options?.headers }),
+					post: (url, body, options) => {
+						const headers = new Headers(options?.headers);
+						headers.set('Content-Type', 'application/json');
+						return send(url, { method: 'POST', headers, body: JSON.stringify(body) });
+					},
+					secret: async () => keyValue, basis, now: env.now,
 					belegpreise: async () => {
 						const [preise, schulen] = await Promise.all([env.store.list<Belegpreis>('belegpreis'), env.store.list<School>('school')]);
 						return mitSchulen(preise, schulen);
 					}
 				});
-				const data = { daten: redact(raw.daten, keyValue), leer: raw.leer, kurz: String(redact(raw.kurz, keyValue)).slice(0, 300) };
+				const data = { daten: redact(raw.daten, secrets), leer: raw.leer, kurz: String(redact(raw.kurz, secrets)).slice(0, 300) };
 				if (typeof raw.kosten === 'number' && Number.isFinite(raw.kosten) && raw.kosten >= 0) cost = raw.kosten;
 				if (c.cache_stunden) await env.store.cachePut(id, key, '', data);
 				result = { ...result, status: data.leer ? 'leer' : 'ok', daten: data.daten, kurz: data.kurz, stand: utc(env), kosten: cost };
 			}
 		} catch (error) {
-			const reason = error instanceof ToolStop ? String(redact(error.message, keyValue)) : `${c.name}: Werkzeug fehlgeschlagen.`;
+			const reason = error instanceof ToolStop ? String(redact(error.message, secrets)) : `${c.name}: Werkzeug fehlgeschlagen.`;
 			if (error instanceof ToolStop && error.fallback && hit) result = await cached(`${reason} Stand aus dem Zwischenspeicher.`);
 			else result = { ...result, status: error instanceof ToolStop ? error.status : 'fehler', kurz: reason, grund: reason, kosten: cost };
 		} finally {
@@ -495,8 +756,12 @@ export async function runTool(env: Env, id: string, input: Eingabe, lauf?: Lauf)
 	const args = normalized(input, id), mod = MODULE[id];
 	const calculation = id === 'formel' || id === 'belege_historie' ? { ...args, von: input.von, nach: input.nach } : args;
 	const run = lauf ?? { run: await startRun(env) };
-	const network = !!Q[id].basis && !(id === 'transitous' && args.verkehrsmittel === 'flug') && !(id === 'ezb_kurs' && args.waehrung === 'EUR');
-	return execute(env, id, args, run, mod ? (ctx) => mod.run(ctx, calculation) : undefined, network);
+	const flug = isFlugWerkzeug(id);
+	const flugOrtOffen = flug && (!args.von.iata || (id !== 'aerodatabox' && !args.nach.iata));
+	const network = !!Q[id].basis && !flugOrtOffen
+		&& !(id === 'transitous' && args.verkehrsmittel === 'flug') && !(id === 'ezb_kurs' && args.waehrung === 'EUR');
+	const cacheInput = flug ? flugCache(args, id) : args;
+	return execute(env, id, cacheInput, run, mod ? (ctx) => mod.run(ctx, calculation) : undefined, network);
 }
 
 export async function geocode(env: Env, text: string, type: 'STOP' | 'PLACE,ADDRESS', lauf?: Lauf): Promise<Ergebnis<Place[]>> {

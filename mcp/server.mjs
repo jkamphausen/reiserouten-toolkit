@@ -175,7 +175,8 @@ const TOOLS = [
 		name: 'run_event', writes: true,
 		description: 'Berechnet Budget, Verbindungen, Schätzpreise, anwendbare Nahverkehrstarife und Belegpreise für die Projektwoche. Fortsetzungen verwenden dieselbe UUID und after. ' + PRICE_RULE,
 		inputSchema: obj({ event: EVENT, group: GROUP, run: RUN, after: str('Fortsetzen hinter dieser Gruppe'),
-			only: { enum: ['transitous', 'formel', 'tarifregel', 'belege_historie'] }, fresh: FRESH, offline: OFFLINE }, ['event'])
+			only: { enum: ['transitous', 'formel', 'tarifregel', 'belege_historie', 'duffel', 'serpapi_flights', 'aerodatabox'] },
+			fresh: FRESH, offline: OFFLINE }, ['event'])
 	}
 ];
 

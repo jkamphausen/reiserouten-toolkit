@@ -1,0 +1,128 @@
+{
+  "best_flights": [
+    {
+      "price": 199,
+      "total_duration": 165,
+      "flights": [
+        {
+          "airline": "TAP Air Portugal",
+          "flight_number": "TP 80",
+          "departure_airport": {
+            "time": "2027-03-11 08:30"
+          },
+          "arrival_airport": {
+            "time": "2027-03-11 10:15"
+          }
+        }
+      ]
+    },
+    {
+      "price": 149,
+      "total_duration": 165,
+      "flights": [
+        {
+          "airline": "TAP Air Portugal",
+          "flight_number": "TP 100",
+          "departure_airport": {
+            "time": "2027-03-11 08:30"
+          },
+          "arrival_airport": {
+            "time": "2027-03-11 10:15"
+          }
+        },
+        {
+          "airline": "TAP Air Portugal",
+          "flight_number": "TP 101",
+          "departure_airport": {
+            "time": "2027-03-11 08:30"
+          },
+          "arrival_airport": {
+            "time": "2027-03-11 10:15"
+          }
+        }
+      ]
+    },
+    {
+      "price": "1",
+      "total_duration": 165,
+      "flights": [
+        {
+          "airline": "TAP Air Portugal",
+          "flight_number": "TP 90",
+          "departure_airport": {
+            "time": "2027-03-11 08:30"
+          },
+          "arrival_airport": {
+            "time": "2027-03-11 10:15"
+          }
+        }
+      ]
+    }
+  ],
+  "other_flights": [
+    {
+      "price": 123,
+      "total_duration": 165,
+      "flights": [
+        {
+          "airline": "TAP Air Portugal",
+          "flight_number": "TP 140",
+          "departure_airport": {
+            "time": "2027-03-11 08:30"
+          },
+          "arrival_airport": {
+            "time": "2027-03-11 10:15"
+          }
+        }
+      ]
+    },
+    {
+      "price": 167,
+      "total_duration": 165,
+      "flights": [
+        {
+          "airline": "TAP Air Portugal",
+          "flight_number": "TP 120",
+          "departure_airport": {
+            "time": "2027-03-11 08:30"
+          },
+          "arrival_airport": {
+            "time": "2027-03-11 10:15"
+          }
+        }
+      ]
+    },
+    {
+      "price": 210,
+      "total_duration": 165,
+      "flights": [
+        {
+          "airline": "TAP Air Portugal",
+          "flight_number": "TP 200",
+          "departure_airport": {
+            "time": "2027-03-11 08:30"
+          },
+          "arrival_airport": {
+            "time": "2027-03-11 10:15"
+          }
+        }
+      ]
+    },
+    {
+      "price": 231,
+      "total_duration": 165,
+      "flights": [
+        {
+          "airline": "TAP Air Portugal",
+          "flight_number": "TP 220",
+          "departure_airport": {
+            "time": "2027-03-11 08:30"
+          },
+          "arrival_airport": {
+            "time": "2027-03-11 10:15"
+          }
+        }
+      ]
+    }
+  ]
+}

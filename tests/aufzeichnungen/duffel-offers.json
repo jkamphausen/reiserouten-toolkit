@@ -1,0 +1,147 @@
+{
+  "data": {
+    "live_mode": true,
+    "offers": [
+      {
+        "total_amount": "900.00",
+        "total_currency": "EUR",
+        "owner": {
+          "name": "British Airways"
+        },
+        "slices": [
+          {
+            "segments": [
+              {
+                "marketing_carrier": {
+                  "iata_code": "BA"
+                },
+                "marketing_carrier_flight_number": "2000",
+                "departing_at": "2027-03-11T08:30:00",
+                "arriving_at": "2027-03-11T11:15:00"
+              }
+            ]
+          }
+        ],
+        "expires_at": "2026-11-27T10:30:00Z"
+      },
+      {
+        "total_amount": "246.90",
+        "total_currency": "EUR",
+        "owner": {
+          "name": "British Airways"
+        },
+        "slices": [
+          {
+            "segments": [
+              {
+                "marketing_carrier": {
+                  "iata_code": "BA"
+                },
+                "marketing_carrier_flight_number": "1234",
+                "departing_at": "2027-03-11T08:30:00",
+                "arriving_at": "2027-03-11T11:15:00"
+              }
+            ]
+          }
+        ],
+        "expires_at": "2026-11-27T10:30:00Z"
+      },
+      {
+        "total_amount": "301.00",
+        "total_currency": "EUR",
+        "owner": {
+          "name": "British Airways"
+        },
+        "slices": [
+          {
+            "segments": [
+              {
+                "marketing_carrier": {
+                  "iata_code": "BA"
+                },
+                "marketing_carrier_flight_number": "1400",
+                "departing_at": "2027-03-11T08:30:00",
+                "arriving_at": "2027-03-11T11:15:00"
+              },
+              {
+                "marketing_carrier": {
+                  "iata_code": "BA"
+                },
+                "marketing_carrier_flight_number": "1401",
+                "departing_at": "2027-03-11T08:30:00",
+                "arriving_at": "2027-03-11T11:15:00"
+              }
+            ]
+          }
+        ],
+        "expires_at": "2026-11-27T10:30:00Z"
+      },
+      {
+        "total_amount": "444.00",
+        "total_currency": "EUR",
+        "owner": {
+          "name": "British Airways"
+        },
+        "slices": [
+          {
+            "segments": [
+              {
+                "marketing_carrier": {
+                  "iata_code": "BA"
+                },
+                "marketing_carrier_flight_number": "1600",
+                "departing_at": "2027-03-11T08:30:00",
+                "arriving_at": "2027-03-11T11:15:00"
+              }
+            ]
+          }
+        ],
+        "expires_at": "2026-11-27T10:30:00Z"
+      },
+      {
+        "total_amount": "555.00",
+        "total_currency": "EUR",
+        "owner": {
+          "name": "British Airways"
+        },
+        "slices": [
+          {
+            "segments": [
+              {
+                "marketing_carrier": {
+                  "iata_code": "BA"
+                },
+                "marketing_carrier_flight_number": "1700",
+                "departing_at": "2027-03-11T08:30:00",
+                "arriving_at": "2027-03-11T11:15:00"
+              }
+            ]
+          }
+        ],
+        "expires_at": "2026-11-27T10:30:00Z"
+      },
+      {
+        "total_amount": "666.00",
+        "total_currency": "EUR",
+        "owner": {
+          "name": "British Airways"
+        },
+        "slices": [
+          {
+            "segments": [
+              {
+                "marketing_carrier": {
+                  "iata_code": "BA"
+                },
+                "marketing_carrier_flight_number": "1800",
+                "departing_at": "2027-03-11T08:30:00",
+                "arriving_at": "2027-03-11T11:15:00"
+              }
+            ]
+          }
+        ],
+        "expires_at": "2026-11-27T10:30:00Z"
+      }
+    ]
+  }
+}

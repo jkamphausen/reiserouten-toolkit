@@ -5,13 +5,16 @@
  * Keine KI: Auswahl, Sortierung, Schätzung und Texte folgen den Regeln in config/*.json.
  */
 import {
-	BELEG_DATEIBYTES, BELEG_MODES, BELEG_STANDARD, BELEGPREIS_STANDARD, BELEG_XLSX, belegDatum, belegHash, bestPrice, Fail, FAHRZEUGE, mitStandard, validate,
+	BELEG_DATEIBYTES, BELEG_MODES, BELEG_STANDARD, BELEGPREIS_STANDARD, BELEG_XLSX,
+	belegDatum, belegHash, bestPrice, Fail, FAHRZEUGE, mitStandard, priceError, validate,
 	type AnyDoc, type Beleg, type Belegpreis, type Env, type Event, type Fahrzeug, type Group, type Kind,
 	type Leg, type LogState, type Option, type Price, type Road, type School, type Station
 } from './modell.ts';
 import {
-	bookingLinks, geocode, isRailStop, MODULE, providerInfo, Q, runId, runTool, startRun, statusSnapshot, tresorName,
-	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf, type Referenzkurs, type Strasse
+	bookingLinks, geocode, isFlugWerkzeug, isRailStop, MODULE, providerInfo, Q, runId, runTool,
+	startRun, statusSnapshot, tresorName, umstiegeText,
+	type Abschluss, type Eingabe, type Ergebnis, type FlugAngebote, type FlughafenZiele, type FlugWerkzeug,
+	type Itinerary, type Lauf, type Referenzkurs, type Strasse
 } from './quellen.ts';
 import {
 	addDays, airport, airportsNear, budget, budgetVerlauf, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, flightRestriction, hash, haversine,
@@ -373,6 +376,86 @@ async function roadFor(db: Db, env: Env, g: Group, s: School, e: Event, lauf: La
 		steps.push({ step, ok: !!data, message: result!.grund ?? result!.kurz, state: result!.status, provider: tool });
 	}
 	return steps;
+}
+
+function flugplanHinweis(daten: FlughafenZiele, ziel: string, stand: string) {
+	const route = daten.ziele.find(z => z.iata === ziel);
+	const datum = fmtDate(localDay(stand, EINST.zeitzone_ziel));
+	const quelle = ` · AeroDataBox, Stand ${datum.slice(0, 6)}${datum.slice(-2)}`;
+	if (!route) return `Flugplan: keine Flüge ${daten.flughafen} → ${ziel} in den letzten 7 Tagen${quelle}`;
+	const anzahl = route.fluegeProTag.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+	const airlines = route.airlines.length ? ` (${route.airlines.join(', ')})` : '';
+	const hinweis = `Flugplan: Ø ${anzahl} Flüge am Tag${airlines}`;
+	return hinweis.slice(0, 500 - quelle.length) + quelle;
+}
+
+async function flugAbfrage(db: Db, env: Env, o: Option, g: Group, provider: FlugWerkzeug, lauf: Lauf) {
+	const start = o.legs.find(leg => leg.kind === 'flug');
+	const codes = /^([A-Z]{3})\s*→\s*([A-Z]{3})$/.exec(start?.line.trim() ?? '');
+	const job = `Flug ${DIR_NAME[o.dir]}, ${fmtDate(o.requestedDate)}`;
+	const result = codes ? await runTool(env, provider, {
+		von: { lat: 0, lon: 0, iata: codes[1] }, nach: { lat: 0, lon: 0, iata: codes[2] }, datum: o.requestedDate,
+		personen: { jugendliche: g.students, erwachsene: g.adults }
+	}, { ...lauf, job }) : {
+		status: 'leer', daten: null, quelle: Q[provider].name, stand: env.now().toISOString(),
+		kurz: 'Flughäfen der Flugoption fehlen.', cache: false, veraltet: false, kosten: 0
+	} satisfies Ergebnis;
+	const price: Price = {
+		total: null, perPerson: null, currency: 'EUR', source: result.quelle, at: result.stand,
+		status: 'nicht_verfuegbar', tool: provider, note: (result.grund ?? result.kurz).slice(0, 500)
+	};
+	if (provider === 'aerodatabox') {
+		const daten = result.daten as FlughafenZiele | null;
+		if (codes && daten && (result.status === 'ok' || result.status === 'leer')) {
+			price.note = flugplanHinweis(daten, codes[2], result.stand);
+			o.source.note = price.note;
+			await db.save('option', o);
+		}
+		return { result, price, state: result.status };
+	}
+
+	const daten = result.daten as FlugAngebote | null;
+	if (daten?.testmodus) {
+		price.note = 'Duffel läuft im Testmodus – keine echten Preise.';
+		const behalten = o.prices.filter(p => p.tool !== provider);
+		if (behalten.length !== o.prices.length) {
+			o.prices = behalten;
+			await db.save('option', o);
+		}
+		return { result, price, state: 'leer' as const };
+	}
+	const angebot = result.status === 'ok' ? daten?.angebote[0] : null;
+	if (!angebot || !daten) return { result, price, state: result.status };
+
+	const n = persons(g);
+	const abgerufen = daten.abgefragtePersonen;
+	let perPerson: number | null = angebot.proPerson;
+	if (angebot.waehrung !== 'EUR') {
+		const nullpunkt = { lat: 0, lon: 0 };
+		const kurs = await runTool(env, 'ezb_kurs', {
+			von: nullpunkt, nach: nullpunkt, datum: today(env), waehrung: angebot.waehrung
+		}, { ...lauf, job: 'Referenzkurs' });
+		const data = kurs.status === 'ok' ? kurs.daten as Referenzkurs | null : null;
+		perPerson = data ? Math.round(angebot.proPerson / data.kurs * 100) / 100 : null;
+	}
+	if (o.links[0]) price.link = o.links[0].url;
+	if (perPerson === null) {
+		price.note = `Kein EZB-Referenzkurs für ${angebot.waehrung} gefunden.`;
+	} else {
+		price.perPerson = perPerson;
+		price.total = Math.round(perPerson * n * 100) / 100;
+		price.status = abgerufen === n ? 'abgefragt' : 'hochgerechnet';
+		const personText = abgerufen === 1 ? 'Person' : 'Personen';
+		const hochgerechnet = `Preis für ${abgerufen} ${personText} abgefragt und auf ${n} hochgerechnet; `
+			+ 'Verfügbarkeit für die ganze Gruppe nicht geprüft';
+		price.note = [price.status === 'hochgerechnet' ? hochgerechnet : '', angebot.airline,
+			angebot.fluege.join(', '), umstiegeText(angebot.umstiege)].filter(Boolean).join(' · ').slice(0, 500);
+	}
+	const invalid = priceError(price);
+	if (invalid) throw new Fail(invalid);
+	o.prices = [...o.prices.filter(p => p.tool !== provider), price];
+	await db.save('option', o);
+	return { result, price, state: perPerson === null ? 'leer' as const : result.status };
 }
 
 // ---------- Werkzeuge ----------
@@ -1244,12 +1327,17 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), o = await db.get<Option>('option', p.option, 'Option');
 			const src = S(p.source ?? p.provider ?? 'formel', 'source', 40);
 			if (!Object.hasOwn(Q, src)) throw new Fail('Werkzeug unbekannt.');
+			if (isFlugWerkzeug(src) && o.mode !== 'flug') throw new Fail(`${Q[src].name} liefert nur Flugpreise.`);
 			if (src !== 'formel' && src !== 'tarifregel' && src !== 'belege_historie' && !o.selected && o.violations?.length) {
 				throw new Fail(`Diese Verbindung ist nicht machbar (${o.violations.join('; ')}); dafür wird kein Preis abgefragt.`);
 			}
 			if (src === 'manuell') throw new Fail('Handpreise trägt set_manual_price ein.');
 			const run = await startRun(env, p.run);
 			const g = await db.get<Group>('group', o.group, 'Gruppe'), s = await db.get<School>('school', o.school, 'Schule'), e = await eventOf(db, { event: o.event });
+			if (isFlugWerkzeug(src)) {
+				const { result, price } = await flugAbfrage(db, env, o, g, src, { run, event: e.id, group: g.id });
+				return { run, option: o.id, price, prices: o.prices, effective: bestPrice(o), result };
+			}
 			if (src === 'tarifregel' || src === 'belege_historie') {
 				const lauf = { run, event: e.id, group: g.id };
 				const { result, price } = src === 'tarifregel' ? await refreshTariff(db, env, o, g, s, e, lauf)
@@ -1385,7 +1473,12 @@ export const TOOLS: Record<string, Tool> = {
 			if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw new Fail('fresh muss ein Schalter sein.');
 			const only = p.only;
 			const strassenLauf = only === 'pkw_modell' || only === 'reisebus_modell' || only === 'ors_strasse';
-			if (only !== undefined && !strassenLauf && only !== 'transitous' && only !== 'formel' && only !== 'tarifregel' && only !== 'belege_historie') throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
+			const flugLauf = isFlugWerkzeug(only);
+			if (flugLauf && p.group === undefined) throw new Fail('Preiswerkzeuge laufen nur für eine einzelne Schule.');
+			if (only !== undefined && !strassenLauf && !flugLauf
+				&& only !== 'transitous' && only !== 'formel' && only !== 'tarifregel' && only !== 'belege_historie') {
+				throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
+			}
 			const limit = p.budgetMs == null ? 40000 : N(p.budgetMs, 'budgetMs', 1000, 100000);
 			const groups = p.group === undefined ? await groupsOf(db, e) : [await db.get<Group>('group', p.group, 'Gruppe')];
 			if (groups.some((g) => g.event !== e.id)) throw new Fail('Gruppe gehört nicht zur Projektwoche.');
@@ -1400,6 +1493,14 @@ export const TOOLS: Record<string, Tool> = {
 				const s = await db.get<School>('school', g.school, 'Schule');
 				if (strassenLauf) {
 					steps.push(...await roadFor(db, env, g, s, e, lauf, only as string));
+				} else if (flugLauf) {
+					const options = (await db.all<Option>('option')).filter(o =>
+						o.group === g.id && o.mode === 'flug' && !o.stale && !o.violations?.length);
+					for (const o of options) {
+						const { result, price, state } = await flugAbfrage(db, env, o, g, only, lauf);
+						const message = price.note ?? result.grund ?? result.kurz;
+						steps.push({ step: `${o.dir}.flug`, provider: only, state, ok: state === 'ok', message });
+					}
 				} else if (only === 'tarifregel') {
 					for (const dir of DIRS) steps.push(await tariffsForDirection(db, env, g, s, e, dir, lauf));
 				} else if (only === 'belege_historie') {

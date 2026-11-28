@@ -34,6 +34,12 @@ test('Register führt alle Werkzeuge mit vollständig beschriebenen Regeln', () 
 		if (c.kategorie === 'fahrplan') assert.equal(c.cache_stunden, 168);
 		if (['strasse', 'flugplan'].includes(c.kategorie)) assert.equal(c.cache_stunden, 720);
 	}
+	for (const id of ['ors_strasse', 'duffel', 'serpapi_flights', 'aerodatabox']) {
+		assert.equal(q.Q[id].modul, true, id);
+		assert.equal(q.Q[id].lauf, true, id);
+	}
+	assert.equal(q.Q.duffel.an, false);
+	assert.equal(q.Q.serpapi_flights.rechtsstatus, 'grauzone');
 });
 
 test('Transitous liefert Verbindungen und protokolliert Cache-Treffer', async () => {
@@ -75,10 +81,16 @@ test('Projektwochenschalter überschreibt den Arbeitsbereich und lässt sich lö
 
 async function priced(fn) {
 	const cfg = q.Q.duffel, previous = { ...cfg };
-	Object.assign(cfg, { modul: true, lauf: true, basis: 'https://example.org', kosten_cent_je_aufruf: 500, monatsdeckel_cent: 1200, cache_stunden: 0 });
+	const modul = q.MODULE.duffel;
+	Object.assign(cfg, { an: true, modul: true, lauf: true, basis: 'https://example.org', kosten_cent_je_aufruf: 500, monatsdeckel_cent: 1200, cache_stunden: 0 });
 	q.MODULE.duffel = { beispiel: input, async run(ctx) { const key = await ctx.secret(); return { daten: await ctx.get(ctx.basis, { headers: { Authorization: key } }), leer: false, kurz: key }; } };
 	try { await fn(); }
-	finally { Object.assign(cfg, previous); delete cfg.basis; delete q.MODULE.duffel; }
+	finally {
+		Object.assign(cfg, previous);
+		if (previous.basis === undefined) delete cfg.basis;
+		if (modul) q.MODULE.duffel = modul;
+		else delete q.MODULE.duffel;
+	}
 }
 test('Schlüssel werden geprüft und nie in Ergebnissen oder Protokollen ausgegeben', async () => {
 	await priced(async () => {

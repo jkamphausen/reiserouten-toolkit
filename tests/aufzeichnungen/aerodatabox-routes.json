@@ -1,0 +1,47 @@
+{
+  "routes": [
+    {
+      "destination": {
+        "iata": "LIS",
+        "name": "Lissabon"
+      },
+      "averageDailyFlights": 3.26,
+      "operators": [
+        {
+          "name": "TAP Air Portugal"
+        },
+        {
+          "name": "Lufthansa"
+        },
+        {
+          "name": "Condor"
+        },
+        {
+          "name": "Eurowings"
+        },
+        {
+          "name": "Azores Airlines"
+        },
+        {
+          "name": "Airline 6"
+        }
+      ]
+    },
+    {
+      "destination": {
+        "iata": null,
+        "name": "Ohne IATA"
+      },
+      "averageDailyFlights": 1,
+      "operators": []
+    },
+    {
+      "destination": {
+        "iata": "AMS",
+        "name": "Amsterdam"
+      },
+      "averageDailyFlights": 0.8,
+      "operators": []
+    }
+  ]
+}
