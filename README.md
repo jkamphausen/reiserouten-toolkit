@@ -130,7 +130,7 @@ der Gruppe. `run_event` meldet den Fortschritt je Gruppe und lässt sich mit `af
 
 Das Register steht in `supabase/functions/_shared/reise/config/quellen.json`. Es enthält Kategorie,
 Rechtsstatus, Schalter und Limits. Transitous liefert Fahrpläne und Ortsvorschläge, `formel` berechnet
-Schätzpreise. `links` und `manuell` sind Helfer. Weitere Werkzeuge sind vorbereitet. Inoffizielle
+Schätzpreise. `tarifregel` berechnet Nahverkehrspauschalen aus der Preistabelle. `links` und `manuell` sind Helfer. Weitere Werkzeuge sind vorbereitet. Inoffizielle
 Werkzeuge sind ab Werk aus. Die KI-Recherche wird separat in der Shell aufgerufen.
 
 ## Werkzeuge einzeln aufrufen
@@ -174,7 +174,9 @@ Der Einzelaufruf gibt das Ergebnis als JSON aus, gefolgt von je einer JSON-Zeile
   großen Flughäfen stehen zuerst, bei Gleichstand zählt die Dauer. Die Abschätzung prüft keine Flugpläne
   (`config/preisregeln.json` → `flugdauer`) und so gekennzeichnet.
 - **Preisschätzung:** je Option immer vorhanden, nach `config/preisregeln.json` (Entfernung, Land, Verkehrsmittel).
-- **Welcher Preis gilt:** Handeingabe vor Anbieterpreis (abgefragt, hochgerechnet) vor KI-Recherche (`ki`) vor Schätzung.
+- **Welcher Preis gilt:** Handeingabe vor abgefragtem Preis, Hochrechnung, Belegen, Tarifregel, KI-Recherche und Formel-Schätzung.
+  `tarifregel` berechnet ohne Netz das günstigste anwendbare Pauschalticket aus
+  `config/tarife_nahverkehr.json`. Die Formel-Schätzung bleibt an jeder Option erhalten.
 - **Vergleich:** je Verkehrsmittel Hin- und Rückreise zusammen. Das Budget für Green Travel gilt für Bahn und Fernbus,
   das für Non-Green Travel für den Flug. Bei einer gewählten gemischten Reise gilt Green Travel, wenn mindestens
   eine der beiden Richtungen mit Bahn oder Fernbus zurückgelegt wird. Die Differenz zeigt Budget minus Preis der
@@ -205,6 +207,9 @@ Der Einzelaufruf gibt das Ergebnis als JSON aus, gefolgt von je einer JSON-Zeile
 
 ## Bekannte Grenzen
 
+- Die Tarifregel gilt für deutschen Nahverkehr und zählt alle Reisenden ab 15 Jahren zum vollen Preis.
+  Feiertage und Halte ohne deutsche Länderkennung werden nicht berücksichtigt. Das Deutschland-Ticket fehlt
+  als persönliches Monatsabo bewusst. Ungeprüfte Preisstände zum Fahrplanwechsel stehen am Tarifpreis.
 - Ausländische Fahrpläne reichen oft nur wenige Wochen voraus: Für solche Strecken wird mit einem Vergleichsdatum gerechnet.
 - Die offenen Bahn-Feeds für Rumänien und Bulgarien enden am 12.12.2026. Für spätere Fahrten dorthin wird
   mit Vergleichsdatum gerechnet (Stand der Angabe: Recherche vom 27.11.2026).

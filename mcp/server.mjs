@@ -25,7 +25,7 @@ const FRESH = { type: 'boolean', description: 'Zwischenspeicher beim Lesen über
 const GROUP = str('ID der Gruppe (aus list_groups oder compare_event)');
 const OPTION = str('ID der Reiseoption (aus search_connections oder compare_event → parts[].option)');
 const OFFLINE = { type: 'boolean', description: 'true = nichts im Netz anfragen, nur den Zwischenspeicher verwenden' };
-const PRICE_RULE = 'Jeder Preis in der Antwort trägt source (Quelle), at (Abfragezeit) und status (schaetzung, abgefragt, hochgerechnet, ki, manuell, nicht_veroeffentlicht, nicht_verfuegbar).';
+const PRICE_RULE = 'Jeder Preis in der Antwort trägt source (Quelle), at (Abfragezeit) und status. Rangfolge: manuell, abgefragt, hochgerechnet, beleg (aus Belegen), tarif (Tarifregel), ki, schaetzung. Preise ohne Betrag bleiben nicht_veroeffentlicht oder nicht_verfuegbar.';
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
 const TOOLS = [
@@ -70,7 +70,7 @@ const TOOLS = [
 	},
 	{
 		name: 'fetch_prices', writes: true,
-		description: 'Ruft den Preis einer Option bei einem Werkzeug ab. Standard ist formel (eigene Berechnung). Die Antwort nennt auch, warum ein Werkzeug übersprungen wurde. ' + PRICE_RULE,
+		description: 'Ruft den Preis einer Option bei einem Werkzeug ab. Standard ist formel (eigene Berechnung). tarifregel prüft Pauschaltickets für die Bahnverbindung. Die Antwort nennt auch, warum ein Werkzeug übersprungen wurde. ' + PRICE_RULE,
 		inputSchema: obj({ option: OPTION, source: str('Werkzeugkennung, Standard formel'), run: RUN }, ['option'])
 	},
 	{
@@ -90,7 +90,8 @@ const TOOLS = [
 		inputSchema: obj({ provider: str('Werkzeugkennung'), input: { type: 'object', properties: {
 			von: { type: 'object' }, nach: { type: 'object' }, datum: str('JJJJ-MM-TT'), zeit: str('HH:MM'),
 			richtung: { enum: ['hin', 'rueck'] }, verkehrsmittel: { enum: ['bahn', 'fernbus', 'flug'] },
-			personen: { type: 'object' }, zeitzone: str('IANA-Zeitzone am Ziel')
+			personen: { type: 'object' }, zeitzone: str('IANA-Zeitzone am Ziel'),
+			verbindung: { type: 'object', description: 'Für tarifregel: ab, an (ISO-Zeit) und abschnitte mit produkt, vonHalt, nachHalt und zeitzone' }
 		}, required: ['von', 'nach', 'datum'], additionalProperties: false }, event: EVENT, fresh: FRESH, run: RUN }, ['provider']) },
 	{ name: 'run_log', writes: false, description: 'Liest Ereignisse des Laufs, optional erst nach der angegebenen ID.',
 		inputSchema: obj({ run: RUN, after: { type: 'integer', minimum: 0 } }, ['run']) },
@@ -100,9 +101,9 @@ const TOOLS = [
 		inputSchema: obj({ event: EVENT, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['event']) },
 	{
 		name: 'run_event', writes: true,
-		description: 'Berechnet Budget, Verbindungen und Schätzpreise für die Projektwoche. Fortsetzungen verwenden dieselbe UUID und after. ' + PRICE_RULE,
+		description: 'Berechnet Budget, Verbindungen, Schätzpreise und anwendbare Nahverkehrstarife für die Projektwoche. Fortsetzungen verwenden dieselbe UUID und after. ' + PRICE_RULE,
 		inputSchema: obj({ event: EVENT, group: GROUP, run: RUN, after: str('Fortsetzen hinter dieser Gruppe'),
-			only: { enum: ['transitous', 'formel'] }, fresh: FRESH, offline: OFFLINE }, ['event'])
+			only: { enum: ['transitous', 'formel', 'tarifregel'] }, fresh: FRESH, offline: OFFLINE }, ['event'])
 	}
 ];
 

@@ -4,15 +4,15 @@
  */
 import VORLAGEN from './config/vorlagen.json' with { type: 'json' };
 import { bestPrice, type Event, type Group, type Option, type Price, type School } from './modell.ts';
-import { comparisonDate, DIRS, EINST, expensiveTravelHint, flightRestriction, greenTravelHint, isGreen, MODES, type Dir, type Mode, type Status } from './rechnen.ts';
+import { comparisonDate, DIRS, EINST, expensiveTravelHint, flightRestriction, greenTravelHint, isGreen, MODES, PRICE_PRIORITY, type Dir, type Mode, type Status } from './rechnen.ts';
 import type { Cell as XCell } from './tabelle.ts';
 
 export const MODE_NAME: Record<Mode, string> = { bahn: 'Bahn', fernbus: 'Fernbus', flug: 'Flug' };
 export const STATUS_NAME: Record<Status, string> = {
-	schaetzung: 'Schätzung', abgefragt: 'abgefragt', hochgerechnet: 'hochgerechnet', ki: 'KI-Recherche', manuell: 'von Hand',
+	schaetzung: 'Schätzung', abgefragt: 'abgefragt', hochgerechnet: 'hochgerechnet', beleg: 'aus Belegen', tarif: 'Tarifregel', ki: 'KI-Recherche', manuell: 'von Hand',
 	nicht_veroeffentlicht: 'noch nicht veröffentlicht', nicht_verfuegbar: 'nicht verfügbar'
 };
-const WORST: Status[] = ['manuell', 'abgefragt', 'hochgerechnet', 'ki', 'schaetzung'];
+const WORST: readonly Status[] = PRICE_PRIORITY;
 
 export interface Part {
 	dir: Dir; option: string; minutes: number; transfers: number; price: Price | null; substitute: boolean; estimated: boolean;

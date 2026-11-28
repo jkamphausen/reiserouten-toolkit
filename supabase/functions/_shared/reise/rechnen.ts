@@ -13,7 +13,8 @@ export const EINST = QUELLEN.einstellungen;
 /** Pauschalen je Programmjahr. Neues Jahr = neue Datei config/erasmus_<jahr>.json und eine Zeile hier. */
 export const ERASMUS: Record<string, typeof ERASMUS_2027> = { '2027': ERASMUS_2027 };
 
-export const STATUS = ['schaetzung', 'abgefragt', 'hochgerechnet', 'ki', 'manuell', 'nicht_veroeffentlicht', 'nicht_verfuegbar'] as const;
+export const PRICE_PRIORITY = ['manuell', 'abgefragt', 'hochgerechnet', 'beleg', 'tarif', 'ki', 'schaetzung'] as const;
+export const STATUS = [...PRICE_PRIORITY, 'nicht_veroeffentlicht', 'nicht_verfuegbar'] as const;
 export type Status = (typeof STATUS)[number];
 export type Mode = 'bahn' | 'fernbus' | 'flug';
 export const MODES: Mode[] = ['bahn', 'fernbus', 'flug'];

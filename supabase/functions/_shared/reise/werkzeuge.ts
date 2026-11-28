@@ -16,6 +16,8 @@ import {
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
 import { compare, exportTable, fmtDate, MODE_NAME, proposal } from './vergleich.ts';
 
+import type { TarifPreis } from './tarif.ts';
+
 type P = Record<string, unknown>;
 type Role = 'viewer' | 'editor' | 'owner';
 
@@ -332,6 +334,61 @@ export interface Tool { min: Role; writes: boolean; run: (env: Env, p: P) => Pro
 const eventOf = (db: Db, p: P) => db.get<Event>('event', p.event, 'Projektwoche');
 const groupsOf = async (db: Db, e: Event) => (await db.all<Group>('group')).filter((g) => g.event === e.id).sort((a, b) => a.id.localeCompare(b.id));
 
+async function refreshTariff(db: Db, env: Env, o: Option, g: Group, school: School, event: Event, lauf: Lauf) {
+	let result: Ergebnis;
+	if (school.lat == null || school.lon == null) {
+		result = { status: 'uebersprungen', daten: null, quelle: Q.tarifregel.name, stand: env.now().toISOString(),
+			kosten: 0, kurz: 'Ort nicht zugeordnet', cache: false, veraltet: false };
+	} else {
+		const input = toolInput(school, event, g, o.dir, o.mode, o.requestedDate);
+		const ab = Date.parse(o.dep ?? ''), an = Date.parse(o.arr ?? '');
+		const stop = (value?: string) => typeof value === 'string' ? value.slice(0, 300) : undefined;
+		if (o.mode === 'bahn' && !o.estimated && Number.isFinite(ab) && an >= ab && o.legs.length <= 40) {
+			input.verbindung = {
+				ab: new Date(ab).toISOString(), an: new Date(an).toISOString(),
+				abschnitte: o.legs.map((leg) => ({
+					produkt: leg.product, vonHalt: stop(leg.fromStop), nachHalt: stop(leg.toStop), zeitzone: stop(leg.fromTz)
+				}))
+			};
+		}
+		result = await runTool(env, 'tarifregel', input, { ...lauf, job: `Tarifregel ${DIR_NAME[o.dir]}, ${fmtDate(o.requestedDate)}` });
+	}
+	const data = result.daten as TarifPreis | null;
+	const price: Price | null = result.status === 'ok' && data ? {
+		status: 'tarif', tool: 'tarifregel', source: `Tarifregel: ${data.name}`, total: data.gesamt, perPerson: data.proPerson,
+		at: result.stand, currency: 'EUR', link: data.quelle,
+		note: `${data.tickets} Ticket(s) für ${persons(g)} Personen · ${data.hinweise.join(' · ')}`.slice(0, 500)
+	} : null;
+	o.prices = o.prices.filter((p) => p.status !== 'tarif');
+	if (price) o.prices.push(price);
+	await db.save('option', o);
+	return { result, price, ticketName: data?.name };
+}
+
+async function tariffsForDirection(db: Db, env: Env, g: Group, school: School, event: Event, dir: Dir, lauf: Lauf) {
+	const options = (await db.all<Option>('option')).filter((o) => o.group === g.id && o.dir === dir && o.mode === 'bahn' && !o.estimated)
+		.sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id));
+	const names = new Set<string>();
+	const reasons = new Set<string>();
+	let priced = 0, skipped = 0, failed = false;
+	for (const o of options) {
+		const { result, price, ticketName } = await refreshTariff(db, env, o, g, school, event, lauf);
+		if (price) {
+			priced++;
+			if (ticketName) names.add(ticketName);
+		}
+		else reasons.add(result.grund ?? result.kurz);
+		if (result.status === 'fehler') failed = true;
+		if (result.status === 'uebersprungen') skipped++;
+	}
+	const state: Abschluss = priced ? 'ok' : failed ? 'fehler' : options.length && skipped === options.length ? 'uebersprungen' : 'leer';
+	const label = `Tarifregel ${DIR_NAME[dir]}:`;
+	const message = priced ? `${label} ${priced} von ${options.length} Verbindungen (${[...names].join(', ')})`
+		: `${label} nicht anwendbar (${[...reasons].join('; ') || 'keine Bahnverbindung'})`;
+	return { step: `tarif.${dir}`, provider: 'tarifregel', state, ok: state !== 'fehler' && state !== 'uebersprungen', message };
+}
+
+
 export const TOOLS: Record<string, Tool> = {
 	list_events: {
 		min: 'viewer', writes: false,
@@ -474,7 +531,12 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), g = await db.get<Group>('group', p.group, 'Gruppe');
 			const dirs = p.dir == null ? DIRS : [oneOf(p.dir, 'dir', DIRS)], modes = p.mode == null ? MODES : [oneOf(p.mode, 'mode', MODES)];
 			const run = await startRun(env, p.run), results = [];
-			for (const d of dirs) for (const m of modes) results.push(await search(db, env, g, d, m, { run, event: g.event, group: g.id }));
+			const lauf = { run, event: g.event, group: g.id };
+			const school = await db.get<School>('school', g.school, 'Schule'), event = await eventOf(db, { event: g.event });
+			for (const d of dirs) for (const m of modes) {
+				results.push(await search(db, env, g, d, m, lauf));
+				if (m === 'bahn') await tariffsForDirection(db, env, g, school, event, d, lauf);
+			}
 			return { run, group: g.id, results, options: (await db.all<Option>('option')).filter((o) => o.group === g.id && dirs.includes(o.dir) && modes.includes(o.mode)).sort((a, b) => a.dir.localeCompare(b.dir) || a.mode.localeCompare(b.mode) || a.rank - b.rank) };
 		}
 	},
@@ -485,12 +547,18 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), o = await db.get<Option>('option', p.option, 'Option');
 			const src = p.source == null ? 'formel' : S(p.source, 'source', 40);
 			if (!Object.hasOwn(Q, src)) throw new Fail('Werkzeug unbekannt.');
-			if (src !== 'formel' && !o.selected && o.violations?.length) {
+			if (src !== 'formel' && src !== 'tarifregel' && !o.selected && o.violations?.length) {
 				throw new Fail(`Diese Verbindung ist nicht machbar (${o.violations.join('; ')}); dafür wird kein Preis abgefragt.`);
 			}
 			if (src === 'manuell') throw new Fail('Handpreise trägt set_manual_price ein.');
 			const run = await startRun(env, p.run);
 			const g = await db.get<Group>('group', o.group, 'Gruppe'), s = await db.get<School>('school', o.school, 'Schule'), e = await eventOf(db, { event: o.event });
+			if (src === 'tarifregel') {
+				const { result, price } = await refreshTariff(db, env, o, g, s, e, { run, event: e.id, group: g.id });
+				const unavailable: Price = { total: null, perPerson: null, currency: 'EUR', source: result.quelle, at: result.stand,
+					status: 'nicht_verfuegbar', tool: src, note: (result.grund ?? result.kurz).slice(0, 500) };
+				return { run, option: o.id, price: price ?? unavailable, prices: o.prices, effective: bestPrice(o), result };
+			}
 			const input = toolInput(s, e, g, o.dir, o.mode, o.requestedDate);
 			if (src === 'formel') {
 				input.von = { lat: s.lat!, lon: s.lon!, land: s.country };
@@ -605,7 +673,7 @@ export const TOOLS: Record<string, Tool> = {
 			const run = p.after != null && p.run !== undefined ? runId(p.run) : await startRun(env, p.run);
 			if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw new Fail('fresh muss ein Schalter sein.');
 			const only = p.only;
-			if (only !== undefined && only !== 'transitous' && only !== 'formel') throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
+			if (only !== undefined && only !== 'transitous' && only !== 'formel' && only !== 'tarifregel') throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
 			const limit = p.budgetMs == null ? 40000 : N(p.budgetMs, 'budgetMs', 1000, 100000);
 			const groups = p.group === undefined ? await groupsOf(db, e) : [await db.get<Group>('group', p.group, 'Gruppe')];
 			if (groups.some((g) => g.event !== e.id)) throw new Fail('Gruppe gehört nicht zur Projektwoche.');
@@ -618,7 +686,9 @@ export const TOOLS: Record<string, Tool> = {
 				const g = groups[i], lauf = { run, event: e.id, group: g.id, fresh: p.fresh === true };
 				const steps: { step: string; ok: boolean; message: string; provider: string; state: Abschluss }[] = [];
 				const s = await db.get<School>('school', g.school, 'Schule');
-				if (only === 'formel') {
+				if (only === 'tarifregel') {
+					for (const dir of DIRS) steps.push(await tariffsForDirection(db, env, g, s, e, dir, lauf));
+				} else if (only === 'formel') {
 					const options = (await db.all<Option>('option')).filter(o => o.group === g.id);
 					for (const o of options) {
 						if (s.lat == null || s.lon == null) {
@@ -645,6 +715,7 @@ export const TOOLS: Record<string, Tool> = {
 					for (const d of DIRS) for (const m of only ? ['bahn', 'fernbus'] as const : MODES) {
 						const r = await search(db, env, g, d, m, lauf);
 						steps.push({ step: `${d}.${m}`, ok: r.ok, message: r.message, state: r.state, provider: r.provider });
+						if (m === 'bahn') steps.push(await tariffsForDirection(db, env, g, s, e, d, lauf));
 					}
 				}
 				progress.push({ group: g.id, school: schools.find((s) => s.id === g.school)?.name ?? g.school,

@@ -4,7 +4,7 @@
  *
  * Keine personenbezogenen Daten: Es gibt kein Feld für Namen von Personen.
  */
-import { DIRS, isDate, isTime, MODES, STATUS, type Budget, type Dir, type Mode, type Status, QUELLEN } from './rechnen.ts';
+import { DIRS, isDate, isTime, MODES, PRICE_PRIORITY, STATUS, type Budget, type Dir, type Mode, type Status, QUELLEN } from './rechnen.ts';
 
 export type Kind = 'event' | 'school' | 'group' | 'option';
 export const KINDS: Kind[] = ['event', 'school', 'group', 'option'];
@@ -25,7 +25,7 @@ export interface Group {
 }
 /** Kein Preis ohne Quelle, Abfragezeit und Status. */
 export interface Price { total: number | null; perPerson: number | null; currency: 'EUR'; source: string; at: string; status: Status; tool?: string; link?: string; note?: string }
-export interface Leg { kind: 'bahn' | 'fernbus' | 'nahverkehr' | 'flug' | 'zubringer'; line: string; agency: string; from: string; to: string; dep: string | null; arr: string | null; fromTz?: string; toTz?: string; fromStop?: string; toStop?: string; minutes?: number }
+export interface Leg { kind: 'bahn' | 'fernbus' | 'nahverkehr' | 'flug' | 'zubringer'; line: string; agency: string; from: string; to: string; dep: string | null; arr: string | null; fromTz?: string; toTz?: string; fromStop?: string; toStop?: string; product?: string; minutes?: number }
 export interface Option {
 	id: string; group: string; event: string; school: string; dir: Dir; mode: Mode;
 	dep: string | null; arr: string | null; minutes: number; transfers: number; legs: Leg[]; agencies: string[];
@@ -99,6 +99,7 @@ export function validate(kind: Kind, d: unknown): string | null {
 		if (p.violations !== undefined && (!Array.isArray(p.violations) || p.violations.length > 5 || !p.violations.every((v) => str(v, 200)))) return 'Verstöße ungültig';
 		if (p.dayNote !== undefined && p.dayNote !== null && !str(p.dayNote, 200)) return 'Tageshinweis ungültig';
 		if (!int(p.minutes, 0, 20000) || !int(p.transfers, 0, 30) || !Array.isArray(p.legs) || p.legs.length > 40) return 'Dauer, Umstiege oder Teilstrecken ungültig';
+		if (p.legs.some((leg) => leg?.product !== undefined && !str(leg.product, 30))) return 'Verkehrsmittel ungültig';
 		if (!isDate(p.requestedDate) || !isDate(p.date) || typeof p.substitute !== 'boolean' || typeof p.selected !== 'boolean') return 'Reisetag oder Kennzeichen ungültig';
 		if (!p.source || !str(p.source.name, 200, 1) || !iso(p.source.at)) return 'Option ohne Quelle und Abfragezeit';
 		if (!Array.isArray(p.prices) || p.prices.length > 20) return 'Preise müssen eine Liste sein';
@@ -111,7 +112,7 @@ export function validate(kind: Kind, d: unknown): string | null {
 }
 
 /** Rangfolge, welcher Preis einer Option gilt: Handeingabe vor Anbieter vor KI-Recherche vor Schätzung. */
-const PRIO: Status[] = ['manuell', 'abgefragt', 'hochgerechnet', 'ki', 'schaetzung'];
+const PRIO = PRICE_PRIORITY;
 export function bestPrice(o: Option): Price | null {
 	for (const s of PRIO) { const p = o.prices.find((x) => x.status === s && x.total !== null); if (p) return p; }
 	return null;

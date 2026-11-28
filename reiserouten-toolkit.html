@@ -415,9 +415,9 @@ function setTheme(t){ document.documentElement.dataset.theme = t; try { localSto
 
 const TZ = "Europe/Berlin";
 const MODES = ["bahn", "fernbus", "flug"], MODE = { bahn:"Bahn", fernbus:"Fernbus", flug:"Flug" }, DIR = { hin:"Hinreise", rueck:"Rückreise" };
-const STATUS = { schaetzung:"Schätzung", abgefragt:"abgefragt", hochgerechnet:"hochgerechnet", ki:"KI-Recherche", manuell:"von Hand", nicht_veroeffentlicht:"noch nicht veröffentlicht", nicht_verfuegbar:"nicht verfügbar" };
-const SHORT_STATUS = { schaetzung:"S", abgefragt:"A", hochgerechnet:"H", ki:"K", manuell:"M" };
-const PRIO = ["manuell", "abgefragt", "hochgerechnet", "ki", "schaetzung"];
+const STATUS = { schaetzung:"Schätzung", abgefragt:"abgefragt", hochgerechnet:"hochgerechnet", beleg:"aus Belegen", tarif:"Tarifregel", ki:"KI-Recherche", manuell:"von Hand", nicht_veroeffentlicht:"noch nicht veröffentlicht", nicht_verfuegbar:"nicht verfügbar" };
+const SHORT_STATUS = { schaetzung:"S", abgefragt:"A", hochgerechnet:"H", beleg:"B", tarif:"T", ki:"K", manuell:"M" };
+const PRIO = ["manuell", "abgefragt", "hochgerechnet", "beleg", "tarif", "ki", "schaetzung"];
 const eur = n => n == null ? "–" : n.toLocaleString("de-DE", { maximumFractionDigits: 2 }) + " €";
 const dur = m => m == null ? "–" : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}`;
 const dmy = d => d ? `${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}` : "";
@@ -476,6 +476,8 @@ function priceLabel(price, tools){
   let kind = "Status unbekannt";
   if (["schaetzung", "ki"].includes(price.status)) kind = "Schätzung";
   else if (price.status === "manuell") kind = "von Hand";
+  else if (price.status === "tarif") kind = "Tarif laut Preisliste";
+  else if (price.status === "beleg") kind = "aus Belegen";
   else if (["abgefragt", "hochgerechnet"].includes(price.status)){
     if (["inoffiziell", "grauzone"].includes(entry?.legal)) kind = "inoffiziell";
     if (["offiziell", "partnervertrag", "intern"].includes(entry?.legal)) kind = "offiziell";
@@ -778,7 +780,7 @@ function viewWoche(){
       <td><span class="light ${esc(r.light)}" title="${esc(r.lightText)}"><i></i>${esc(lightLabel)}</span></td></tr>`;
     }).join("")}
     </tbody></table>
-    <p class="src compare-legend">S Schätzung · A Abgefragt · H Hochgerechnet · K KI-Recherche · M Von Hand · GT Green Travel · NGT Non-Green Travel · Δ Differenz. Quelle und Stand beim Überfahren und in der Schulansicht.</p></div>`;
+    <p class="src compare-legend">S Schätzung · A Abgefragt · H Hochgerechnet · B aus Belegen · T Tarifregel · K KI-Recherche · M Von Hand · GT Green Travel · NGT Non-Green Travel · Δ Differenz. Quelle und Stand beim Überfahren und in der Schulansicht.</p></div>`;
   }
   return `<section class="panel"><h1>${esc(e.name)}</h1></section><section class="panel compare-panel">${table}</section>`;
 }
@@ -1672,7 +1674,7 @@ async function onClick(ev_){
   if (a === "fetch"){
     const s = ui.status || (ui.status = await run("provider_status"));
     return dialog(`<div class="stack"><h2>Preis bei einem Werkzeug abrufen</h2><label class="field"><span class="lbl">Werkzeug</span><select id="fSrc">${s.providers.filter(p => p.id !== "manuell").map(p => `<option value="${esc(p.id)}">${esc(p.name)} (${esc(toolCategory(p.category))}${p.off ? ", aus" : ""})</option>`).join("")}</select></label>
-      <p class="src">Die eigene Berechnung liefert einen Schätzpreis. Andere Werkzeuge melden, ob ein Preis verfügbar ist.</p>
+      <p class="src">Die Tarifregel prüft Pauschaltickets für den Nahverkehr. Die Formel liefert einen Schätzpreis.</p>
       <div class="row"><button class="btn primary" data-act="fetchGo" data-id="${esc(id)}">Abrufen</button><button class="btn" data-act="dlgClose">Abbrechen</button></div></div>`);
   }
   if (a === "fetchGo"){ const source = qs("#fSrc").value; closeDialog(); return busy(async () => { const r = await run("fetch_prices", { option: id, source }); await refresh(); render(); toast(r.price.total == null ? (r.price.note || STATUS[r.price.status]) : "Preis aktualisiert.", 7000); }); }

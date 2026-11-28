@@ -6,6 +6,8 @@
 import { Fail, type Env, type Leg, type Option, type LogState } from './modell.ts';
 import { DIRS, EINST, estimate, hash, haversine, isDate, isTime, MODES, QUELLEN, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
 
+import { tarif, type Verbindung, type TarifAbschnitt } from './tarif.ts';
+
 export interface QCfg {
 	name: string; kategorie: string; rechtsstatus: string; liefert: string; reihenfolge: number;
 	an: boolean; modul: boolean; lauf: boolean; nur_auf_klick: boolean; schluessel: string | null;
@@ -19,7 +21,7 @@ export interface Eingabe {
 	von: { lat: number; lon: number; name?: string; land?: string };
 	nach: { lat: number; lon: number; name?: string; land?: string };
 	datum: string; zeit?: string; richtung?: Dir; verkehrsmittel?: Mode;
-	personen?: { jugendliche: number; erwachsene: number }; zeitzone?: string;
+	personen?: { jugendliche: number; erwachsene: number }; zeitzone?: string; verbindung?: Verbindung;
 }
 export type Abschluss = 'ok' | 'leer' | 'fehler' | 'uebersprungen';
 export interface Ergebnis<T = unknown> {
@@ -43,6 +45,16 @@ const place = (value: unknown) => record(value) && coord(value.lat, -90, 90) && 
 	&& (value.name === undefined || (typeof value.name === 'string' && value.name.length <= 120))
 	&& (value.land === undefined || (typeof value.land === 'string' && /^[A-Z]{2}$/.test(value.land)));
 
+const legFields = ['produkt', 'vonHalt', 'nachHalt', 'zeitzone'] as const;
+const isoTime = (value: unknown): value is string => typeof value === 'string' && value.length <= 40
+	&& /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) && Number.isFinite(Date.parse(value));
+
+function validConnection(value: unknown): boolean {
+	if (!record(value) || !isoTime(value.ab) || !isoTime(value.an) || Date.parse(value.an) < Date.parse(value.ab)) return false;
+	return Array.isArray(value.abschnitte) && value.abschnitte.length <= 40 && value.abschnitte.every((leg) =>
+		record(leg) && legFields.every((key) => leg[key] === undefined || (typeof leg[key] === 'string' && leg[key].length <= 300)));
+}
+
 export function eingabeError(value: unknown): string | null {
 	if (!record(value) || !place(value.von) || !place(value.nach)) return 'Start und Ziel brauchen gültige Koordinaten.';
 	if (!isDate(value.datum) || new Date(value.datum + 'T00:00:00Z').toISOString().slice(0, 10) !== value.datum) return 'Ungültiges Datum.';
@@ -52,6 +64,7 @@ export function eingabeError(value: unknown): string | null {
 	if (value.personen !== undefined && (!record(value.personen) || !count(value.personen.jugendliche, 60) || !count(value.personen.erwachsene, 20))) {
 		return 'Ungültige Personenzahlen.';
 	}
+	if (value.verbindung !== undefined && !validConnection(value.verbindung)) return 'Ungültige Verbindung: Zeiten oder Abschnitte prüfen.';
 	if (value.zeitzone !== undefined) {
 		if (typeof value.zeitzone !== 'string' || !value.zeitzone || value.zeitzone.length > 60) return 'Ungültige Zeitzone.';
 		try { new Intl.DateTimeFormat('de', { timeZone: value.zeitzone }); } catch { return 'Ungültige Zeitzone.'; }
@@ -83,7 +96,25 @@ const formel: Modul = {
 		return { daten: { proPerson: price.perPerson, gesamt: price.total, km, verkehrsmittel }, leer: false, kurz: 'Kilometerschätzung' };
 	}
 };
-export const MODULE: Record<string, Modul> = { transitous, formel };
+const tarifregel: Modul = {
+	beispiel: {
+		von: { lat: 50.94, lon: 6.96 }, nach: { lat: 51.22, lon: 6.79 }, datum: '2027-03-11',
+		personen: { jugendliche: 6, erwachsene: 1 },
+		verbindung: {
+			ab: '2027-03-11T10:00:00+01:00', an: '2027-03-11T10:50:00+01:00',
+			abschnitte: [{ produkt: 'REGIONAL_RAIL', vonHalt: 'de:05315:1', nachHalt: 'de:05111:1', zeitzone: 'Europe/Berlin' }]
+		}
+	},
+	async run(_ctx, input) {
+		if (!input.verbindung) return { daten: null, leer: true, kurz: 'Tarifregel braucht eine Verbindung' };
+		const personen = input.personen ? input.personen.jugendliche + input.personen.erwachsene : 1;
+		const result = tarif({ ...input.verbindung, reisetag: input.datum, personen });
+		if (!result.ok) return { daten: null, leer: true, kurz: result.grund };
+		return { daten: result, leer: false,
+			kurz: `${result.name}, ${result.tickets} ${result.tickets === 1 ? 'Ticket' : 'Tickets'}, ${result.gesamt.toLocaleString('de-DE')} €` };
+	}
+};
+export const MODULE: Record<string, Modul> = { transitous, formel, tarifregel };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function runId(value: unknown): string {
@@ -172,7 +203,14 @@ function normalized(input: Eingabe, id: string): Eingabe {
 	return {
 		von: { ...pos(input.von), ...(land ? { land } : {}) }, nach: pos(input.nach), datum: input.datum, verkehrsmittel: mode,
 		personen: party ? { erwachsene: party.erwachsene, jugendliche: party.jugendliche } : { erwachsene: 1, jugendliche: 0 },
-		...(id !== 'formel' ? { richtung: input.richtung, zeit: input.zeit, zeitzone: input.zeitzone } : {})
+		...(id !== 'formel' ? { richtung: input.richtung, zeit: input.zeit, zeitzone: input.zeitzone } : {}),
+		...(id === 'tarifregel' && input.verbindung ? {
+			verbindung: {
+				ab: input.verbindung.ab, an: input.verbindung.an,
+				abschnitte: input.verbindung.abschnitte.map((leg) => Object.fromEntries(legFields
+					.filter((field) => leg[field] !== undefined).map((field) => [field, leg[field]])) as TarifAbschnitt)
+			}
+		} : {})
 	};
 }
 
@@ -273,9 +311,19 @@ async function execute(
 			if (!invoke) throw new ToolStop(`${c.name}: kein Einzelaufruf vorgesehen.`, 'uebersprungen');
 			const basis = network ? (c.basis_env && env.base(c.basis_env)) || c.basis || '' : '';
 			if (network && !/^https:\/\//i.test(basis)) throw new ToolStop(`${c.name}: Basis-URL muss HTTPS verwenden.`, 'uebersprungen');
-			const cacheKey = hash(id + '|' + basis + '|' + JSON.stringify(canonical(input)));
-			if (c.cache_stunden && !lauf.fresh) hit = await env.store.cacheGet(id, cacheKey);
-			if (hit && +env.now() - Date.parse(hit.at) < c.cache_stunden * 3600000) result = await cached();
+			const cacheKey = (value: unknown) => hash(id + '|' + basis + '|' + JSON.stringify(canonical(value)));
+			// Ältere Fahrplandaten enthalten den rohen Verkehrsmittel-Typ noch nicht.
+			const versioned = id === 'transitous' && record(input) && Object.hasOwn(input, 'datum');
+			const key = cacheKey(versioned ? { ...input, fahrplanVersion: 2 } : input);
+			let legacy = false;
+			if (c.cache_stunden && !lauf.fresh) {
+				hit = await env.store.cacheGet(id, key);
+				if (!hit && versioned) {
+					hit = await env.store.cacheGet(id, cacheKey(input));
+					legacy = !!hit;
+				}
+			}
+			if (hit && !legacy && +env.now() - Date.parse(hit.at) < c.cache_stunden * 3600000) result = await cached();
 			else if (network && env.offline) {
 				if (!hit) throw new ToolStop('Lauf ohne Netz.', 'uebersprungen');
 				result = await cached('Lauf ohne Netz.');
@@ -300,7 +348,7 @@ async function execute(
 				const raw = await invoke({ get: (url, options) => get(env, id, basis, url, options), secret: async () => keyValue, basis, now: env.now });
 				const data = { daten: redact(raw.daten, keyValue), leer: raw.leer, kurz: String(redact(raw.kurz, keyValue)).slice(0, 300) };
 				if (typeof raw.kosten === 'number' && Number.isFinite(raw.kosten) && raw.kosten >= 0) cost = raw.kosten;
-				if (c.cache_stunden) await env.store.cachePut(id, cacheKey, '', data);
+				if (c.cache_stunden) await env.store.cachePut(id, key, '', data);
 				result = { ...result, status: data.leer ? 'leer' : 'ok', daten: data.daten, kurz: data.kurz, stand: utc(env), kosten: cost };
 			}
 		} catch (error) {
@@ -368,7 +416,8 @@ export function reducePlan(raw: unknown): Itinerary[] {
 		legs: (it.legs as any[]).filter((l) => l.mode !== 'WALK').map((l): Leg => ({
 			kind: LEG_KIND[l.mode] ?? 'nahverkehr', line: String(l.displayName || l.routeShortName || l.mode).slice(0, 60), agency: String(l.agencyName ?? '').slice(0, 80),
 			from: String(l.from?.name ?? '').slice(0, 120), to: String(l.to?.name ?? '').slice(0, 120), dep: l.startTime, arr: l.endTime,
-			fromTz: l.from?.tz, toTz: l.to?.tz, fromStop: l.from?.stopId, toStop: l.to?.stopId
+			fromTz: l.from?.tz, toTz: l.to?.tz, fromStop: l.from?.stopId, toStop: l.to?.stopId,
+			product: typeof l.mode === 'string' ? l.mode.slice(0, 30) : undefined
 		}))
 	}));
 }

@@ -86,7 +86,7 @@ test('Kein Preis ohne Quelle, Abfragezeit und Status', () => {
 	assert.ok(priceError({ ...ok, status: 'geraten' }));
 	assert.ok(priceError({ ...ok, status: 'nicht_verfuegbar' }), 'Status ohne Betrag darf keinen tragen');
 	assert.equal(priceError({ ...ok, total: null, perPerson: null, status: 'nicht_veroeffentlicht' }), null);
-	assert.equal(STATUS.length, 7);
+	assert.equal(STATUS.length, 9);
 	assert.match(validate('option', { id: 'op-1', group: 'g', dir: 'hin', mode: 'bahn', minutes: 1, transfers: 0, legs: [], requestedDate: '2027-09-19', date: '2027-09-19', substitute: false, selected: false, source: { name: 'T', at: ok.at }, prices: [ok], links: [], hints: [] }), /Preisschätzung/);
 });
 

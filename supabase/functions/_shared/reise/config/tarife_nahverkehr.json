@@ -1,0 +1,315 @@
+{
+  "version": 1,
+  "abgerufen_am": "2026-11-28",
+  "hinweis": "Preise 2. Klasse, Kauf online/Automat. Alle Reisenden zählen voll (ab 15 Jahren). Feiertage werden nicht berücksichtigt. Das Deutschland-Ticket fehlt bewusst: persönliches Monatsabo.",
+  "laender": {
+    "01": "SH",
+    "02": "HH",
+    "03": "NI",
+    "04": "HB",
+    "05": "NW",
+    "06": "HE",
+    "07": "RP",
+    "08": "BW",
+    "09": "BY",
+    "10": "SL",
+    "11": "BE",
+    "12": "BB",
+    "13": "MV",
+    "14": "SN",
+    "15": "ST",
+    "16": "TH"
+  },
+  "nahverkehr": [
+    "REGIONAL_RAIL",
+    "REGIONAL_FAST_RAIL",
+    "SUBURBAN",
+    "SUBWAY",
+    "TRAM",
+    "BUS"
+  ],
+  "tickets": [
+    {
+      "id": "qdl",
+      "name": "Quer-durchs-Land-Ticket",
+      "familie": "qdl",
+      "laender": [
+        "*"
+      ],
+      "max": 5,
+      "werktags_ab": "09:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 51,
+          "weitere": 12
+        }
+      ],
+      "stand": "Tarifbedingungen Deutschlandtarif Teil D, Stand 14.06.2026",
+      "quelle": "https://www.bahn.de/angebot/regio/quer-durchs-land-ticket",
+      "ungeprueft": "Preis zum Fahrplanwechsel 13.12.2026 am 28.11.2026 noch nicht veröffentlicht"
+    },
+    {
+      "id": "bw",
+      "name": "Baden-Württemberg-Ticket",
+      "familie": "bw",
+      "laender": [
+        "BW"
+      ],
+      "max": 5,
+      "werktags_ab": "00:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 27,
+          "weitere": 9
+        },
+        {
+          "ab": "2026-12-13",
+          "erste": 28,
+          "weitere": 9
+        }
+      ],
+      "stand": "bwtarif, gültig ab 01.04.2026 bzw. Fassung gültig ab 13.12.2026",
+      "quelle": "https://www.bwegt.de/tickets/bwtarif-tickets/baden-wuerttemberg-ticket",
+      "ungeprueft": "Preis ab 13.12.2026 steht nur in der Tarifbestimmung, die Ticketseite nennt noch 27 €"
+    },
+    {
+      "id": "by",
+      "name": "Bayern-Ticket",
+      "familie": "by",
+      "laender": [
+        "BY"
+      ],
+      "max": 5,
+      "werktags_ab": "09:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 34,
+          "weitere": 10
+        }
+      ],
+      "stand": "bahn.de, Stand November 2026",
+      "quelle": "https://www.bahn.de/angebot/regio/laender-tickets/bayern-ticket"
+    },
+    {
+      "id": "bb",
+      "name": "Brandenburg-Berlin-Ticket",
+      "familie": "bb",
+      "laender": [
+        "BB",
+        "BE"
+      ],
+      "max": 5,
+      "werktags_ab": "09:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 36.5,
+          "weitere": 0
+        }
+      ],
+      "stand": "Deutschlandtarif Teil D, Stand 14.06.2026",
+      "quelle": "https://www.bahn.de/angebot/regio/laender-tickets/brandenburg-berlin-ticket",
+      "ungeprueft": "Preis zum Fahrplanwechsel 13.12.2026 am 28.11.2026 noch nicht veröffentlicht"
+    },
+    {
+      "id": "he",
+      "name": "Hessenticket",
+      "familie": "he",
+      "laender": [
+        "HE"
+      ],
+      "max": 5,
+      "werktags_ab": "09:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 43.5,
+          "weitere": 0
+        }
+      ],
+      "stand": "RMV-Preisliste, gültig ab 01.01.2026; Liste ab 01.01.2027 unverändert",
+      "quelle": "https://www.bahn.de/angebot/regio/laender-tickets/hessenticket"
+    },
+    {
+      "id": "mv-mo-do",
+      "name": "Mecklenburg-Vorpommern-Ticket (Mo–Do)",
+      "familie": "mv",
+      "laender": [
+        "MV"
+      ],
+      "max": 5,
+      "werktags_ab": "09:00",
+      "wochentage": [
+        "mo",
+        "di",
+        "mi",
+        "do"
+      ],
+      "preise": [
+        {
+          "ab": null,
+          "erste": 25,
+          "weitere": 5
+        }
+      ],
+      "stand": "Deutschlandtarif Teil D, Stand 14.06.2026",
+      "quelle": "https://www.dbregio-mecklenburg-vorpommern.de/db-regio-mv/tickets-und-tarife/mecklenburg-vorpommern-ticket",
+      "ungeprueft": "Preis zum Fahrplanwechsel 13.12.2026 am 28.11.2026 noch nicht veröffentlicht"
+    },
+    {
+      "id": "mv-fr-so",
+      "name": "Mecklenburg-Vorpommern-Ticket (Fr–So)",
+      "familie": "mv",
+      "laender": [
+        "MV"
+      ],
+      "max": 5,
+      "werktags_ab": "09:00",
+      "wochentage": [
+        "fr",
+        "sa",
+        "so"
+      ],
+      "preise": [
+        {
+          "ab": null,
+          "erste": 27,
+          "weitere": 6
+        }
+      ],
+      "stand": "Deutschlandtarif Teil D, Stand 14.06.2026",
+      "quelle": "https://www.dbregio-mecklenburg-vorpommern.de/db-regio-mv/tickets-und-tarife/mecklenburg-vorpommern-ticket",
+      "ungeprueft": "Preis zum Fahrplanwechsel 13.12.2026 am 28.11.2026 noch nicht veröffentlicht"
+    },
+    {
+      "id": "ni",
+      "name": "Niedersachsen-Ticket",
+      "familie": "ni",
+      "laender": [
+        "NI",
+        "HB",
+        "HH"
+      ],
+      "max": 5,
+      "werktags_ab": "00:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 29,
+          "weitere": 8
+        },
+        {
+          "ab": "2026-12-13",
+          "erste": 31,
+          "weitere": 9
+        }
+      ],
+      "stand": "bahn.de bzw. Presseinformation NITAG vom 18.11.2026",
+      "quelle": "https://www.bahn.de/angebot/regio/laender-tickets/niedersachsen-ticket"
+    },
+    {
+      "id": "nw-5",
+      "name": "24hTicket NRW 5 Personen",
+      "familie": "nw",
+      "laender": [
+        "NW"
+      ],
+      "max": 5,
+      "werktags_ab": "00:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 59.8,
+          "weitere": 0
+        }
+      ],
+      "stand": "NRW-Tarif, gültig ab 01.01.2026",
+      "quelle": "https://www.mobil.nrw/fahren/tickets-im-nrw-tarif/details/24hticket-nrw-5-personen.html"
+    },
+    {
+      "id": "nw-1",
+      "name": "24hTicket NRW Single",
+      "familie": "nw",
+      "laender": [
+        "NW"
+      ],
+      "max": 1,
+      "werktags_ab": "00:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 39.8,
+          "weitere": 0
+        }
+      ],
+      "stand": "NRW-Tarif, gültig ab 01.01.2026",
+      "quelle": "https://infoportal.mobil.nrw/nrw-tarif/ticketinfos-im-detail.html"
+    },
+    {
+      "id": "rp",
+      "name": "Rheinland-Pfalz-Ticket / Saarland-Ticket",
+      "familie": "rp",
+      "laender": [
+        "RP",
+        "SL"
+      ],
+      "max": 5,
+      "werktags_ab": "09:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 30,
+          "weitere": 10
+        }
+      ],
+      "stand": "Deutschlandtarif Teil D, Stand 14.06.2026",
+      "quelle": "https://www.bahn.de/angebot/regio/laender-tickets/rheinland-pfalz-ticket",
+      "ungeprueft": "Preis zum Fahrplanwechsel 13.12.2026 am 28.11.2026 noch nicht veröffentlicht"
+    },
+    {
+      "id": "sn",
+      "name": "Sachsen-Ticket / Sachsen-Anhalt-Ticket / Thüringen-Ticket",
+      "familie": "sn",
+      "laender": [
+        "SN",
+        "ST",
+        "TH"
+      ],
+      "max": 5,
+      "werktags_ab": "09:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 35,
+          "weitere": 8
+        }
+      ],
+      "stand": "Deutschlandtarif Teil D, Stand 14.06.2026",
+      "quelle": "https://www.bahn.de/angebot/regio/laender-tickets/sachsen-ticket",
+      "ungeprueft": "Preis zum Fahrplanwechsel 13.12.2026 am 28.11.2026 noch nicht veröffentlicht"
+    },
+    {
+      "id": "sh",
+      "name": "Schleswig-Holstein-Ticket",
+      "familie": "sh",
+      "laender": [
+        "SH",
+        "HH"
+      ],
+      "max": 5,
+      "werktags_ab": "09:00",
+      "preise": [
+        {
+          "ab": null,
+          "erste": 34,
+          "weitere": 6
+        }
+      ],
+      "stand": "bahn.de, abgerufen 28.11.2026",
+      "quelle": "https://www.bahn.de/angebot/regio/laender-tickets/schleswig-holstein-ticket"
+    }
+  ]
+}
