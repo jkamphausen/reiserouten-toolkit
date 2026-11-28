@@ -16,7 +16,7 @@
  * Umgebung der Function (lokal supabase/functions/.env), nie aus dem Code.
  */
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
-import { Fail, type AnyDoc, type Beleg, type Env, type Kind, type Store } from '../_shared/reise/modell.ts';
+import { BELEG_BUCKET, belegHash, Fail, type AnyDoc, type Beleg, type Env, type Files, type Kind, type Store } from '../_shared/reise/modell.ts';
 import { Q } from '../_shared/reise/quellen.ts';
 import { TOOLS } from '../_shared/reise/werkzeuge.ts';
 
@@ -55,7 +55,7 @@ async function rpc<T = unknown>(fn: string, args: Record<string, unknown>): Prom
 		case 'TK404': throw new Fail('Nicht gefunden.', 404);
 		case 'TK409': throw new Fail('Die Daten wurden gleichzeitig von anderer Stelle geändert. Bitte den Schritt wiederholen.', 409);
 		case 'TK422': throw new Fail('Ungültige Eingabe: ' + (error.message ?? ''), 422);
-		default: console.error('DB-Fehler', error); throw new Fail('Serverfehler.', 500);
+		default: console.error('DB-Fehler', fn, error.code); throw new Fail('Serverfehler.', 500);
 	}
 }
 
@@ -115,6 +115,75 @@ function makeStore(user: string, ws: string): Store {
 	};
 }
 
+/** Nur geprüfte Hashes dienen als Objektname. Der Präfix kommt aus der Rollenprüfung. */
+function makeFiles(workspace: string): Files {
+	const ws = workspace.toLowerCase();
+	const bucket = db.storage.from(BELEG_BUCKET);
+	const pathFor = (sha256: string) => {
+		if (!belegHash(sha256)) throw new Fail('SHA-256 des Belegs ungültig.');
+		return `${ws}/${sha256}`;
+	};
+	const failure = (operation: string, error?: unknown) => {
+		const status = (error as { status?: unknown } | null)?.status;
+		console.error('Belegspeicher', operation, typeof status === 'number' ? status : '');
+		return new Fail('Dateispeicher nicht erreichbar.', 502);
+	};
+	return {
+		async uploadToken(sha256) {
+			const path = pathFor(sha256);
+			const { data, error } = await bucket.createSignedUploadUrl(path);
+			if (error || !data?.token) throw failure('Upload-Token', error ?? undefined);
+			return { bucket: BELEG_BUCKET, path, token: data.token };
+		},
+		async viewToken(sha256, seconds) {
+			const path = pathFor(sha256);
+			const { data, error } = await bucket.createSignedUrl(path, seconds);
+			if (error || !data?.signedUrl) throw failure('Abruf-Token', error ?? undefined);
+			try {
+				const token = new URL(data.signedUrl).searchParams.get('token');
+				if (token) return { bucket: BELEG_BUCKET, path, token };
+			} catch {
+				// Einen fehlerhaften URL-Wert mit Token nie ins Protokoll übernehmen.
+			}
+			throw failure('Abruf-Token');
+		},
+		async read(sha256) {
+			const { data, error } = await bucket.download(pathFor(sha256));
+			if (error) {
+				const { status, statusCode, code } = error as { status?: number; statusCode?: string; code?: string };
+				if (code === 'NoSuchKey' || (!code && (status === 404 || Number(statusCode) === 404))) return null;
+				throw failure('Lesen', error);
+			}
+			try {
+				return new Uint8Array(await data.arrayBuffer());
+			} catch {
+				throw failure('Lesen');
+			}
+		},
+		async remove(sha256s) {
+			const paths = sha256s.map(pathFor);
+			const batch = 100;
+			for (let i = 0; i < paths.length; i += batch) {
+				const { error } = await bucket.remove(paths.slice(i, i + batch));
+				if (error) throw failure('Löschen', error);
+			}
+		},
+		async list() {
+			const files: Awaited<ReturnType<Files['list']>> = [];
+			const limit = 100;
+			for (let offset = 0; ; offset += limit) {
+				const { data, error } = await bucket.list(ws, { limit, offset, sortBy: { column: 'name', order: 'asc' } });
+				if (error) throw failure('Auflisten', error);
+				for (const row of data) {
+					const at = row.updated_at ?? row.created_at;
+					if (belegHash(row.name) && at) files.push({ sha256: row.name, at });
+				}
+				if (data.length < limit) return files;
+			}
+		}
+	};
+}
+
 Deno.serve(async (req) => {
 	if (req.method === 'OPTIONS') return respond(req, 204, null);
 	let user: string | null = null, ws: string | null = null, action = '?';
@@ -132,25 +201,28 @@ Deno.serve(async (req) => {
 		let p: Record<string, unknown>;
 		try { p = JSON.parse(raw); } catch { throw new Fail('Kein gültiges JSON.'); }
 		if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Fail('Erwartet ein Objekt.');
-		action = typeof p.action === 'string' ? p.action.slice(0, 40) : '?';
-		const tool = Object.hasOwn(TOOLS, action) ? TOOLS[action] : null;
-		if (!tool) throw new Fail(`Unbekannte Aktion „${action}“.`);
+		const requested = typeof p.action === 'string' ? p.action.slice(0, 40) : '?';
+		const tool = Object.hasOwn(TOOLS, requested) ? TOOLS[requested] : null;
+		if (!tool) throw new Fail('Unbekannte Aktion.');
+		action = requested;
 		if (typeof p.ws !== 'string' || !UUID.test(p.ws)) throw new Fail('ws muss eine UUID sein.');
 		ws = p.ws;
 		const role = await rpc<string | null>('member_role', { p_user: user, p_ws: ws });
 		if (!role || RANK[role] < RANK[tool.min]) throw new Fail('Keine Berechtigung für diesen Arbeitsbereich.', 403);
 
 		const env: Env = {
-			store: makeStore(user, ws), fetch, now: () => new Date(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+			store: makeStore(user, ws), files: makeFiles(ws), fetch, now: () => new Date(), sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 			contact: CONTACT, offline: p.offline === true,
 			secret: (name) => SECRET_NAMES.has(name) ? Deno.env.get(name) || null : null,
 			base: (name) => BASE_NAMES.has(name) ? Deno.env.get(name) || null : null
 		};
 		return respond(req, 200, { ok: true, data: await tool.run(env, p) });
 	} catch (e) {
-		const err = e instanceof Fail ? e : (console.error(e), new Fail('Serverfehler.', 500));
+		const belege = /^(?:receipt_|fare_)/.test(action);
+		if (!(e instanceof Fail)) console.error('Reise-Fehler', action, belege ? undefined : e);
+		const err = e instanceof Fail ? e : new Fail('Serverfehler.', 500);
 		if (err.status !== 409) {
-			const { error } = await db.rpc('audit', { p_user: user, p_ws: ws, p_action: `reise.${action}`.slice(0, 60), p_target: null, p_ok: false, p_detail: { status: err.status, ...(err.status === 422 ? { message: err.message.slice(0, 200) } : {}) } });
+			const { error } = await db.rpc('audit', { p_user: user, p_ws: ws, p_action: `reise.${action}`.slice(0, 60), p_target: null, p_ok: false, p_detail: { status: err.status, ...(err.status === 422 && !belege ? { message: err.message.slice(0, 200) } : {}) } });
 			if (error) console.error('Audit fehlgeschlagen', error);
 		}
 		const code = ({ 401: 'unauthenticated', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 422: 'invalid' } as Record<number, string>)[err.status] ?? 'server';

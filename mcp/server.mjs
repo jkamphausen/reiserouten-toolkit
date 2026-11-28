@@ -15,7 +15,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { call } from './client.mjs';
+import { call, putReceiptFile } from './client.mjs';
 
 // ---------- Werkzeuge ----------
 const str = (description) => ({ type: 'string', description });
@@ -31,11 +31,13 @@ const obj = (properties, required = []) => ({ type: 'object', properties, requir
 const enumOf = (...values) => ({ type: 'string', enum: values });
 const nullable = (type) => ({ type: [type, 'null'] });
 const BELEG = str('ID des Belegs');
+const SHA256 = { type: 'string', pattern: '^[a-f0-9]{64}$' };
+const BELEG_ART = enumOf('pdf', 'bild', 'email', 'excel');
 const FARE = str('ID des Belegpreises');
 const WAEHRUNG = { type: ['string', 'null'], pattern: '^[A-Z]{3}$' };
 const BELEG_DATEN = {
 	bezeichnung: str('Kurze Bezeichnung ohne Dateinamen oder Namen von Personen'),
-	typ: enumOf('ticket', 'rechnung', 'buchung', 'angebot', 'liste', 'unbekannt'),
+	typ: enumOf('ticket', 'rechnung', 'buchung', 'angebot', 'liste', 'abrechnung', 'unbekannt'),
 	seiten: nullable('integer'), summe: nullable('number'), waehrung: WAEHRUNG
 };
 
@@ -95,12 +97,19 @@ const TOOLS = [
 	{ name: 'select_option', writes: true, description: 'Markiert eine Option als Vorschlag für ihre Gruppe und Richtung (je Richtung genau eine; die bisherige Auswahl wird aufgehoben). selected: false hebt die Auswahl auf. Der Vorschlag wird im Vergleich und im Reisevorschlag verwendet.', inputSchema: obj({ option: OPTION, selected: { type: 'boolean' } }, ['option']) },
 	{ name: 'render_proposal', writes: false, description: 'Erzeugt aus der Textvorlage den Entwurf eines Reisevorschlags für eine Gruppe: Verbindung, Umstiege, Preis mit Stand und Status, Buchungslink, Budget. Nur Text zum Weiterbearbeiten – nichts wird gespeichert oder versendet. Ändert nichts.', inputSchema: obj({ group: GROUP }, ['group']) },
 	{ name: 'export_event', writes: false, description: 'Schreibt die Vergleichsliste einer Projektwoche als Excel-Datei auf diesen Rechner und gibt Pfad und Zeilenzahl zurück. Ohne path landet die Datei im aktuellen Ordner. Ändert keine Daten des Toolkits.', inputSchema: obj({ event: EVENT, path: str('Zielpfad der .xlsx-Datei') }, ['event']) },
-	{ name: 'receipt_add', writes: true, description: 'Erfasst die Metadaten eines lokalen Belegs oder meldet eine Dublette. Dateinamen und Originaldatei bleiben lokal.',
-		inputSchema: obj({ sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }, art: enumOf('pdf', 'bild', 'email', 'excel', 'sonstig'),
+	{ name: 'receipt_put_file', writes: true, description: 'Liest eine lokale Belegdatei und legt sie im privaten Speicher des Arbeitsbereichs ab.',
+		inputSchema: obj({ path: str('Lokaler Pfad zu PDF, Bild, E-Mail, CSV oder XLSX'), art: BELEG_ART }, ['path']) },
+	{ name: 'receipt_upload', writes: true, description: 'Gibt einen pfadgebundenen Upload-Token aus oder meldet eine Dublette.',
+		inputSchema: obj({ sha256: SHA256, art: BELEG_ART, bytes: { type: 'integer', minimum: 1, maximum: 11534336 } },
+			['sha256', 'art', 'bytes']) },
+	{ name: 'receipt_file', writes: false, description: 'Gibt einen 300 Sekunden gültigen Token für das private Original aus.',
+		inputSchema: obj({ beleg: BELEG }, ['beleg']) },
+	{ name: 'receipt_add', writes: true, description: 'Prüft den Upload und legt den Beleg an oder meldet eine Dublette.',
+		inputSchema: obj({ sha256: SHA256, art: BELEG_ART,
 			...BELEG_DATEN, run: RUN }, ['sha256', 'art']) },
 	{ name: 'receipt_update', writes: true, description: 'Ändert die Metadaten eines Belegs.',
 		inputSchema: obj({ beleg: BELEG, ...BELEG_DATEN, status: enumOf('neu', 'pruefen', 'fertig', 'verworfen'), run: RUN }, ['beleg']) },
-	{ name: 'receipt_delete', writes: true, description: 'Löscht einen Beleg und seine Belegpreise.',
+	{ name: 'receipt_delete', writes: true, description: 'Löscht den Beleg, seine Originaldatei und Belegpreise.',
 		inputSchema: obj({ beleg: BELEG, run: RUN }, ['beleg']) },
 	{ name: 'fare_put', writes: true, description: 'Erfasst oder ändert die Preisfelder eines Belegs. Keine Personennamen übergeben. '
 		+ 'Beim Ändern genügen die ID des Belegpreises und die geänderten Felder. Die Buchungsnummer wird nur als Hash gespeichert.',
@@ -124,7 +133,7 @@ const TOOLS = [
 		}, ['fare']) },
 	{ name: 'fare_delete', writes: true, description: 'Löscht einen Belegpreis.',
 		inputSchema: obj({ fare: FARE, run: RUN }, ['fare']) },
-	{ name: 'receipt_import', writes: true, description: 'Importiert Belegpreise aus CSV-Text oder einer Base64-kodierten Excel-Tabelle.',
+	{ name: 'receipt_import', writes: true, description: 'Importiert die gespeicherte Tabelle oder alternativ übergebenen CSV-Text oder Excel als Base64.',
 		inputSchema: obj({ beleg: BELEG, csv: str('CSV-Text'), xlsx: str('Excel-Tabelle als Base64'), run: RUN }, ['beleg']) },
 	{ name: 'receipt_template', writes: false, description: 'Liefert die CSV-Vorlage für den Belegpreis-Import.', inputSchema: obj({}) },
 	{ name: 'receipts', writes: false, description: 'Listet Belege, Belegpreise und die Prüfliste.', inputSchema: obj({}) },
@@ -155,6 +164,7 @@ const TOOLS = [
 ];
 
 const HANDLERS = {
+	receipt_put_file: ({ path: file, art }) => putReceiptFile(file, art),
 	async import_groups({ event, path: file, csv, run }) {
 		if (file) {
 			const buf = fs.readFileSync(file);

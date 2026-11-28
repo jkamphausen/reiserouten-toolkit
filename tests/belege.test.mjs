@@ -123,7 +123,8 @@ async function setup() {
 	});
 	const result = await run(t.env, 'import_groups', { event, rows:[{ schule:'Schule', ort:'Start', land:'DE', lat:52, lon:13, schueler:3, begleitungen:1 }] });
 	const { group, school } = result.groups[0];
-	const add = () => run(t.env, 'receipt_add', { sha256:hash, art:'pdf', bezeichnung:'Tickets' });
+	const sha256 = await t.files.hochladen('%PDF-1.7\n');
+	const add = () => run(t.env, 'receipt_add', { sha256, art:'pdf', bezeichnung:'Tickets' });
 	return { ...t, urls, event, group, school, add };
 }
 
@@ -159,7 +160,7 @@ test('Belegaktionen erkennen Hashes und Buchungsdubletten, ohne die Buchungsnumm
 	assert.ok(!persisted.includes(bookingNumber) && !persisted.includes('BUCH4711AB'));
 	assert.ok(t.store.entries.some(e => e.provider === 'belege_historie' && e.job.endsWith(': Plausibilität') && e.state === 'ok' && e.ms >= 0));
 	await run(t.env, 'receipt_delete', { beleg:first.beleg.id });
-	assert.deepEqual(await run(t.env, 'receipts'), { belege:[], preise:[], pruefliste:[] });
+	assert.deepEqual(await run(t.env, 'receipts'), { belege:[], preise:[], pruefliste:[], limits:{ bytes:11534336 } });
 });
 
 test('Tabellenimport übernimmt gültige Zeilen, ordnet zu und verwirft die fehlerhafte Zeile', async () => {
@@ -253,4 +254,87 @@ test('Verworfene Belege verlieren ihre Freigaben und bleiben bis zur Wiederöffn
 	assert.equal(erneut.preise[0].geprueft, false);
 	await run(t.env, 'fare_put', { fare:{ id:erneut.preise[0].id, geprueft:true } });
 	assert.equal((await run(t.env, 'receipt_stats')).geprueft, 1);
+});
+
+test('Ein Beleg braucht eine Datei mit passendem Hash und passender Signatur', async () => {
+	const { env, files } = makeEnv();
+	const add = (sha256, art = 'pdf') => run(env, 'receipt_add', { sha256, art });
+	await assert.rejects(add(hash), e => e.status === 422 && e.message === 'Die Datei ist nicht hochgeladen.');
+	await files.hochladen('%PDF-1.7', { sha256:hash });
+	await assert.rejects(add(hash), e => e.status === 422 && /Prüfsumme oder zum Dateityp/.test(e.message));
+	assert.equal(await files.read(hash), null);
+	const falsch = await files.hochladen('unpassend');
+	await assert.rejects(add(falsch), e => e.status === 422);
+	assert.equal(await files.read(falsch), null);
+	assert.deepEqual((await run(env, 'receipts')).belege, []);
+
+	const pdf = await files.hochladen('%PDF-1.7');
+	const { beleg: neu } = await run(env, 'receipt_add', { sha256:pdf, art:'pdf', media:'text/csv', bytes:1 });
+	assert.deepEqual(neu.datei, { media:'application/pdf', bytes:8 });
+	assert.equal((await add(pdf)).duplicate, true);
+	assert.deepEqual((await run(env, 'receipts')).limits, { bytes:11534336 });
+	assert.ok(env.store.entries.some(e => e.job.endsWith(': Hochladen') && e.state === 'ok'));
+});
+
+test('Altbelege können ihr Original nachtragen und geben Lesetoken erst danach aus', async () => {
+	const { env, files, store } = makeEnv();
+	const sha256 = await files.hochladen('%PDF-1.7');
+	await store.put('beleg', { ...beleg, sha256 });
+	assert.equal((await run(env, 'receipts')).belege[0].datei, null);
+	await assert.rejects(run(env, 'receipt_file', { beleg:beleg.id }), e => e.status === 404);
+	const ticket = await run(env, 'receipt_upload', { sha256, art:'pdf', bytes:8 });
+	assert.equal(ticket.duplicate, false);
+	const response = await run(env, 'receipt_add', { sha256, art:'pdf' });
+	assert.equal(response.attached, true);
+	assert.equal(response.duplicate, false);
+	assert.equal(response.beleg.id, beleg.id);
+	const access = await run(env, 'receipt_file', { beleg:beleg.id });
+	assert.deepEqual(access, {
+		bucket:'reise-belege', path:ticket.upload.path, token:'view-300', expires:300,
+		media:'application/pdf', bytes:8
+	});
+	assert.equal(TOOLS.receipt_file.min, 'viewer');
+	assert.equal(TOOLS.receipt_upload.min, 'editor');
+	assert.equal((await run(env, 'receipt_upload', { sha256, art:'pdf', bytes:8 })).duplicate, true);
+});
+
+test('Beleglöschung löscht zuerst die Datei und lässt bei Speicherfehler die Dokumente stehen', async () => {
+	const t = await setup(), { beleg: neu } = await t.add();
+	await run(t.env, 'fare_put', { fare:payload({ beleg:neu.id, school:t.school }) });
+	t.files.failRemove = true;
+	await assert.rejects(run(t.env, 'receipt_delete', { beleg:neu.id }), e => e.status === 502);
+	assert.equal((await run(t.env, 'receipts')).preise.length, 1);
+	assert.equal((await run(t.env, 'receipts')).belege.length, 1);
+	t.files.failRemove = false;
+	await run(t.env, 'receipt_delete', { beleg:neu.id });
+	assert.equal(await t.files.read(neu.sha256), null);
+	assert.equal((await run(t.env, 'receipts')).belege.length, 0);
+	assert.equal((await run(t.env, 'receipts')).preise.length, 0);
+});
+
+test('Upload meldet Größenfehler früh und räumt nur alte verwaiste Objekte auf', async () => {
+	const { env, files } = makeEnv();
+	const old = '2026-11-27T08:59:59Z';
+	const entfernt = await files.hochladen('verwaist', { at:old });
+	const frisch = await files.hochladen('frisch');
+	const behalten = await files.hochladen('%PDF-1.7', { at:old });
+	await run(env, 'receipt_add', { sha256:behalten, art:'pdf' });
+	await assert.rejects(run(env, 'receipt_upload', { sha256:hash, art:'pdf', bytes:11534337 }), e => e.status === 422);
+	await assert.rejects(run(env, 'receipt_upload', { sha256:hash, art:'sonstig', bytes:8 }), e => e.status === 422);
+	const { upload } = await run(env, 'receipt_upload', { sha256:hash, art:'pdf', bytes:11534336 });
+	assert.ok(upload.path.endsWith('/' + hash));
+	assert.equal(await files.read(entfernt), null);
+	assert.ok(await files.read(frisch));
+	assert.ok(await files.read(behalten));
+});
+
+test('Belegimport kann CSV direkt aus dem privaten Speicher einlesen', async () => {
+	const { env, files } = makeEnv();
+	const text = 'richtung;verkehrsmittel;betrag;jugendliche;erwachsene;reisedatum\nhin;bahn;44;2;1;2026-12-02';
+	const sha256 = await files.hochladen(text);
+	const { beleg: neu } = await run(env, 'receipt_add', { sha256, art:'excel' });
+	assert.deepEqual(neu.datei, { media:'text/csv', bytes:text.length });
+	assert.deepEqual(await run(env, 'receipt_import', { beleg:neu.id }), { created:1, errors:[] });
+	assert.equal((await run(env, 'receipts')).preise[0].betrag, 44);
+	assert.ok(!JSON.stringify(env.store.entries).includes(text));
 });

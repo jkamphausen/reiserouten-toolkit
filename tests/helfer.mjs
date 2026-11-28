@@ -78,6 +78,32 @@ export function memoryStore(clock) {
 	};
 }
 
+/** Privater Dateispeicher für Tests. Uploads werden durch Auflegen der Bytes simuliert. */
+export function memoryFiles(clock) {
+	const objects = new Map();
+	const target = (sha256, token) => ({
+		bucket: 'reise-belege', path: '00000000-0000-4000-8000-000000000001/' + sha256, token
+	});
+	return {
+		objects, failRemove: false,
+		async uploadToken(sha256) { return target(sha256, 'upload-token'); },
+		async viewToken(sha256, seconds) { return target(sha256, 'view-' + seconds); },
+		async read(sha256) { return objects.get(sha256)?.bytes.slice() ?? null; },
+		async remove(hashes) {
+			if (this.failRemove) throw Object.assign(new Error('Dateispeicher nicht erreichbar.'), { status:502 });
+			for (const hash of hashes) objects.delete(hash);
+		},
+		async list() { return [...objects].map(([sha256, { at }]) => ({ sha256, at })); },
+		async hochladen(content, { sha256, at = clock().toISOString() } = {}) {
+			const bytes = typeof content === 'string' ? new TextEncoder().encode(content) : new Uint8Array(content);
+			const digest = await crypto.subtle.digest('SHA-256', bytes);
+			const hash = sha256 ?? Buffer.from(digest).toString('hex');
+			objects.set(hash, { bytes, at });
+			return hash;
+		}
+	};
+}
+
 const PLACES = { '50.06': 'krakow', '47.49': 'budapest', '45.76': 'lyon' };
 /** Antwortet wie Transitous, aber nur aus tests/aufzeichnungen. Alles andere: leere Liste. */
 export function recordedFetch(calls = []) {
@@ -100,7 +126,7 @@ export function recordedFetch(calls = []) {
 export function makeEnv(over = {}) {
 	let now = new Date('2026-11-27T10:00:00Z');
 	const clock = () => now;
-	const store = memoryStore(clock), calls = [], slept = [];
-	const env = { store, fetch: recordedFetch(calls), now: clock, sleep: async (ms) => { slept.push(ms); now = new Date(now.getTime() + ms); }, contact: 'test@example.org', secret: () => null, base: () => null, ...over };
-	return { env, store, calls, slept, advance: (ms) => { now = new Date(now.getTime() + ms); } };
+	const store = memoryStore(clock), files = memoryFiles(clock), calls = [], slept = [];
+	const env = { store, files, fetch: recordedFetch(calls), now: clock, sleep: async (ms) => { slept.push(ms); now = new Date(now.getTime() + ms); }, contact: 'test@example.org', secret: () => null, base: () => null, ...over };
+	return { env, store, files, calls, slept, advance: (ms) => { now = new Date(now.getTime() + ms); } };
 }

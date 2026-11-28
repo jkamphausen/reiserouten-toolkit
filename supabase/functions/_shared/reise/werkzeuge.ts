@@ -4,7 +4,11 @@
  *
  * Keine KI: Auswahl, Sortierung, Schätzung und Texte folgen den Regeln in config/*.json.
  */
-import { BELEG_MODES, belegDatum, belegHash, bestPrice, Fail, validate, type Beleg, type Belegpreis, type LogState, type AnyDoc, type Env, type Event, type Group, type Kind, type Leg, type Option, type Price, type School, type Station } from './modell.ts';
+import {
+	BELEG_DATEIBYTES, BELEG_MODES, BELEG_XLSX, belegDatum, belegHash, bestPrice, Fail, validate,
+	type AnyDoc, type Beleg, type Belegpreis, type Env, type Event, type Group, type Kind,
+	type Leg, type LogState, type Option, type Price, type School, type Station
+} from './modell.ts';
 import {
 	bookingLinks, geocode, isRailStop, MODULE, providerInfo, Q, runId, runTool, startRun, statusSnapshot,
 	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf, type Referenzkurs
@@ -16,7 +20,7 @@ import {
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
 import { compare, exportTable, fmtDate, MODE_NAME, proposal } from './vergleich.ts';
 
-import { belegAuswertung, belegStatistik, dublette, loeschfrist, pruefeBelegpreis, rechneBelegpreis } from './belege.ts';
+import { belegAuswertung, belegDateiMedia, belegStatistik, dublette, loeschfrist, pruefeBelegpreis, rechneBelegpreis } from './belege.ts';
 
 import type { TarifPreis } from './tarif.ts';
 
@@ -400,6 +404,25 @@ const PREIS_FELDER = ('id beleg seite school event ziel dir mode von nach betrag
 const BELEG_SPALTEN = ('schule ziel richtung verkehrsmittel von nach betrag waehrung jugendliche erwachsene tarif '
 	+ 'gruppentarif buchungsdatum reisedatum buchungsnummer seite').split(' ');
 const belegOf = (db: Db, id: unknown) => db.get<Beleg>('beleg', id, 'Beleg');
+const DATEI_ARTEN = ['pdf', 'bild', 'email', 'excel'] as const;
+const DATEI_ABRUF_SEKUNDEN = 300;
+
+async function belegDateiHash(bytes: Uint8Array<ArrayBuffer>) {
+	const digest = await crypto.subtle.digest('SHA-256', bytes);
+	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function entferneVerwaisteDateien(env: Env, belege: readonly Beleg[]) {
+	try {
+		const registriert = new Set(belege.map((beleg) => beleg.sha256));
+		const grenze = env.now().getTime() - 3600_000;
+		const hashes = (await env.files.list()).filter(file => !registriert.has(file.sha256) && Date.parse(file.at) < grenze)
+			.map(file => file.sha256);
+		if (hashes.length) await env.files.remove(hashes);
+	} catch {
+		// Das Aufräumen läuft beim nächsten Upload erneut.
+	}
+}
 
 function stufe(env: Env, lauf: Lauf, beleg: Beleg) {
 	return (name: string, state: LogState, summary: string, start: number) => env.store.log({
@@ -412,8 +435,7 @@ function stufe(env: Env, lauf: Lauf, beleg: Beleg) {
 async function buchungHash(raw: unknown): Promise<string | null> {
 	if (raw === null || raw === '') return null;
 	const nummer = S(raw, 'Buchungsnummer', 300).replace(/\s+/g, '').toUpperCase();
-	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(nummer));
-	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+	return belegDateiHash(new TextEncoder().encode(nummer));
 }
 
 function belegHinweise(fare: Belegpreis, beleg: Beleg, preise: readonly Belegpreis[]): string[] {
@@ -538,11 +560,18 @@ function tabellenZahl(value: string, name: string): number {
 async function importiereBelege(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf) {
 	const log = stufe(env, lauf, beleg);
 	const start = Date.now();
+	let gespeichert: Uint8Array | null = null;
+	if (typeof p.csv !== 'string' && typeof p.xlsx !== 'string') {
+		if (beleg.art !== 'excel' || !beleg.datei) throw new Fail('Zu diesem Beleg ist keine Tabelle gespeichert.', 404);
+		gespeichert = await env.files.read(beleg.sha256);
+		if (!gespeichert) throw new Fail('Zu diesem Beleg ist keine Tabelle gespeichert.', 404);
+	}
 	let table: string[][];
 	try {
-		if (typeof p.csv === 'string') table = parseCsv(p.csv);
-		else if (typeof p.xlsx === 'string') table = await readXlsx(fromBase64(p.xlsx));
-		else throw new Fail('Erwartet CSV-Text oder eine Excel-Tabelle (Base64).');
+		if (gespeichert) table = beleg.datei?.media === BELEG_XLSX
+			? await readXlsx(gespeichert) : parseCsv(new TextDecoder('utf-8', { fatal: true }).decode(gespeichert));
+		else if (typeof p.csv === 'string') table = parseCsv(p.csv);
+		else table = await readXlsx(fromBase64(p.xlsx as string));
 	} catch {
 		await log('Tabelle lesen', 'fehler', 'Tabelle konnte nicht gelesen werden', start);
 		throw new Fail('Tabelle konnte nicht gelesen werden. Erwartet CSV oder Excel (Base64).');
@@ -691,30 +720,69 @@ export const TOOLS: Record<string, Tool> = {
 		}
 	},
 
+	receipt_upload: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const sha256 = p.sha256;
+			if (!belegHash(sha256)) throw new Fail('SHA-256 des Belegs ungültig.');
+			oneOf(p.art, 'Belegart', DATEI_ARTEN);
+			positiveId(p.bytes, 'Dateigröße (höchstens 11 MiB)', 1, BELEG_DATEIBYTES);
+			const db = await open(env), belege = await db.all<Beleg>('beleg');
+			await entferneVerwaisteDateien(env, belege);
+			const beleg = belege.find((b) => b.sha256 === sha256);
+			if (beleg?.datei) return { duplicate: true, beleg };
+			return { duplicate: false, upload: await env.files.uploadToken(sha256) };
+		}
+	},
+
 	receipt_add: {
 		min: 'editor', writes: true,
 		run: async (env, p) => {
-			if (!belegHash(p.sha256)) throw new Fail('SHA-256 des Belegs ungültig.');
+			const sha256 = p.sha256;
+			if (!belegHash(sha256)) throw new Fail('SHA-256 des Belegs ungültig.');
+			const art = oneOf(p.art, 'Belegart', DATEI_ARTEN);
 			const db = await open(env), start = Date.now(), run = await startRun(env, p.run);
 			const belege = await db.all<Beleg>('beleg');
-			const duplicate = belege.find((b) => b.sha256 === p.sha256);
-			if (duplicate) {
+			const duplicate = belege.find((b) => b.sha256 === sha256);
+			const bytes = await env.files.read(sha256);
+			if (!bytes) throw new Fail('Die Datei ist nicht hochgeladen.');
+			const media = bytes.length > 0 && bytes.length <= BELEG_DATEIBYTES
+				? belegDateiMedia(duplicate?.datei ? duplicate.art : art, bytes) : null;
+			if (!media || sha256 !== await belegDateiHash(bytes.slice())) {
+				await env.files.remove([sha256]);
+				throw new Fail('Die hochgeladene Datei passt nicht zur Prüfsumme oder zum Dateityp.');
+			}
+			if (duplicate?.datei) {
 				await stufe(env, { run }, duplicate)('Dublette', 'leer', `Dublette von ${duplicate.bezeichnung}`, start);
 				return { duplicate: true, beleg: duplicate };
 			}
-			if (belege.length >= BELEG_LIMIT) throw new Fail('Höchstens 1000 Belege je Arbeitsbereich.');
-			const beleg = {
-				id: `blg-${p.sha256}`, sha256: p.sha256, art: p.art, typ: p.typ ?? 'unbekannt',
-				bezeichnung: p.bezeichnung ?? `Beleg ${p.sha256.slice(0, 8)}`, seiten: p.seiten ?? null,
+			if (!duplicate && belege.length >= BELEG_LIMIT) throw new Fail('Höchstens 1000 Belege je Arbeitsbereich.');
+			const datei = { media, bytes: bytes.length };
+			const beleg = duplicate ? { ...duplicate, art, datei } : {
+				id: `blg-${sha256}`, sha256, art, datei, typ: p.typ ?? 'unbekannt',
+				bezeichnung: p.bezeichnung ?? `Beleg ${sha256.slice(0, 8)}`, seiten: p.seiten ?? null,
 				eingang: env.now().toISOString(), summe: p.summe ?? null, waehrung: p.waehrung ?? null, status: 'neu'
 			} as Beleg;
 			await db.save('beleg', beleg);
 			const log = stufe(env, { run }, beleg);
-			await log('Dublette', 'ok', 'Beleg angelegt', start);
+			const mb = (bytes.length / 1e6).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+			await log('Hochladen', 'ok', `${mb} MB geprüft und abgelegt`, start);
+			await log('Dublette', 'ok', duplicate ? 'Datei nachgetragen' : 'Beleg angelegt', start);
 			for (const name of ['Text lesen', 'Schwärzen']) {
-				await log(name, 'uebersprungen', 'nicht eingerichtet (Datei bleibt auf dem Rechner)', Date.now());
+				await log(name, 'uebersprungen', 'nicht eingerichtet', Date.now());
 			}
+			if (duplicate) return { duplicate: false, attached: true, beleg };
 			return { duplicate: false, beleg, run };
+		}
+	},
+
+	receipt_file: {
+		min: 'viewer', writes: false,
+		run: async (env, p) => {
+			const beleg = await belegOf(await open(env), p.beleg);
+			if (!beleg.datei) throw new Fail('Zu diesem Beleg ist keine Datei gespeichert.', 404);
+			const target = await env.files.viewToken(beleg.sha256, DATEI_ABRUF_SEKUNDEN);
+			return { ...target, ...beleg.datei, expires: DATEI_ABRUF_SEKUNDEN };
 		}
 	},
 
@@ -724,7 +792,7 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), old = await belegOf(db, p.beleg), run = await startRun(env, p.run);
 			const start = Date.now();
 			const changes = Object.fromEntries(BELEG_FELDER.filter((key) => p[key] !== undefined).map((key) => [key, p[key]]));
-			const beleg = { ...old, ...changes };
+			const beleg = { ...old, datei: old.datei ?? null, ...changes };
 			try {
 				await db.save('beleg', beleg);
 			} catch (err) {
@@ -748,11 +816,12 @@ export const TOOLS: Record<string, Tool> = {
 		run: async (env, p) => {
 			const db = await open(env), beleg = await belegOf(db, p.beleg), run = await startRun(env, p.run);
 			const start = Date.now();
+			if (beleg.datei) await env.files.remove([beleg.sha256]);
 			for (const fare of await db.all<Belegpreis>('belegpreis')) {
 				if (fare.beleg === beleg.id) await db.drop('belegpreis', fare.id);
 			}
 			await db.drop('beleg', beleg.id);
-			await stufe(env, { run }, beleg)('Zuordnung', 'ok', 'Beleg und zugehörige Preise gelöscht', start);
+			await stufe(env, { run }, beleg)('Zuordnung', 'ok', 'Beleg, Datei und zugehörige Preise gelöscht', start);
 			return { beleg: beleg.id, deleted: true, run };
 		}
 	},
@@ -806,7 +875,10 @@ export const TOOLS: Record<string, Tool> = {
 			const konfidenz = (f: Belegpreis) => Math.min(1, ...Object.values(f.felder).map((v) => v.konfidenz));
 			const pruefliste = preise.filter((f) => !f.geprueft).sort((a, b) =>
 				Number(b.hinweise.length > 0) - Number(a.hinweise.length > 0) || konfidenz(a) - konfidenz(b));
-			return { belege, preise, pruefliste: pruefliste.map((f) => f.id) };
+			return {
+				belege: belege.map(beleg => ({ ...beleg, datei: beleg.datei ?? null })),
+				preise, pruefliste: pruefliste.map((f) => f.id), limits: { bytes: BELEG_DATEIBYTES }
+			};
 		}
 	},
 

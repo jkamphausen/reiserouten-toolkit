@@ -1,6 +1,28 @@
-/** Belegpreise umrechnen und auswerten. Alle Berechnungen kommen ohne Netz und Speicher aus. */
-import { belegDatum, type Beleg, type BelegMode, type Belegpreis, type Event, type School } from './modell.ts';
+/** Belegdateien prüfen und Belegpreise auswerten. Die Funktionen benötigen weder Netz noch Speicher. */
+import { BELEG_XLSX, belegDatum, type Beleg, type BelegMedia, type BelegMode, type Belegpreis, type Event, type School } from './modell.ts';
 import { EINST, estimate, haversine, MODES, type Pos } from './rechnen.ts';
+
+/** Signaturen aus den Bytes lesen. Dateiname und HTTP-Medientyp sind hierfür ohne Bedeutung. */
+export function belegDateiMedia(art: Beleg['art'], bytes: Uint8Array): BelegMedia | null {
+	const head = String.fromCharCode(...bytes.subarray(0, 12));
+	if (art === 'pdf') return head.startsWith('%PDF-') ? 'application/pdf' : null;
+	if (art === 'bild') {
+		if (head.startsWith('\x89PNG\r\n\x1a\n')) return 'image/png';
+		if (head.startsWith('\xff\xd8\xff')) return 'image/jpeg';
+		if (head.startsWith('RIFF') && head.slice(8) === 'WEBP') return 'image/webp';
+		if (bytes.length >= 12 && head.slice(4, 8) === 'ftyp') return 'image/heic';
+		return null;
+	}
+	if (art === 'excel' && head.startsWith('PK')) return BELEG_XLSX;
+	if ((art !== 'excel' && art !== 'email') || bytes.includes(0)) return null;
+	if (art === 'email') return 'message/rfc822';
+	try {
+		new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+		return 'text/csv';
+	} catch {
+		return null;
+	}
+}
 
 const DAY = 86400000;
 const cents = (value: number) => Math.round(value * 100) / 100;

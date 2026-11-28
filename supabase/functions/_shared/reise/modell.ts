@@ -2,7 +2,8 @@
  * Datenmodell und Prüfregeln. Jedes Objekt wird vor dem Speichern hier geprüft –
  * egal ob der Auftrag von der Oberfläche oder vom MCP-Server kommt.
  *
- * Keine personenbezogenen Daten: Es gibt kein Feld für Namen von Personen.
+ * Es gibt kein Feld für Namen von Personen. Belegdateien können personenbezogene
+ * Daten enthalten und liegen deshalb im privaten Speicher des Arbeitsbereichs.
  */
 import { DIRS, isDate, isTime, MODES, PRICE_PRIORITY, STATUS, type Budget, type Dir, type Mode, type Status, QUELLEN } from './rechnen.ts';
 
@@ -45,10 +46,19 @@ export interface Option {
 export const BELEG_MODES = [...MODES, 'reisebus', 'pkw', 'sonstig'] as const;
 export type BelegMode = (typeof BELEG_MODES)[number];
 export const BELEG_ARTEN = ['pdf', 'bild', 'email', 'excel', 'sonstig'] as const;
-export const BELEG_TYPEN = ['ticket', 'rechnung', 'buchung', 'angebot', 'liste', 'unbekannt'] as const;
+export const BELEG_TYPEN = ['ticket', 'rechnung', 'buchung', 'angebot', 'liste', 'abrechnung', 'unbekannt'] as const;
 export const BELEG_STATUS = ['neu', 'pruefen', 'fertig', 'verworfen'] as const;
+export const BELEG_DATEIBYTES = 11 * 1024 * 1024;
+export const BELEG_BUCKET = 'reise-belege';
+export const BELEG_XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+export const BELEG_MEDIEN = [
+	'application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/heic', 'message/rfc822', 'text/csv', BELEG_XLSX,
+	'application/octet-stream'
+] as const;
+export type BelegMedia = (typeof BELEG_MEDIEN)[number];
 export interface Beleg {
 	id: string; sha256: string; art: (typeof BELEG_ARTEN)[number]; typ: (typeof BELEG_TYPEN)[number];
+	datei: { media: BelegMedia; bytes: number } | null;
 	bezeichnung: string; // Keine Personennamen.
 	seiten: number | null; eingang: string; summe: number | null; waehrung: string | null; status: (typeof BELEG_STATUS)[number];
 }
@@ -105,7 +115,7 @@ const page = (v: unknown) => int(v, 1, 100000);
 const amount = (v: unknown) => num(v, 0, 1e6);
 const money = (v: unknown) => num(v, 0, Number.MAX_SAFE_INTEGER);
 
-const BELEG_KEYS = 'id sha256 art typ bezeichnung seiten eingang summe waehrung status';
+const BELEG_KEYS = 'id sha256 art typ bezeichnung seiten eingang summe waehrung status datei';
 const FARE_KEYS = 'id beleg seite school event ziel dir mode von nach betrag waehrung kurs kursDatum kursQuelle betragEur '
 	+ 'jugendliche erwachsene proPersonEur km tarif gruppentarif buchungsdatum reisedatum vorlaufTage buchungHash herkunft felder hinweise geprueft notiz at';
 
@@ -115,6 +125,9 @@ function belegError(b: Beleg, source: Record<string, unknown>): string | null {
 	if (!BELEG_ARTEN.includes(b.art) || !BELEG_TYPEN.includes(b.typ) || !BELEG_STATUS.includes(b.status)) return 'Belegart, Typ oder Status ungültig.';
 	if (!str(b.bezeichnung, 120, 1) || !nullable(b.seiten, page) || !belegIso(b.eingang)) return 'Bezeichnung, Seiten oder Eingangsdatum ungültig.';
 	if (!nullable(b.summe, amount) || !nullable(b.waehrung, isCurrency)) return 'Summe oder Währung des Belegs ungültig.';
+	// Vor der Einführung des Dateispeichers gespeicherte Belege haben noch kein Feld datei.
+	if (b.datei !== undefined && b.datei !== null && (!object(b.datei) || !fields(b.datei, 'media bytes')
+		|| !BELEG_MEDIEN.includes(b.datei.media) || !int(b.datei.bytes, 1, BELEG_DATEIBYTES))) return 'Belegdatei ungültig.';
 	return null;
 }
 
@@ -237,8 +250,18 @@ export interface Store {
 	logDetail(id: number): Promise<{ input: unknown; output: unknown } | null>;
 	runs(event: string, limit: number): Promise<RunSummary[]>;
 }
+export interface DateiToken { bucket: string; path: string; token: string }
+export interface Files {
+	/** Token für einen Upload an den Pfad des geprüften Arbeitsbereichs. */
+	uploadToken(sha256: string): Promise<DateiToken>;
+	viewToken(sha256: string, seconds: number): Promise<DateiToken>;
+	read(sha256: string): Promise<Uint8Array | null>;
+	remove(sha256s: string[]): Promise<void>;
+	list(): Promise<{ sha256: string; at: string }[]>;
+}
 export interface Env {
 	store: Store;
+	files: Files;
 	fetch: typeof fetch;
 	now: () => Date;
 	sleep: (ms: number) => Promise<void>;

@@ -8,7 +8,9 @@ Fernbus und Flug nebeneinander, daneben das Erasmus-Budget. Ein Probierwerkzeug,
 1. **Keine KI im Toolkit.** Auswahl, Sortierung, Schätzung und Texte entstehen aus festen Regeln und Vorlagen (`config/*.json`). Die Toolkits-Shell kann zusätzlich eine abschaltbare KI-Recherche für Preise anbieten. Das Toolkit kennt dafür nur den Preisstatus `ki` und zeigt den Knopf nur, wenn die Shell die Funktion bereitstellt; der Aufruf, der Schlüssel und die Kostenkontrolle liegen in der Shell, nicht in diesem Repo.
 2. **Jeder Arbeitsschritt ist ein MCP-Werkzeug** – und geht genauso über die Oberfläche. Beide rufen dieselbe Stelle auf.
 3. **Jeder Betrag trägt Quelle, Abfragezeit und Status.** Ein Preis ohne diese drei Angaben wird nicht gespeichert (`modell.ts`).
-4. **Nicht gebaut:** Buchen, Bezahlen, Reservieren, Versand von Nachrichten, Speicherung von Namen oder anderen personenbezogenen Daten.
+4. **Datenschutz:** Felder für Personennamen gibt es nicht. Belegdateien können personenbezogene Daten enthalten und
+   liegen im privaten Speicher des Arbeitsbereichs. Nur Mitglieder können sie über die Function abrufen.
+   Beim Löschen des Belegs wird die Datei mitgelöscht. Das Toolkit bucht, bezahlt und versendet keine Nachrichten.
 5. **Kein Umgehen von Bot-Schutz.** Weist eine Quelle Abfragen ab (403, 429, Sperrseite), schaltet sich ihr Modul ab und meldet das.
 
 ## Aufbau
@@ -80,7 +82,17 @@ schule;ort;land;schueler;begleitungen;altersgruppen;zusatztag;lat;lon
 
 `land` zweistellig (PL, FR …), `zusatztag` 0 oder 1, `lat`/`lon` optional. Fehlerhafte Zeilen werden einzeln
 gemeldet, der Rest wird übernommen. Beispiel mit erfundenen Schulen aus sieben Ländern: `beispiel/schulen.csv`.
-Bitte keine Namen von Personen eintragen – dafür gibt es keine Felder.
+Bitte trage keine Personennamen in freie Textfelder ein. Originalbelege können solche Angaben enthalten und
+sind im privaten Speicher nur für Mitglieder des Arbeitsbereichs abrufbar.
+
+### Belege
+
+Unter „Belege“ lassen sich PDF, Bild, E-Mail, CSV und XLSX mit bis zu 11 MiB je Datei ablegen. Die Function
+prüft Größe, Signatur und Prüfsumme des Uploads, bevor ein Beleg entsteht. Derselbe Hash wird wiedererkannt.
+Abruf-Token für Originale gelten fünf Minuten. Tabellen lassen sich aus dem Speicher einlesen, Preise werden
+in der Prüfliste freigegeben. „Beleg und Datei löschen“ entfernt auch zugehörige Belegpreise. In der
+Projektwoche zeigt die Aufbewahrungsfrist anhand der Schlusszahlung an, bis wann Originale aufzubewahren sind.
+Über MCP lädt `receipt_put_file` eine lokale Datei hoch und legt den Beleg an.
 
 ## MCP-Server in Claude einbinden
 
