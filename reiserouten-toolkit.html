@@ -15,6 +15,7 @@
     --receipt-ink:#4f637c; --tariff-ink:#66516f; --warn:#9a5b00; --ok:#2e7d4f; --err:#b3261e;
     --accent:#e8b54a; --accent-ink:#141414; --field:#ffffff; --field-line:#d6d3cb;
     --card:#ffffff; --axis:#141414;
+    --mode-bahn:#1baf7a; --mode-fernbus:#2a78d6; --mode-flug:#eb6834; --mode-andere:var(--muted);
     --leg-bahn:#292635; --leg-bahn-ink:#ffffff; --leg-nah:#dedbd4; --leg-nah-ink:#201e1b;
     --leg-bus:#315c4d; --leg-bus-ink:#ffffff; --leg-flug:#75466b; --leg-flug-ink:#ffffff;
   }
@@ -25,6 +26,7 @@
       --line:#2f2f33; --dash:#55555c; --text:#f5f5f7; --muted:#a1a1a8;
       --receipt-ink:#b1c5dd; --tariff-ink:#d5bdda; --warn:#f2c46b; --ok:#6fcf97; --err:#ff8a80; --field:#141416; --field-line:#3a3a40;
       --card:#232326; --axis:#f5f5f7;
+      --mode-bahn:#199e70; --mode-fernbus:#3987e5; --mode-flug:#d95926; --mode-andere:var(--muted);
       --leg-bahn:#dcd9ee; --leg-bahn-ink:#1d1b2a; --leg-nah:#8f8b85; --leg-nah-ink:#201e1b;
       --leg-bus:#92cbbb; --leg-bus-ink:#162b25; --leg-flug:#d7a3cc; --leg-flug-ink:#30192c;
     }
@@ -35,6 +37,7 @@
     --line:#2f2f33; --dash:#55555c; --text:#f5f5f7; --muted:#a1a1a8;
     --receipt-ink:#b1c5dd; --tariff-ink:#d5bdda; --warn:#f2c46b; --ok:#6fcf97; --err:#ff8a80; --field:#141416; --field-line:#3a3a40;
     --card:#232326; --axis:#f5f5f7;
+    --mode-bahn:#199e70; --mode-fernbus:#3987e5; --mode-flug:#d95926; --mode-andere:var(--muted);
     --leg-bahn:#dcd9ee; --leg-bahn-ink:#1d1b2a; --leg-nah:#8f8b85; --leg-nah-ink:#201e1b;
     --leg-bus:#92cbbb; --leg-bus-ink:#162b25; --leg-flug:#d7a3cc; --leg-flug-ink:#30192c;
   }
@@ -240,6 +243,41 @@
   .receipt-form [hidden]{ display:none; }
   .receipt-form .note{ overflow-wrap:anywhere; }
   .receipt-rows td{ border-bottom:1px solid var(--line); }
+  .chart-kpis{ grid-template-columns:repeat(auto-fit,minmax(min(100%, 160px),1fr)); }
+  .chart-filter{ display:flex; align-items:flex-start; flex-wrap:wrap; gap:12px 22px; }
+  .chart-filter fieldset{ border:0; padding:0; margin:0; min-width:0; }
+  .chart-filter legend{ font-size:12px; color:var(--muted); padding:0 0 4px; }
+  .chart-ergebnisse, .beleg-chart, [data-beleg-chart-tabelle]{ min-width:0; }
+  .chart-legende{ display:flex; flex-wrap:wrap; gap:4px 16px; list-style:none; margin:0; padding:0; }
+  .chart-legende li{ display:flex; gap:5px; align-items:center; }
+  .chart-scroll{ overflow-x:auto; }
+  .chart-scroll > svg{ display:block; min-width:880px; }
+  .chart-scroll text{ fill:var(--text); font-size:14px; }
+  .chart-scroll .chart-achse, .chart-scroll .chart-ausreisser{ fill:var(--muted); font-size:12px; }
+  .chart-ausreisser{ paint-order:stroke; stroke:var(--panel); stroke-width:3px; pointer-events:none; }
+  .chart-linie{ fill:none; stroke:var(--line); }
+  .chart-treppe, .chart-median, .chart-formel{ fill:none; stroke:var(--text); stroke-width:2px; }
+  .chart-treppe[data-budget="nonGreen"]{ stroke-dasharray:7 4; }
+  .chart-spannweite{ fill:none; stroke:var(--muted); stroke-width:4px; stroke-linecap:round; }
+  .chart-budgetgrenze{ stroke:var(--muted); }
+  .chart-ueber-budget{ fill:var(--active); opacity:.6; }
+  .mode-bahn{ --chart-mode:var(--mode-bahn); }
+  .mode-fernbus{ --chart-mode:var(--mode-fernbus); }
+  .mode-flug{ --chart-mode:var(--mode-flug); }
+  .mode-andere{ --chart-mode:var(--mode-andere); }
+  .chart-punkt{ cursor:pointer; outline:none; }
+  .chart-mark{ fill:var(--chart-mode); stroke:var(--panel); stroke-width:2px; paint-order:stroke; }
+  .chart-punkt.ausreisser .chart-mark{ fill:none; stroke:var(--chart-mode); }
+  .chart-umriss{ fill:none; stroke:var(--panel); stroke-width:6px; }
+  .chart-punkt.ungeprueft{ opacity:.5; }
+  .chart-treffer{ fill:transparent; }
+  .chart-punkt:focus-visible .chart-treffer{ stroke:var(--text); stroke-dasharray:2 2; }
+  .chart-tooltip{ position:fixed; z-index:20; pointer-events:none; width:max-content; max-width:min(340px,calc(100vw - 16px));
+    padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text);
+    box-shadow:0 2px 12px rgba(0,0,0,.2); font-size:12px; overflow-wrap:anywhere; }
+  .chart-tooltip dl, .chart-tooltip dd{ margin:0; }
+  .chart-tooltip dl div{ display:grid; grid-template-columns:minmax(0, 2fr) minmax(0, 3fr); gap:8px; }
+  .chart-tooltip dt{ color:var(--muted); }
   @media (max-width:1080px){
     .receipt-review{ grid-template-columns:minmax(0,1fr); }
     .receipt-sticky{ position:static; }
@@ -550,6 +588,9 @@ function belegZahl(value){
   const text = String(value ?? "").trim();
   return !text ? null : /^[+-]?\d+(?:[.,]\d+)?$/.test(text) ? Number(text.replace(",", ".")) : NaN;
 }
+function belegGeldEingabe(value){
+  return String(value ?? "").replace(".", ",");
+}
 function fareFromForm(values){
   const text = key => String(values[key] ?? "").trim();
   const num = key => belegZahl(values[key]);
@@ -584,6 +625,9 @@ function belegAutoMoeglich(beleg, aktiviert = false, kiBereit = false){
 function belegZeile(beleg, preise = []){
   const zustand = beleg.zustand ?? (beleg.status === "fertig" ? "erledigt" : beleg.status === "verworfen" ? "verworfen"
     : preise.length ? "pruefen" : beleg.lesefehler ? "fehler" : "ungelesen");
+  if (zustand === "ungelesen" && !beleg.datei && !preise.length) {
+    return { zeichen:"·", wort:"Datei fehlt", klasse:"neutral", info:"erneut ablegen" };
+  }
   const states = {
     hochladen:["↻", "lädt hoch …", "laufend"], dateipruefung:["↻", "wird geprüft …", "laufend"],
     lesen:["↻", "wird gelesen …", "laufend"], wartet:["·", "wartet", "neutral"],
@@ -677,6 +721,168 @@ function runView(events, groups, tools){
     return { ...group, state, tools: rows };
   });
 }
+const chartModi = { bahn:"Bahn", fernbus:"Fernbus", flug:"Flug", andere:"Andere" };
+const chartModus = mode => Object.hasOwn(chartModi, mode) ? mode : "andere";
+
+function belegChartFilter(punkte, modi, land){
+  return punkte.filter(p => modi.includes(chartModus(p.mode)) && (!land || p.land === land));
+}
+function skala(max, start, ende){
+  return wert => Math.round((start + (ende - start) * (wert / (max || 1))) * 100) / 100;
+}
+function ticks(max, anzahl = 5){
+  if (!(max > 0)) return [0];
+  const roh = max / anzahl, faktor = 10 ** Math.floor(Math.log10(roh));
+  const schritt = [1, 2, 2.5, 5, 10].find(n => roh / faktor <= n + 1e-10) * faktor;
+  return Array.from({ length:Math.floor(max / schritt + 1e-10) + 1 }, (_, i) => Number((i * schritt).toPrecision(12)));
+}
+function chartQuantile(werte, anteil = 0.5){
+  const sortiert = werte.slice().sort((a, b) => a - b);
+  if (!sortiert.length) return null;
+  const index = (sortiert.length - 1) * anteil, links = Math.floor(index);
+  return sortiert[links] + (sortiert[Math.ceil(index)] - sortiert[links]) * (index - links);
+}
+function chartZahl(n, stellen = 0){
+  return n.toLocaleString("de-DE", { maximumFractionDigits:stellen });
+}
+function chartZuWenig(anzahl){
+  return `<p class="src">Noch zu wenige Belegpreise für ein Diagramm (${esc(anzahl)} von 3).</p>`;
+}
+function chartSvg(hoehe, label, inhalt){
+  return `<svg viewBox="0 0 960 ${esc(hoehe)}" width="100%" role="img" aria-label="${esc(label)}">${inhalt}</svg>`;
+}
+function chartForm(mode, attribute){
+  if (mode === "bahn") return `<circle r="5.5" ${attribute}/>`;
+  if (mode === "fernbus") return `<rect x="-5" y="-5" width="10" height="10" ${attribute}/>`;
+  if (mode === "flug") return `<path d="M0 -6 L6 5 H-6 Z" ${attribute}/>`;
+  return `<path d="M0 -6 L6 0 L0 6 L-6 0 Z" ${attribute}/>`;
+}
+function chartMarke(punkt, x, y, beschriftung, rand){
+  const mode = chartModus(punkt.mode);
+  const klasse = ["chart-punkt", `mode-${mode}`, punkt.ausreisser ? "ausreisser" : "", punkt.geprueft ? "" : "ungeprueft"].filter(Boolean).join(" ");
+  const schule = punkt.schulLabel || punkt.school || "Schule";
+  const name = `${schule} · ${punkt.ziel || "–"} · ${chartModi[mode]} · ${belegDezimal(punkt.preis)} € je Person und Richtung · Beleg öffnen`;
+  return `<g class="${klasse}" transform="translate(${esc(x)} ${esc(y)})" role="button"
+      tabindex="0" data-act="punktOeffnen" data-id="${esc(punkt.id)}" aria-label="${esc(name)}">
+    <circle class="chart-treffer" r="11"/>
+    ${punkt.ausreisser ? chartForm(mode, 'class="chart-umriss" fill="none"') : ""}
+    ${chartForm(mode, `class="chart-mark"${punkt.ausreisser ? ' fill="none"' : ""}`)}
+    ${beschriftung ? `<text class="chart-ausreisser" x="${x > rand - 74 ? -9 : 9}" y="-8"
+      text-anchor="${x > rand - 74 ? "end" : "start"}">Ausreißer</text>` : ""}</g>`;
+}
+function chartExtrem(punkte, wert){
+  const mitte = chartQuantile(punkte.map(wert));
+  return new Set(punkte.filter(p => p.ausreisser).sort((a, b) =>
+    Math.abs(wert(b) - mitte) - Math.abs(wert(a) - mitte) || String(a.id).localeCompare(String(b.id))
+  ).slice(0, 3).map(p => p.id));
+}
+function chartVersatz(id){
+  let hash = 0;
+  for (const zeichen of String(id)) hash = (Math.imul(31, hash) + zeichen.codePointAt(0)) | 0;
+  return ((hash >>> 0) % 13 - 6) * 2;
+}
+function chartAchseX(x, links, rechts, unten, max, achsentitel, format){
+  return `<path class="chart-linie" d="M${links} ${unten}H${rechts}"/>
+    ${ticks(max).map(wert => `<text class="chart-achse" text-anchor="middle" x="${esc(x(wert))}" y="${unten + 18}">${esc(format(wert))}</text>`).join("")}
+    <text x="${(links + rechts) / 2}" y="${unten + 41}" text-anchor="middle">${esc(achsentitel)}</text>`;
+}
+function chartBudgetTreppe(stufen, key, x, y, max, label){
+  let pfad = "", ende, letzterSatz;
+  for (const stufe of stufen) {
+    const satz = stufe[key] / 2;
+    pfad += ende === stufe.vonKm ? ` V${y(satz)}` : ` M${x(stufe.vonKm)} ${y(satz)}`;
+    ende = stufe.bisKm == null ? max : stufe.bisKm + 1;
+    pfad += ` H${x(ende)}`;
+    letzterSatz = satz;
+  }
+  if (ende == null) return "";
+  const letzterX = x(ende), letzterY = y(letzterSatz);
+  const textY = letzterY + (key === "green" ? -5 : 12);
+  return `<path class="chart-treppe" data-budget="${key}" d="${esc(pfad.trim())}"/>
+    <text x="${esc(letzterX + 7)}" y="${esc(textY)}">${esc(label)}</text>`;
+}
+function chartStreu(punkte, budget, opts = {}){
+  if (punkte.length < 3) return chartZuWenig(punkte.length);
+  const stufen = budget?.stufen ?? [], letzte = stufen.at(-1);
+  const links = 92, rechts = 795, oben = 40, unten = 340;
+  const budgetEnde = letzte ? letzte.bisKm == null
+    ? letzte.vonKm + Math.max(50, letzte.vonKm * 0.125) : letzte.bisKm + 1 : 0;
+  const maxKm = punkte.reduce((max, p) => Math.max(max, p.km), Math.max(1, budgetEnde));
+  const maxPreis = punkte.reduce((max, p) => Math.max(max, p.preis),
+    stufen.reduce((max, s) => Math.max(max, s.green / 2, s.nonGreen / 2), 1)) * 1.08;
+  const x = skala(maxKm, links, rechts), y = skala(maxPreis, unten, oben);
+  const extrem = chartExtrem(punkte, p => p.preis);
+  const raster = ticks(maxPreis).map(wert =>
+    `<path class="chart-linie" d="M${links} ${y(wert)}H${rechts}"/>
+    <text class="chart-achse" x="${links - 10}" y="${y(wert) + 4}" text-anchor="end">${esc(chartZahl(wert, 2))}</text>`).join("");
+  return chartSvg(394, opts.label ?? "Belegpreise nach Luftlinie. Zwei Treppen zeigen das Erasmus-Budget für Green Travel und Non-Green.", `
+    ${raster}<path class="chart-linie" d="M${links} ${oben}V${unten}"/>
+    <text x="20" y="${(oben + unten) / 2}" text-anchor="middle" transform="rotate(-90 20 ${(oben + unten) / 2})">€ je Person und Richtung</text>
+    ${chartAchseX(x, links, rechts, unten, maxKm, "km Luftlinie", wert => chartZahl(wert, 1))}
+    ${chartBudgetTreppe(stufen, "green", x, y, maxKm, "Budget Green Travel")}
+    ${chartBudgetTreppe(stufen, "nonGreen", x, y, maxKm, "Budget Non-Green")}
+    ${punkte.map(p => chartMarke(p, x(p.km), y(p.preis), extrem.has(p.id), rechts)).join("")}`);
+}
+function chartSatz(punkte, formel, opts = {}){
+  const mitSatz = punkte.filter(p => Number.isFinite(p.satz));
+  if (mitSatz.length < 3) return chartZuWenig(mitSatz.length);
+  const zeilen = Object.entries(chartModi).flatMap(([mode, name]) => {
+    const gruppe = mitSatz.filter(p => chartModus(p.mode) === mode);
+    if (!gruppe.length) return [];
+    const werte = gruppe.filter(p => !p.ausreisser).map(p => p.satz);
+    const formelWerte = (formel ?? []).filter(r => chartModus(r.mode) === mode && (!opts.land || r.land === opts.land)
+      && Number.isFinite(r.formelSatzJeKm)).map(r => r.formelSatzJeKm);
+    return [{ name, gruppe, werte, median:chartQuantile(werte), formel:chartQuantile(formelWerte) }];
+  });
+  const links = 104, rechts = 716, unten = 12 + zeilen.length * 78;
+  const max = mitSatz.reduce((m, p) => Math.max(m, p.satz),
+    zeilen.reduce((m, z) => Math.max(m, z.formel ?? 0), 0.001));
+  const x = skala(max, links, rechts), extrem = chartExtrem(mitSatz, p => p.satz);
+  const inhalt = zeilen.map(({ name, gruppe, werte, median, formel }, index) => {
+    const y = 42 + index * 78;
+    return `<path class="chart-linie" d="M${links} ${y}H${rechts}"/>
+      <text x="${links - 12}" y="${y + 4}" text-anchor="end">${esc(name)}</text>
+      ${median == null ? "" : `<path class="chart-spannweite" d="M${x(chartQuantile(werte, 0.25))} ${y}H${x(chartQuantile(werte, 0.75))}"/>
+        ${chartMedian(median, x, y)}`}
+      ${gruppe.map(p => chartMarke(p, x(p.satz), y + chartVersatz(p.id), extrem.has(p.id), rechts)).join("")}
+      ${formel == null ? "" : `<circle class="chart-formel" data-formel="${esc(formel)}" cx="${x(formel)}" cy="${y + 25}" r="4"/>
+        <text class="chart-achse" x="${x(formel) + 8}" y="${y + 29}">Formel</text>`}
+      <text x="${rechts + 22}" y="${y + 4}">Median ${esc(median == null ? "–" : belegDezimal(median, 3) + " €/km")} · ${esc(gruppe.length)} ${gruppe.length === 1 ? "Preis" : "Preise"}</text>`;
+  }).join("");
+  return chartSvg(unten + 54, opts.label ?? "Preise je Kilometer und Person nach Verkehrsmittel, mit Median, mittleren 50 Prozent und Vergleichsformel.", `
+    ${inhalt}${chartAchseX(x, links, rechts, unten, max, "€ je km und Person", wert => chartZahl(wert, 4))}`);
+}
+function chartMedian(median, x, y){
+  const mitte = x(median);
+  return `<line class="chart-median" data-median="${esc(median)}" x1="${mitte}" y1="${y - 12}" x2="${mitte}" y2="${y + 12}"/>`;
+}
+function chartBudget(punkte, opts = {}){
+  const mitBudget = punkte.filter(p => Number.isFinite(p.anteil));
+  if (mitBudget.length < 3) return chartZuWenig(mitBudget.length);
+  const gruppen = new Map();
+  for (const p of mitBudget) {
+    if (!gruppen.has(p.land)) gruppen.set(p.land, []);
+    gruppen.get(p.land).push(p);
+  }
+  const zeilen = Array.from(gruppen, ([land, gruppe]) => ({ land, gruppe, median:chartQuantile(gruppe.map(p => p.anteil)) }))
+    .sort((a, b) => b.median - a.median || a.land.localeCompare(b.land, "de"));
+  const links = 104, rechts = 716, oben = 35, unten = oben + zeilen.length * 55;
+  const max = mitBudget.reduce((m, p) => Math.max(m, p.anteil), 1.5);
+  const x = skala(max, links, rechts), grenze = x(1), extrem = chartExtrem(mitBudget, p => p.anteil);
+  const inhalt = zeilen.map(({ land, gruppe, median }, index) => {
+    const y = oben + 27 + index * 55;
+    return `<path class="chart-linie" d="M${links} ${y}H${rechts}"/>
+      <text x="${links - 12}" y="${y + 4}" text-anchor="end">${esc(land)}</text>${chartMedian(median, x, y)}
+      ${gruppe.map(p => chartMarke(p, x(p.anteil), y + chartVersatz(p.id), extrem.has(p.id), rechts)).join("")}
+      <text x="${rechts + 22}" y="${y + 4}">${esc(gruppe.filter(p => p.anteil > 1).length)} von ${esc(gruppe.length)} über Budget</text>`;
+  }).join("");
+  return chartSvg(unten + 54, opts.label ?? "Anteil des Budgets je Land, nach Median sortiert. Rechts der 100-Prozent-Linie liegen Preise über dem Budget.", `
+    <rect class="chart-ueber-budget" x="${grenze}" y="${oben}" width="${rechts - grenze}" height="${unten - oben}"/>
+    <line class="chart-budgetgrenze" data-budgetgrenze="100" x1="${grenze}" y1="${oben}" x2="${grenze}" y2="${unten}"/>
+    <text x="${grenze}" y="${oben - 9}" text-anchor="middle">Budgetobergrenze</text>
+    ${inhalt}${chartAchseX(x, links, rechts, unten, max, "Preis in % des Budgets", wert => chartZahl(wert * 100, 1) + " %")}`);
+}
+
 /* REIN-END */
 
 function budgetSum(budget, green, large = false){
@@ -694,7 +900,8 @@ const ui = {
   kiAgain: null, kiInfo: null, mapAll: false, budgetTried: new Set(), budgetPending: new Set(),
   belegTab:"eingang", belege:null, belegStats:null, belegVisit:0, belegResult:null,
   belegImport:null, belegProgress:null, belegFilter:"alle", belegConfirm:null, belegPreview:null, belegLoadFailed:false, belegStatsFailed:false,
-  belegKiAgain:new Set(), belegKiSammel:null, belegVorlaeufig:false, belegLeseId:null
+  belegKiAgain:new Set(), belegKiSammel:null, belegVorlaeufig:false, belegLeseId:null,
+  belegChartModi:new Set(Object.keys(chartModi)), belegChartLand:""
 };
 const registeredTools = () => ui.status?.providers ?? [];
 const isOwner = () => HOST?.who()?.role === "owner";
@@ -1933,8 +2140,8 @@ function fareForm(fare, beleg, index = 1){
         ${select("Richtung", "dir", Object.entries({ ...DIR, beide:"Hin- und Rückreise" }), fare.dir ?? "hin")}
         ${select("Verkehrsmittel", "mode", Object.entries(BELEG_MODE), fare.mode ?? "bahn")}
         ${input("Von", "von", "text", 'maxlength="120"')}${input("Nach", "nach", "text", 'maxlength="120"')}
-        ${number("Betrag", "betrag")}${input("Währung", "waehrung", "text", 'maxlength="3"', fare.waehrung ?? "EUR")}
-        ${number("Kurs (leer = EZB-Kurs)", "kurs", fare.kursQuelle === "von Hand" ? fare.kurs : "")}
+        ${number("Betrag", "betrag", belegGeldEingabe(fare.betrag))}${input("Währung", "waehrung", "text", 'maxlength="3"', fare.waehrung ?? "EUR")}
+        ${number("Kurs (leer = EZB-Kurs)", "kurs", fare.kursQuelle === "von Hand" ? belegGeldEingabe(fare.kurs) : "")}
         ${number("Seite", "seite")}
         ${number("Jugendliche", "jugendliche", fare.jugendliche ?? 0)}
         ${number("Erwachsene", "erwachsene", fare.erwachsene ?? 0)}
@@ -1976,7 +2183,7 @@ function belegKorrektur(){
       : `<p>${ui.belege ? "Beleg nicht gefunden." : "Beleg wird geladen …"}</p>`}</section>`;
   const preise = ui.belege.preise.filter(f => f.beleg === beleg.id);
   const { wort, zeichen, klasse } = belegZeile(beleg, preise);
-  const input = (key, label, type, attrs) => belegField(label, belegInput(key, beleg[key], type, attrs));
+  const input = (key, label, type, attrs, value = beleg[key]) => belegField(label, belegInput(key, value, type, attrs));
   return `<section class="panel stack receipt-head">
     ${back}<h1 tabindex="-1" data-fare-focus>${esc(beleg.bezeichnung)}</h1>
     <p class="receipt-state ${esc(klasse)}"><span aria-hidden="true">${esc(zeichen)}</span> ${esc(wort)}</p>
@@ -1988,7 +2195,7 @@ function belegKorrektur(){
         ${input("bezeichnung", "Bezeichnung", "text", 'maxlength="120"')}
         ${belegField("Dokumenttyp", `<select data-f="typ">${belegSelect(Object.entries(BELEG_TYP), beleg.typ)}</select>`)}
         <div class="grid2">
-          ${input("summe", "Summe der Fahrtkosten", "text", 'inputmode="decimal"')}
+          ${input("summe", "Summe der Fahrtkosten", "text", 'inputmode="decimal"', belegGeldEingabe(beleg.summe))}
           ${input("waehrung", "Währung", "text", 'maxlength="3"')}
           ${input("seiten", "Seiten", "number", 'min="1" step="1"')}
         </div>
@@ -2028,7 +2235,7 @@ function belegAuswertungSchalter(){
   </div>`;
 }
 function belegAuswertung(){
-  const stats = ui.belegStats, schalter = belegAuswertungSchalter();
+  const stats = ui.belegStats, schalter = stats?.kennzahlen ? "" : belegAuswertungSchalter();
   if (!stats) return `<section class="panel stack">${schalter}${ui.belegStatsFailed
     ? '<button class="btn small" data-act="belegRetry">Auswertung erneut laden</button>'
     : '<p class="src">Auswertung wird geladen …</p>'}</section>`;
@@ -2068,7 +2275,8 @@ function belegAuswertung(){
   const vorlaufRows = stats.vorlauf.map(r =>
     `<tr><td>${esc(r.klasse)}</td><td>${esc(r.anzahl)}</td><td>${esc(rate(r.medianJeKm))}</td></tr>`).join("");
   const outliers = stats.ausreisser.map(fareById).filter(Boolean);
-  return `<section class="panel stack"><h2>${esc(anzahl)} ${preisText} aus ${esc(belege)} ${belegText}</h2>
+  return `<section class="panel stack">
+    ${stats.kennzahlen ? "" : `<h2>${esc(anzahl)} ${preisText} aus ${esc(belege)} ${belegText}</h2>`}
     ${schalter}${hinweis}${ausgenommen}
     <p class="src">Stand ${esc(stamp(stats.stand))} · Werkzeug Beleghistorie · intern</p></section>
     ${belegTeiltabelle("Land × Verkehrsmittel",
@@ -2083,6 +2291,91 @@ function belegAuswertung(){
       </button></li>`).join("")}</ul>` : '<p class="src">Keine Ausreißer.</p>'}</section>`;
 }
 
+function belegPunktDetails(punkt){
+  const schule = belegSchule(punkt.school);
+  return [
+    ["Schule", schule ? schulName(schule) : "–"],
+    ["Ziel", punkt.ziel || "–"],
+    ["Reisedatum", dmy(punkt.reisedatum)],
+    ["Verkehrsmittel", BELEG_MODE[punkt.mode] ?? chartModi[chartModus(punkt.mode)]],
+    ["Preis je Person und Richtung", belegDezimal(punkt.preis) + " €"],
+    ["Luftlinie", belegDezimal(punkt.km, 1) + " km"],
+    ["Satz", punkt.satz == null ? "–" : belegDezimal(punkt.satz, 3) + " €/km"],
+    ["Budgetanteil", punkt.anteil == null ? "–" : chartZahl(punkt.anteil * 100, 1) + " % des Budgets"],
+    ["Reiseweg", punkt.route || "–"]
+  ];
+}
+function belegChartTabelle(punkte){
+  const felder = belegPunktDetails({}).map(([label]) => label);
+  const spalten = [...felder, "Land", "Budget je Richtung", "Prüfstatus", "Ausreißer", "Beleg"];
+  const zeilen = punkte.map(p => {
+    const werte = [...belegPunktDetails(p).map(([, wert]) => wert), p.land,
+      p.budget == null ? "–" : belegDezimal(p.budget) + " €", p.geprueft ? "geprüft" : "ungeprüft", p.ausreisser ? "ja" : "–"];
+    return `<tr>${werte.map(wert => `<td>${esc(wert)}</td>`).join("")}
+      <td><button class="back-link" data-act="belegOeffnen" data-id="${esc(p.beleg)}">${esc(belegById(p.beleg)?.bezeichnung || "Beleg öffnen")}</button></td></tr>`;
+  }).join("");
+  return `<details class="panel" data-beleg-chart-tabelle><summary>Daten als Tabelle</summary><div class="scroll">
+    <table class="list receipt-rows"><thead><tr>${spalten.map(spalte => `<th scope="col">${esc(spalte)}</th>`).join("")}</tr></thead>
+    <tbody>${zeilen || `<tr><td colspan="${spalten.length}" class="src">Keine Belegpreise für diese Filter.</td></tr>`}</tbody></table>
+  </div></details>`;
+}
+function belegChartErgebnisse(stats, land){
+  const punkte = belegChartFilter(stats.punkte, [...ui.belegChartModi], land).map(p => {
+    const schule = belegSchule(p.school);
+    return { ...p, schulLabel:schule ? schulName(schule) : "Schule unbekannt" };
+  });
+  const legende = `<ul class="chart-legende" aria-label="Verkehrsmittel">${Object.entries(chartModi).map(([mode, name]) =>
+    `<li><svg class="mode-${mode}" viewBox="-9 -9 18 18" width="18" height="18" aria-hidden="true">
+      ${chartForm(mode, 'class="chart-mark"')}</svg>${esc(name)}</li>`).join("")}</ul>`;
+  const quelle = `Beleghistorie · intern · Stand ${stamp(stats.stand)}`;
+  const budgetQuelle = "Budget: Erasmus+-Pauschale 2027 je Person, je Richtung halbiert; Flug mit Non-Green-Satz";
+  const chart = (titel, diagramm, budget = false) => `<section class="panel stack beleg-chart">
+    <h2>${esc(titel)}</h2>${legende}<div class="chart-scroll">${diagramm}</div>
+    <p class="src">${esc(quelle)}${budget ? `<br><span title="${esc(stats.budget?.quelle)}">${esc(budgetQuelle)}</span>` : ""}</p>
+  </section>`;
+  return `${chart("Preis je Person und Richtung nach Entfernung", chartStreu(punkte, stats.budget), true)}
+    ${chart("Was kostet die Anreise effektiv?", chartSatz(punkte, stats.laender, { land }))}
+    ${chart("Wo liegen wir über dem Budget?", chartBudget(punkte), true)}
+    ${belegChartTabelle(punkte)}<div class="chart-tooltip" id="beleg-chart-tooltip" role="tooltip" hidden></div>`;
+}
+function belegDiagramme(stats){
+  const { preise, belege, medianSatz, ueberBudget, mitBudget, jahre } = stats.kennzahlen;
+  const jahresText = jahre[0] == null ? "–" : jahre[0] === jahre[1] ? jahre[0] : jahre.join("–");
+  const laender = [...new Set(stats.punkte.map(p => p.land))].sort((a, b) => a.localeCompare(b, "de"));
+  const land = laender.includes(ui.belegChartLand) ? ui.belegChartLand : "";
+  const kpis = [
+    [preise, `${preise === 1 ? "Belegpreis" : "Belegpreise"} aus ${belege} ${belege === 1 ? "Beleg" : "Belegen"}`],
+    [`Median ${belegDezimal(medianSatz, 3)}`, "€/km je Person"],
+    [`${ueberBudget} von ${mitBudget}`, "über dem Budget"],
+    [jahresText, "Reisejahre"]
+  ];
+  return `<section class="panel stack">
+    <div class="kpis chart-kpis">${kpis.map(([wert, label]) =>
+      `<div class="kpi"><b>${esc(wert)}</b><span class="src">${esc(label)}</span></div>`).join("")}</div>
+    <div class="chart-filter">
+      <fieldset><legend>Verkehrsmittel</legend><div class="row">
+        ${Object.entries(chartModi).map(([mode, name]) => `<label class="pick"><input type="checkbox" data-chart-modus="${mode}"
+          ${ui.belegChartModi.has(mode) ? "checked" : ""}> ${esc(name)}</label>`).join("")}
+      </div></fieldset>
+      ${belegField("Land", `<select data-chart-land>${belegSelect([["", "Alle"], ...laender.map(code => [code, code])], land)}</select>`)}
+      ${belegAuswertungSchalter()}
+    </div>
+  </section><div class="stack chart-ergebnisse" data-beleg-chart-ergebnisse>${belegChartErgebnisse(stats, land)}</div>`;
+}
+function belegChartTooltip(marke, event){
+  const tooltip = qs("#beleg-chart-tooltip");
+  const punkt = marke && ui.belegStats?.punkte?.find(p => p.id === marke.dataset.id);
+  if (!tooltip) return;
+  tooltip.hidden = !punkt;
+  if (!punkt) return;
+  tooltip.innerHTML = `<dl>${belegPunktDetails(punkt).map(([label, wert]) =>
+    `<div><dt>${esc(label)}</dt><dd>${esc(wert)}</dd></div>`).join("")}</dl>`;
+  const rect = marke.getBoundingClientRect();
+  const x = event?.clientX ?? rect.right, y = event?.clientY ?? rect.bottom;
+  tooltip.style.left = Math.max(8, Math.min(x + 12, innerWidth - tooltip.offsetWidth - 8)) + "px";
+  tooltip.style.top = Math.max(8, Math.min(y + 12, innerHeight - tooltip.offsetHeight - 8)) + "px";
+}
+
 function viewBelege(){
   if (ui.id) return belegKorrektur();
   const tabs = { eingang:"Belege", auswertung:"Auswertung" }, tab = ui.belegTab;
@@ -2091,7 +2384,7 @@ function viewBelege(){
       aria-pressed="${key === tab}">${esc(label)}</button>`).join("")}
   </div></section>
   ${tab === "auswertung" && ui.belegKiSammel ? `<div data-beleg-ki-sammel>${belegKiSammelPanel()}</div>` : ""}
-  ${ui.belege ? (tab === "auswertung" ? belegAuswertung() : belegEingang()) : ui.belegLoadFailed
+  ${ui.belege ? (tab === "auswertung" ? (ui.belegStats?.kennzahlen ? belegDiagramme(ui.belegStats) : "") + belegAuswertung() : belegEingang()) : ui.belegLoadFailed
     ? '<section class="panel"><button class="btn small" data-act="belegRetry">Belege erneut laden</button></section>'
     : '<section class="panel"><p class="src">Belege werden geladen …</p></section>'}`;
 }
@@ -2908,6 +3201,11 @@ async function belegLoeschen(action, button){
 
 function belegClick(button){
   const { act, id } = button.dataset;
+  if (act === "punktOeffnen"){
+    const punkt = ui.belegStats?.punkte?.find(p => p.id === id);
+    if (punkt) go("belege", punkt.beleg);
+    return true;
+  }
   if (act === "progressClose" && ui.belegProgress){
     ui.belegProgress = null;
     zeichneBelegVerarbeitung();
@@ -2984,6 +3282,18 @@ function bindBelege(){
     void belegAblegen(Array.from(event.dataTransfer.files));
   });
   view.addEventListener("change", event => {
+    const modus = event.target.dataset.chartModus;
+    if (modus || event.target.hasAttribute("data-chart-land")){
+      if (modus && event.target.checked) ui.belegChartModi.add(modus);
+      if (modus && !event.target.checked) ui.belegChartModi.delete(modus);
+      const land = qs("[data-chart-land]", view).value;
+      if (!modus) ui.belegChartLand = land;
+      const ergebnisse = qs("[data-beleg-chart-ergebnisse]", view);
+      const offen = qs("[data-beleg-chart-tabelle]", ergebnisse).open;
+      ergebnisse.innerHTML = belegChartErgebnisse(ui.belegStats, land);
+      qs("[data-beleg-chart-tabelle]", ergebnisse).open = offen;
+      return;
+    }
     if (event.target.dataset.act === "belegAuto"){
       const auto = belegAutoEinstellung(), einschalten = event.target.checked;
       if (auto && !einschalten){
@@ -3005,7 +3315,29 @@ function bindBelege(){
     if (event.target.dataset.f === "besonderheit" && event.target.value === "lehrerwechsel") qs("[data-f=zaehlt]", form).checked = false;
     if (event.target.dataset.f === "seite") void showBelegPreview(event.target.value);
   });
+  const punktMarke = element => element?.closest?.('[data-act="punktOeffnen"]');
+  view.addEventListener("pointerover", event => {
+    const marke = punktMarke(event.target);
+    if (marke && marke !== punktMarke(event.relatedTarget)) belegChartTooltip(marke, event);
+  });
+  view.addEventListener("pointerout", event => {
+    const marke = punktMarke(event.target);
+    if (marke && marke !== punktMarke(event.relatedTarget)) belegChartTooltip(punktMarke(document.activeElement));
+  });
+  view.addEventListener("focusout", event => {
+    if (punktMarke(event.target)) belegChartTooltip(null);
+  });
+  view.addEventListener("keydown", event => {
+    const marke = punktMarke(event.target);
+    if (marke && event.key === "Enter"){
+      event.preventDefault();
+      belegClick(marke);
+    }
+    if (event.key === "Escape") belegChartTooltip(null);
+  });
   view.addEventListener("focusin", event => {
+    const marke = punktMarke(event.target);
+    if (marke) belegChartTooltip(marke);
     const card = event.target.closest("[data-fare-form]");
     if (card && !card.contains(event.relatedTarget)) void showBelegPreview(qs("[data-f=seite]", card).value);
   });

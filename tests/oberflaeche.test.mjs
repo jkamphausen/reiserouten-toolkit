@@ -126,7 +126,8 @@ test('Preisangaben führen Werkzeug, Status und Stand nur einmal auf', () => {
 });
 
 const belegFunktion = (name) => vm.runInNewContext(`(() => { ${rein?.[1] ?? ''}; return ${name}; })()`, {
- crypto: globalThis.crypto
+ crypto: globalThis.crypto,
+ esc:value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c])
 });
 
 test('belegArt unterscheidet unterstützte Dateitypen und unbekannte Dateien', () => {
@@ -334,9 +335,15 @@ test('Belegformular zeigt unter Projektwoche die Fundstelle des historischen Zie
   D:{ schools:[], events:[] }, ev:() => undefined, canEdit:() => false,
   belegBerechnet:() => '', DIR:{}, BELEG_MODE:{}, BELEG_BESONDERHEIT:{}, BELEG_KONFIDENZ_MIN:0.8
  });
- const content = render({ event:null, ziel:{ name:'Ziel', lat:50, lon:10 },
+ const content = render({ event:null, betrag:1461.86, kurs:0.92, kursQuelle:'von Hand', ziel:{ name:'Ziel', lat:50, lon:10 },
   felder:{ event:{ fundstelle:'Ort wie Projektwoche <West>, anderes Jahr', konfidenz:0.8 } } }, { id:'blg-1' });
  assert.match(content, /Projektwoche<\/span><select data-f="event">[\s\S]*?<\/select><span class="src">\s*Ort wie Projektwoche &lt;West&gt;, anderes Jahr · 80 %/);
+ assert.match(content, /data-f="betrag" value="1461,86"/);
+ assert.match(content, /data-f="kurs" value="0,92"/);
+ assert.match(html, /belegGeldEingabe\(beleg\.summe\)/);
+ for (const eingabe of ['1461,86', '1461.86']) {
+  assert.equal(belegFunktion('fareFromForm')({ betrag:eingabe }).fare.betrag, 1461.86);
+ }
 });
 
 test('Verarbeitung zeigt alle Zustände mit Wort und Zeichen und benennt den ersten Fehler', () => {
@@ -346,13 +353,18 @@ test('Verarbeitung zeigt alle Zustände mit Wort und Zeichen und benennt den ers
   ['fehler', 'Fehler', '!'], ['pruefen', 'Braucht Korrektur', '!'], ['ungelesen', 'ungelesen', '·'],
   ['erledigt', 'erledigt', '✓'], ['verworfen', 'verworfen', '–']
  ]) {
-  const r = belegZeile({ zustand, lesefehler:'Datei nicht lesbar' }, []);
+  const r = belegZeile({ zustand, datei:{}, lesefehler:'Datei nicht lesbar' }, []);
   assert.deepEqual([r.wort, r.zeichen], [wort, zeichen]);
   assert.ok(r.klasse);
  }
  assert.equal(belegZeile({ zustand:'fehler', lesefehler:'Datei nicht lesbar' }, []).info, 'Datei nicht lesbar');
  assert.equal(belegZeile({ zustand:'pruefen' }, [{ hinweise:['Zielort fehlt'] }]).info, 'Zielort fehlt');
  assert.match(belegZeile({ zustand:'erledigt', summe:1461.86, waehrung:'EUR' }, [{}, {}]).info, /2 Preise · 1\.461,86 €/);
+});
+
+test('Verarbeitung bietet bei einem ungelesenen Beleg ohne Datei erneutes Ablegen an', () => {
+ const zeile = belegFunktion('belegZeile')({ zustand:'ungelesen' });
+ assert.deepEqual([zeile.wort, zeile.klasse, zeile.info], ['Datei fehlt', 'neutral', 'erneut ablegen']);
 });
 
 test('Automatisches Lesen braucht Zustimmung, verfügbare KI und eine geeignete Datei', () => {
@@ -374,4 +386,93 @@ test('Korrekturansicht hat eine direkte Route und ersetzt alte Prüflistenaktion
  assert.match(html, /go\("belege", id\)/);
  assert.match(html, /belegKorrektur\(/);
  assert.doesNotMatch(html, /function belegPruefliste\(|Alle Belege|data-act="fareShowChecked"/);
+});
+
+const diagrammPunkte = [
+ { id:'p1', beleg:'b1', school:'s1', schulLabel:'Schule <West> – Stadt (DE)', ziel:'Ziel', land:'DE',
+  mode:'bahn', km:100, preis:5, satz:0.05, anteil:0.5, reisedatum:'2026-01-01', geprueft:true },
+ { id:'p2', beleg:'b2', land:'DE', mode:'bahn', km:200, preis:20, satz:0.1, anteil:1, geprueft:true },
+ { id:'p3', beleg:'b2', land:'DE', mode:'bahn', km:300, preis:45, satz:0.15, anteil:1.5, geprueft:false },
+ { id:'p4', beleg:'b2', land:'DE', mode:'bahn', km:400, preis:160, satz:0.4, anteil:2, ausreisser:true, geprueft:true }
+];
+const diagrammBudget = { stufen:[
+ { vonKm:10, bisKm:99, green:56, nonGreen:28 },
+ { vonKm:100, bisKm:499, green:285, nonGreen:211 },
+ { vonKm:500, bisKm:null, green:417, nonGreen:309 }
+] };
+
+test('Diagrammskala bildet Null, Mitte und Maximum ab und liefert wenige runde Achsenmarken', () => {
+ const skala = belegFunktion('skala'), ticks = belegFunktion('ticks');
+ const x = skala(10, 20, 120), y = skala(10, 120, 20);
+ assert.deepEqual([x(0), x(5), x(10), y(5)], [20, 70, 120, 70]);
+ assert.deepEqual(Array.from(ticks(10, 5)), [0, 2, 4, 6, 8, 10]);
+ assert.deepEqual(Array.from(ticks(0.3, 3)), [0, 0.1, 0.2, 0.3]);
+});
+
+test('Streudiagramm zeigt alle Marken, jede Budgetstufe und maskiert Daten', () => {
+ const svg = belegFunktion('chartStreu')(diagrammPunkte, diagrammBudget);
+ assert.match(svg, /<svg[^>]*viewBox="0 0 960 \d+"[^>]*width="100%"[^>]*role="img"[^>]*aria-label=/);
+ assert.equal((svg.match(/data-act="punktOeffnen"/g) ?? []).length, diagrammPunkte.length);
+ for (const name of ['green', 'nonGreen']) {
+  const path = svg.match(new RegExp(`data-budget="${name}" d="([^"]+)"`))[1];
+  assert.equal((path.match(/H/g) ?? []).length, diagrammBudget.stufen.length);
+ }
+ assert.match(svg, /class="chart-punkt mode-bahn ausreisser"[^>]*>[\s\S]*?class="chart-mark"[^>]*fill="none"/);
+ assert.match(svg, /class="chart-punkt mode-bahn ungeprueft"/);
+ assert.match(svg, /Schule &lt;West&gt;/);
+ assert.doesNotMatch(svg, /Schule <West>/);
+ assert.equal((svg.match(/>Ausreißer<\/text>/g) ?? []).length, 1);
+ assert.match(svg, /Budget Green Travel/);
+ assert.match(svg, /Budget Non-Green/);
+});
+
+test('Satzdiagramm platziert den Median ohne Ausreißer und beschriftet die Formel', () => {
+ const svg = belegFunktion('chartSatz')(diagrammPunkte, [
+  {mode:'bahn', land:'DE', formelSatzJeKm:0.12}, {mode:'bahn', land:'FR', formelSatzJeKm:0.18}
+ ]);
+ assert.match(svg, /data-median="0\.1" x1="257"[^>]*x2="257"/);
+ assert.match(svg, /Median 0,100 €\/km · 4 Preise/);
+ assert.match(svg, /data-formel="0\.15"/);
+ assert.match(svg, />Formel<\/text>/);
+});
+
+test('Budgetdiagramm markiert 100 Prozent und sortiert die Länder nach dem Median', () => {
+ const punkte = [...diagrammPunkte.map(p => ({ ...p, land:'DE' })), { ...diagrammPunkte[0], id:'fr', land:'FR', anteil:1.75 }];
+ const svg = belegFunktion('chartBudget')(punkte);
+ assert.match(svg, /data-budgetgrenze="100" x1="410"[^>]*x2="410"/);
+ assert.match(svg, /Budgetobergrenze/);
+ assert.match(svg, /2 von 4 über Budget/);
+ assert.ok(svg.indexOf('>FR</text>') < svg.indexOf('>DE</text>'));
+});
+
+test('Diagramme weisen bei weniger als drei nutzbaren Punkten auf die Mindestzahl hin', () => {
+ const klein = diagrammPunkte.slice(0, 2);
+ const args = [
+  ['chartStreu', klein, diagrammBudget],
+  ['chartSatz', [...klein, { ...diagrammPunkte[2], satz:null }], []],
+  ['chartBudget', [...klein, { ...diagrammPunkte[2], anteil:null }]]
+ ];
+ for (const [name, ...params] of args) {
+  const result = belegFunktion(name)(...params);
+  assert.match(result, /Noch zu wenige Belegpreise für ein Diagramm \(2 von 3\)\./);
+  assert.doesNotMatch(result, /<svg/);
+ }
+});
+
+test('Diagramme haben die festen Farben in beiden Farbschemata und öffnen den Preis per Enter', () => {
+ const palette = (bahn, bus, flug) => new RegExp(
+  `--mode-bahn:\\s*${bahn};\\s*--mode-fernbus:\\s*${bus};\\s*--mode-flug:\\s*${flug};\\s*--mode-andere:\\s*var\\(--muted\\)`, 'g');
+ assert.equal((html.match(palette('#1baf7a','#2a78d6','#eb6834')) ?? []).length, 1);
+ assert.equal((html.match(palette('#199e70','#3987e5','#d95926')) ?? []).length, 2);
+ assert.match(html, /tabindex="0" data-act="punktOeffnen"/);
+ assert.match(html, /event\.key === "Enter"[\s\S]*?belegClick\(marke\)/);
+ assert.match(html, /act === "punktOeffnen"[\s\S]*?go\("belege", punkt\.beleg\)/);
+});
+
+test('Modus- und Landfilter wählen dieselben Punkte für Diagramme und Datentabelle', () => {
+ const filter = belegFunktion('belegChartFilter');
+ const data = [...diagrammPunkte, { ...diagrammPunkte[0], id:'fr', land:'FR', mode:'pkw' }];
+ assert.deepEqual(Array.from(filter(data, ['bahn'], 'DE'), p => p.id), ['p1','p2','p3','p4']);
+ assert.deepEqual(Array.from(filter(data, ['andere'], ''), p => p.id), ['fr']);
+ assert.deepEqual(Array.from(filter(data, [], ''), p => p.id), []);
 });
