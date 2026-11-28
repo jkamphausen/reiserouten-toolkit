@@ -25,7 +25,7 @@ async function week(env) {
 }
 
 test('Register führt alle Werkzeuge mit vollständig beschriebenen Regeln', () => {
-	assert.deepEqual(Object.keys(q.Q).sort(), 'transitous formel links manuell belege_historie tarifregel duffel aerodatabox serpapi_flights regiojet db_vendo ors_strasse reisebus_modell pkw_modell ki_recherche'.split(' ').sort());
+	assert.deepEqual(Object.keys(q.Q).sort(), 'transitous formel links manuell belege_historie ezb_kurs tarifregel duffel aerodatabox serpapi_flights regiojet db_vendo ors_strasse reisebus_modell pkw_modell ki_recherche'.split(' ').sort());
 	for (const c of Object.values(q.Q)) {
 		for (const field of 'name kategorie rechtsstatus liefert reihenfolge an modul lauf nur_auf_klick schluessel abstand_ms tageslimit monatslimit cache_stunden kosten_cent_je_aufruf monatsdeckel_cent'.split(' ')) assert.ok(Object.hasOwn(c, field), field);
 		if (c.rechtsstatus === 'inoffiziell') assert.equal(c.an, false);

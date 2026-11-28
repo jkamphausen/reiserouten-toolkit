@@ -28,6 +28,17 @@ const OFFLINE = { type: 'boolean', description: 'true = nichts im Netz anfragen,
 const PRICE_RULE = 'Jeder Preis in der Antwort trägt source (Quelle), at (Abfragezeit) und status. Rangfolge: manuell, abgefragt, hochgerechnet, beleg (aus Belegen), tarif (Tarifregel), ki, schaetzung. Preise ohne Betrag bleiben nicht_veroeffentlicht oder nicht_verfuegbar.';
 const obj = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false });
 
+const enumOf = (...values) => ({ type: 'string', enum: values });
+const nullable = (type) => ({ type: [type, 'null'] });
+const BELEG = str('ID des Belegs');
+const FARE = str('ID des Belegpreises');
+const WAEHRUNG = { type: ['string', 'null'], pattern: '^[A-Z]{3}$' };
+const BELEG_DATEN = {
+	bezeichnung: str('Kurze Bezeichnung ohne Dateinamen oder Namen von Personen'),
+	typ: enumOf('ticket', 'rechnung', 'buchung', 'angebot', 'liste', 'unbekannt'),
+	seiten: nullable('integer'), summe: nullable('number'), waehrung: WAEHRUNG
+};
+
 const TOOLS = [
 	{ name: 'list_events', writes: false, description: 'Listet alle Projektwochen mit Zielort, Zeitraum, Anzahl Schulen und Personen. Erster Schritt, um die ID einer Projektwoche zu finden. Ändert nichts.', inputSchema: obj({}) },
 	{
@@ -39,7 +50,9 @@ const TOOLS = [
 			station: { type: ['object', 'null'], description: 'Zielbahnhof {name, id, lat, lon} aus resolve_place, oder null', properties: { name: { type: 'string' }, id: { type: 'string' }, lat: { type: 'number' }, lon: { type: 'number' } } },
 			airports: { type: 'array', items: { type: 'string' }, description: 'Zielflughäfen als IATA-Kürzel, z. B. ["HAM"]' },
 			arrivalDate: str('Anreisetag JJJJ-MM-TT'), departureDate: str('Abreisetag JJJJ-MM-TT'), latestArrival: str('späteste Ankunft HH:MM (Standard 18:00)'), earliestDeparture: str('früheste Abfahrt HH:MM (Standard 09:00)'),
-			flightFromHours: { type: 'number', description: 'Flüge erst prüfen, wenn die Bahn so viele Stunden braucht (Standard 12)' }, programYear: { type: 'integer', description: 'Erasmus-Programmjahr (Standard: Jahr der Anreise)' }
+			flightFromHours: { type: 'number', description: 'Flüge erst prüfen, wenn die Bahn so viele Stunden braucht (Standard 12)' }, programYear: { type: 'integer', description: 'Erasmus-Programmjahr (Standard: Jahr der Anreise)' },
+			schlusszahlung: { ...nullable('string'), description: 'Datum der Schlusszahlung (JJJJ-MM-TT)' },
+			zuschussBis60000: { type: 'boolean', description: 'Für Zuschüsse bis 60.000 EUR beträgt die Löschfrist drei Jahre' }
 		})
 	},
 	{
@@ -70,8 +83,8 @@ const TOOLS = [
 	},
 	{
 		name: 'fetch_prices', writes: true,
-		description: 'Ruft den Preis einer Option bei einem Werkzeug ab. Standard ist formel (eigene Berechnung). tarifregel prüft Pauschaltickets für die Bahnverbindung. Die Antwort nennt auch, warum ein Werkzeug übersprungen wurde. ' + PRICE_RULE,
-		inputSchema: obj({ option: OPTION, source: str('Werkzeugkennung, Standard formel'), run: RUN }, ['option'])
+		description: 'Ruft den Preis einer Option bei einem Werkzeug ab. Standard ist formel (eigene Berechnung). tarifregel prüft Pauschaltickets für die Bahnverbindung. belege_historie berechnet einen Median aus geprüften Belegen. Die Antwort nennt auch, warum ein Werkzeug übersprungen wurde. ' + PRICE_RULE,
+		inputSchema: obj({ option: OPTION, source: str('Werkzeugkennung, Standard formel'), provider: str('Alternative zu source'), run: RUN }, ['option'])
 	},
 	{
 		name: 'set_manual_price', writes: true,
@@ -82,6 +95,40 @@ const TOOLS = [
 	{ name: 'select_option', writes: true, description: 'Markiert eine Option als Vorschlag für ihre Gruppe und Richtung (je Richtung genau eine; die bisherige Auswahl wird aufgehoben). selected: false hebt die Auswahl auf. Der Vorschlag wird im Vergleich und im Reisevorschlag verwendet.', inputSchema: obj({ option: OPTION, selected: { type: 'boolean' } }, ['option']) },
 	{ name: 'render_proposal', writes: false, description: 'Erzeugt aus der Textvorlage den Entwurf eines Reisevorschlags für eine Gruppe: Verbindung, Umstiege, Preis mit Stand und Status, Buchungslink, Budget. Nur Text zum Weiterbearbeiten – nichts wird gespeichert oder versendet. Ändert nichts.', inputSchema: obj({ group: GROUP }, ['group']) },
 	{ name: 'export_event', writes: false, description: 'Schreibt die Vergleichsliste einer Projektwoche als Excel-Datei auf diesen Rechner und gibt Pfad und Zeilenzahl zurück. Ohne path landet die Datei im aktuellen Ordner. Ändert keine Daten des Toolkits.', inputSchema: obj({ event: EVENT, path: str('Zielpfad der .xlsx-Datei') }, ['event']) },
+	{ name: 'receipt_add', writes: true, description: 'Erfasst die Metadaten eines lokalen Belegs oder meldet eine Dublette. Dateinamen und Originaldatei bleiben lokal.',
+		inputSchema: obj({ sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }, art: enumOf('pdf', 'bild', 'email', 'excel', 'sonstig'),
+			...BELEG_DATEN, run: RUN }, ['sha256', 'art']) },
+	{ name: 'receipt_update', writes: true, description: 'Ändert die Metadaten eines Belegs.',
+		inputSchema: obj({ beleg: BELEG, ...BELEG_DATEN, status: enumOf('neu', 'pruefen', 'fertig', 'verworfen'), run: RUN }, ['beleg']) },
+	{ name: 'receipt_delete', writes: true, description: 'Löscht einen Beleg und seine Belegpreise.',
+		inputSchema: obj({ beleg: BELEG, run: RUN }, ['beleg']) },
+	{ name: 'fare_put', writes: true, description: 'Erfasst oder ändert die Preisfelder eines Belegs. Keine Personennamen übergeben. '
+		+ 'Beim Ändern genügen die ID des Belegpreises und die geänderten Felder. Die Buchungsnummer wird nur als Hash gespeichert.',
+		inputSchema: obj({
+			fare: obj({
+				id: FARE, beleg: BELEG, seite: nullable('integer'), school: nullable('string'), event: nullable('string'),
+				ziel: { ...obj({ name: str('Zielort'), lat: { type: 'number' }, lon: { type: 'number' } }, ['name', 'lat', 'lon']),
+					type: ['object', 'null'] },
+				dir: enumOf('hin', 'rueck', 'beide'), mode: enumOf('bahn', 'fernbus', 'flug', 'reisebus', 'pkw', 'sonstig'),
+				von: str('Abfahrtsort'), nach: str('Ankunftsort'), betrag: { type: 'number' },
+				waehrung: { type: 'string', pattern: '^[A-Z]{3}$' }, kurs: nullable('number'),
+				jugendliche: { type: 'integer' }, erwachsene: { type: 'integer' }, tarif: str('Tarifname'),
+				gruppentarif: nullable('boolean'), buchungsdatum: nullable('string'), reisedatum: str('JJJJ-MM-TT'),
+				herkunft: enumOf('hand', 'tabelle', 'ki'),
+				felder: { type: 'object', additionalProperties: obj({
+					fundstelle: str('Seite oder Tabellenzelle'), konfidenz: { type: 'number', minimum: 0, maximum: 1 }
+				}, ['fundstelle', 'konfidenz']) },
+				geprueft: { type: 'boolean' }, notiz: str('Kurze Notiz ohne Personennamen')
+			}),
+			bookingNumber: nullable('string'), allowDuplicate: { type: 'boolean' }, run: RUN
+		}, ['fare']) },
+	{ name: 'fare_delete', writes: true, description: 'Löscht einen Belegpreis.',
+		inputSchema: obj({ fare: FARE, run: RUN }, ['fare']) },
+	{ name: 'receipt_import', writes: true, description: 'Importiert Belegpreise aus CSV-Text oder einer Base64-kodierten Excel-Tabelle.',
+		inputSchema: obj({ beleg: BELEG, csv: str('CSV-Text'), xlsx: str('Excel-Tabelle als Base64'), run: RUN }, ['beleg']) },
+	{ name: 'receipt_template', writes: false, description: 'Liefert die CSV-Vorlage für den Belegpreis-Import.', inputSchema: obj({}) },
+	{ name: 'receipts', writes: false, description: 'Listet Belege, Belegpreise und die Prüfliste.', inputSchema: obj({}) },
+	{ name: 'receipt_stats', writes: false, description: 'Liefert die Auswertung geprüfter Belegpreise und den Stand.', inputSchema: obj({}) },
 	{ name: 'provider_status', writes: false, description: 'Listet Werkzeuge, ihren Status, Schalter, Verbrauch und Beispiele.',
 		inputSchema: obj({ event: EVENT }) },
 	{ name: 'set_provider', writes: true, description: 'Setzt den Schalter des Arbeitsbereichs oder der Projektwoche. null löscht den Schalter.',
@@ -90,7 +137,7 @@ const TOOLS = [
 		inputSchema: obj({ provider: str('Werkzeugkennung'), input: { type: 'object', properties: {
 			von: { type: 'object' }, nach: { type: 'object' }, datum: str('JJJJ-MM-TT'), zeit: str('HH:MM'),
 			richtung: { enum: ['hin', 'rueck'] }, verkehrsmittel: { enum: ['bahn', 'fernbus', 'flug'] },
-			personen: { type: 'object' }, zeitzone: str('IANA-Zeitzone am Ziel'),
+			personen: { type: 'object' }, waehrung: { type: 'string', pattern: '^[A-Z]{3}$' }, zeitzone: str('IANA-Zeitzone am Ziel'),
 			verbindung: { type: 'object', description: 'Für tarifregel: ab, an (ISO-Zeit) und abschnitte mit produkt, vonHalt, nachHalt und zeitzone' }
 		}, required: ['von', 'nach', 'datum'], additionalProperties: false }, event: EVENT, fresh: FRESH, run: RUN }, ['provider']) },
 	{ name: 'run_log', writes: false, description: 'Liest Ereignisse des Laufs, optional erst nach der angegebenen ID.',
@@ -101,9 +148,9 @@ const TOOLS = [
 		inputSchema: obj({ event: EVENT, limit: { type: 'integer', minimum: 1, maximum: 100 } }, ['event']) },
 	{
 		name: 'run_event', writes: true,
-		description: 'Berechnet Budget, Verbindungen, Schätzpreise und anwendbare Nahverkehrstarife für die Projektwoche. Fortsetzungen verwenden dieselbe UUID und after. ' + PRICE_RULE,
+		description: 'Berechnet Budget, Verbindungen, Schätzpreise, anwendbare Nahverkehrstarife und Belegpreise für die Projektwoche. Fortsetzungen verwenden dieselbe UUID und after. ' + PRICE_RULE,
 		inputSchema: obj({ event: EVENT, group: GROUP, run: RUN, after: str('Fortsetzen hinter dieser Gruppe'),
-			only: { enum: ['transitous', 'formel', 'tarifregel'] }, fresh: FRESH, offline: OFFLINE }, ['event'])
+			only: { enum: ['transitous', 'formel', 'tarifregel', 'belege_historie'] }, fresh: FRESH, offline: OFFLINE }, ['event'])
 	}
 ];
 

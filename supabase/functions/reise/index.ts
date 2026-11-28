@@ -16,7 +16,7 @@
  * Umgebung der Function (lokal supabase/functions/.env), nie aus dem Code.
  */
 import { createClient } from 'npm:@supabase/supabase-js@2.49.4';
-import { Fail, type AnyDoc, type Env, type Kind, type Store } from '../_shared/reise/modell.ts';
+import { Fail, type AnyDoc, type Beleg, type Env, type Kind, type Store } from '../_shared/reise/modell.ts';
 import { Q } from '../_shared/reise/quellen.ts';
 import { TOOLS } from '../_shared/reise/werkzeuge.ts';
 
@@ -60,7 +60,10 @@ async function rpc<T = unknown>(fn: string, args: Record<string, unknown>): Prom
 }
 
 type Meta = { id: string; key: string; version: number; deleted: boolean; data?: AnyDoc };
-const TITLE: Record<Kind, (d: AnyDoc) => string> = { event: (d) => (d as { name: string }).name, school: (d) => (d as { name: string }).name, group: () => '', option: () => '' };
+const TITLE: Record<Kind, (d: AnyDoc) => string> = {
+	event: (d) => (d as { name: string }).name, school: (d) => (d as { name: string }).name,
+	group: () => '', option: () => '', beleg: (d) => (d as Beleg).bezeichnung, belegpreis: () => ''
+};
 
 /** Speicher eines Auftrags: Dokumente über die geprüften api-Funktionen, mit Versionsprüfung. */
 function makeStore(user: string, ws: string): Store {

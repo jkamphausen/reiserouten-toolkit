@@ -4,10 +4,10 @@
  *
  * Keine KI: Auswahl, Sortierung, Schätzung und Texte folgen den Regeln in config/*.json.
  */
-import { bestPrice, Fail, validate, type AnyDoc, type Env, type Event, type Group, type Kind, type Leg, type Option, type Price, type School, type Station } from './modell.ts';
+import { BELEG_MODES, belegDatum, belegHash, bestPrice, Fail, validate, type Beleg, type Belegpreis, type LogState, type AnyDoc, type Env, type Event, type Group, type Kind, type Leg, type Option, type Price, type School, type Station } from './modell.ts';
 import {
 	bookingLinks, geocode, isRailStop, MODULE, providerInfo, Q, runId, runTool, startRun, statusSnapshot,
-	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf
+	type Abschluss, type Eingabe, type Ergebnis, type Itinerary, type Lauf, type Referenzkurs
 } from './quellen.ts';
 import {
 	addDays, airport, airportsNear, budget, comparisonDate, dayNote, DIRS, EINST, ERASMUS, flightMinutes, flightRestriction, hash, haversine,
@@ -15,6 +15,8 @@ import {
 } from './rechnen.ts';
 import { fromBase64, parseCsv, readImport, readXlsx, SPALTEN, toBase64, writeXlsx } from './tabelle.ts';
 import { compare, exportTable, fmtDate, MODE_NAME, proposal } from './vergleich.ts';
+
+import { belegAuswertung, belegStatistik, dublette, loeschfrist, pruefeBelegpreis, rechneBelegpreis } from './belege.ts';
 
 import type { TarifPreis } from './tarif.ts';
 
@@ -389,6 +391,253 @@ async function tariffsForDirection(db: Db, env: Env, g: Group, school: School, e
 }
 
 
+// ---------- Belege ----------
+const BELEG_LIMIT = 1000;
+const PREIS_LIMIT = 2000;
+const BELEG_FELDER = ['bezeichnung', 'typ', 'seiten', 'summe', 'waehrung', 'status'] as const;
+const PREIS_FELDER = ('id beleg seite school event ziel dir mode von nach betrag waehrung kurs jugendliche erwachsene '
+	+ 'tarif gruppentarif buchungsdatum reisedatum herkunft felder geprueft notiz').split(' ');
+const BELEG_SPALTEN = ('schule ziel richtung verkehrsmittel von nach betrag waehrung jugendliche erwachsene tarif '
+	+ 'gruppentarif buchungsdatum reisedatum buchungsnummer seite').split(' ');
+const belegOf = (db: Db, id: unknown) => db.get<Beleg>('beleg', id, 'Beleg');
+
+function stufe(env: Env, lauf: Lauf, beleg: Beleg) {
+	return (name: string, state: LogState, summary: string, start: number) => env.store.log({
+		run: lauf.run, event: lauf.event ?? null, group: lauf.group ?? null, provider: 'belege_historie',
+		job: `Beleg ${beleg.bezeichnung}: ${name}`, state, summary, ms: Math.max(0, Date.now() - start),
+		costCents: 0, cached: false
+	});
+}
+
+async function buchungHash(raw: unknown): Promise<string | null> {
+	if (raw === null || raw === '') return null;
+	const nummer = S(raw, 'Buchungsnummer', 300).replace(/\s+/g, '').toUpperCase();
+	const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(nummer));
+	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function belegHinweise(fare: Belegpreis, beleg: Beleg, preise: readonly Belegpreis[]): string[] {
+	const hinweise = pruefeBelegpreis(fare, { beleg, alleDesBelegs: preise });
+	if (fare.herkunft === 'tabelle' && !fare.school) hinweise.push('Schule nicht zugeordnet');
+	if (fare.herkunft === 'tabelle' && !fare.event) hinweise.push('Projektwoche nicht zugeordnet');
+	return hinweise;
+}
+
+async function aktualisiereBeleg(db: Db, beleg: Beleg, statusNeu = true) {
+	const preise = (await db.all<Belegpreis>('belegpreis')).filter((f) => f.beleg === beleg.id);
+	const status = preise.length === 0 ? 'neu' : preise.every((f) => f.geprueft) ? 'fertig' : 'pruefen';
+	for (const f of preise) {
+		f.hinweise = belegHinweise(f, beleg, preise);
+		await db.save('belegpreis', f);
+	}
+	if (statusNeu) await db.save('beleg', { ...beleg, status });
+}
+
+async function speichereBelegpreis(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf) {
+	const log = stufe(env, lauf, beleg);
+	let start = Date.now();
+	const input = p.fare as Partial<Belegpreis>;
+	let fare: Belegpreis;
+	let geprueft: boolean;
+	let old: Belegpreis | undefined;
+	try {
+		if (!input || typeof input !== 'object' || Array.isArray(input)
+			|| Object.keys(input).some((key) => !PREIS_FELDER.includes(key))) throw new Fail('Belegpreis enthält unbekannte Felder.');
+		if (input.id !== undefined) old = await db.get<Belegpreis>('belegpreis', input.id, 'Belegpreis');
+		if (old && old.beleg !== beleg.id) throw new Fail('Belegpreis gehört zu einem anderen Beleg.');
+		if (!old && (await db.all('belegpreis')).length >= PREIS_LIMIT) throw new Fail('Höchstens 2000 Belegpreise je Arbeitsbereich.');
+		const defaults = {
+			id: `bp-${crypto.randomUUID()}`, seite: null, school: null, event: null, ziel: null,
+			von: '', nach: '', waehrung: 'EUR', tarif: '', gruppentarif: null, buchungsdatum: null,
+			herkunft: 'hand', felder: {}, notiz: '', geprueft: false
+		};
+		const gleicherKurs = old && (input.waehrung === undefined || input.waehrung === old.waehrung);
+		const manuellerKurs = input.kurs === undefined && gleicherKurs && old?.kursQuelle === 'von Hand' ? old.kurs : input.kurs;
+		const booking = p.bookingNumber === undefined ? old?.buchungHash ?? null : await buchungHash(p.bookingNumber);
+		fare = {
+			...defaults, ...old, ...input, beleg: beleg.id, kurs: manuellerKurs === undefined ? null : manuellerKurs,
+			kursDatum: null, kursQuelle: null, buchungHash: booking, betragEur: null, proPersonEur: null,
+			km: null, vorlaufTage: null, hinweise: [], at: env.now().toISOString()
+		} as Belegpreis;
+		geprueft = fare.geprueft;
+		if (typeof geprueft !== 'boolean') throw new Fail('geprueft muss ein Schalter sein.');
+		fare.geprueft = false;
+		const why = validate('belegpreis', fare);
+		if (why) throw new Fail(why);
+	} catch (err) {
+		await log('Felder', 'fehler', 'Belegpreis konnte nicht übernommen werden', start);
+		throw err;
+	}
+	await log('Felder', 'ok', 'Preisfelder geprüft', start);
+	start = Date.now();
+	const preise = await db.all<Belegpreis>('belegpreis');
+	const duplicate = dublette(preise, fare);
+	if (duplicate && p.allowDuplicate !== true) {
+		await log('Dublette', 'fehler', `Mögliche Dublette von ${duplicate.id}`, start);
+		throw new Fail(`Mögliche Dublette von ${duplicate.id}.`, 409);
+	}
+	await log('Dublette', duplicate ? 'ok' : 'leer', duplicate ? 'Dublette bestätigt' : 'Keine Dublette gefunden', start);
+	start = Date.now();
+	let school: School | null;
+	try {
+		school = fare.school ? await db.get<School>('school', fare.school, 'Schule') : null;
+		const event = fare.event ? await db.get<Event>('event', fare.event, 'Projektwoche') : null;
+		if (input.ziel === undefined && event && (!fare.ziel || input.event !== undefined && old?.event !== event.id)) {
+			fare.ziel = { name: event.place, lat: event.lat, lon: event.lon };
+		}
+		lauf.event = event?.id;
+	} catch (err) {
+		await log('Zuordnung', 'fehler', 'Zuordnung ungültig', start);
+		throw err;
+	}
+	await log('Zuordnung', school && fare.ziel ? 'ok' : 'leer',
+		school && fare.ziel ? 'Schule und Zielort zugeordnet' : 'Schule oder Zielort offen', start);
+	start = Date.now();
+	const datum = fare.buchungsdatum ?? fare.reisedatum;
+	if (fare.kurs !== null) {
+		fare.kursDatum = datum;
+		fare.kursQuelle = 'von Hand';
+	} else if (fare.waehrung !== 'EUR') {
+		const nullpunkt = { lat: 0, lon: 0 };
+		const result = await runTool(env, 'ezb_kurs', { von: nullpunkt, nach: nullpunkt, datum, waehrung: fare.waehrung },
+			{ ...lauf, job: 'Referenzkurs' });
+		if (result.status === 'ok' && result.daten) {
+			const kurs = result.daten as Referenzkurs;
+			fare.kurs = kurs.kurs;
+			fare.kursDatum = kurs.kursDatum;
+			fare.kursQuelle = result.quelle;
+		}
+	}
+	Object.assign(fare, rechneBelegpreis(fare, { school, ziel: fare.ziel, kurs: fare.kurs }));
+	const eigenePreise = preise.filter((f) => f.beleg === beleg.id && f.id !== fare.id);
+	fare.hinweise = belegHinweise(fare, beleg, [...eigenePreise, fare]);
+	fare.geprueft = geprueft;
+	const why = validate('belegpreis', fare);
+	await log('Plausibilität', why ? 'fehler' : 'ok', why ?? `${fare.hinweise.length} Hinweise`, start);
+	if (why) throw new Fail(why);
+	await db.save('belegpreis', fare);
+	return fare;
+}
+
+function tabellenDatum(value: string): string {
+	const date = value.replace(/^(\d{2})\.(\d{2})\.(\d{4})$/, '$3-$2-$1');
+	if (!belegDatum(date)) throw new Fail('Reise- oder Buchungsdatum ungültig.');
+	return date;
+}
+
+function tabellenZahl(value: string, name: string): number {
+	if (!/^\d+(?:[.,]\d+)?$/.test(value)) throw new Fail(`${name} fehlt oder ist ungültig.`);
+	return Number(value.replace(',', '.'));
+}
+
+async function importiereBelege(db: Db, env: Env, beleg: Beleg, p: P, lauf: Lauf) {
+	const log = stufe(env, lauf, beleg);
+	const start = Date.now();
+	let table: string[][];
+	try {
+		if (typeof p.csv === 'string') table = parseCsv(p.csv);
+		else if (typeof p.xlsx === 'string') table = await readXlsx(fromBase64(p.xlsx));
+		else throw new Fail('Erwartet CSV-Text oder eine Excel-Tabelle (Base64).');
+	} catch {
+		await log('Tabelle lesen', 'fehler', 'Tabelle konnte nicht gelesen werden', start);
+		throw new Fail('Tabelle konnte nicht gelesen werden. Erwartet CSV oder Excel (Base64).');
+	}
+	const norm = (s: string) => s.trim().toLowerCase();
+	const header = (table[0] ?? []).map(norm);
+	const cols = new Map(BELEG_SPALTEN.map((col) => [col, header.indexOf(col)]));
+	const missing = ['richtung', 'verkehrsmittel', 'betrag', 'jugendliche', 'erwachsene', 'reisedatum']
+		.filter((col) => cols.get(col) === -1);
+	if (missing.length) {
+		const message = `Kopfzeile: Spalte fehlt: ${missing.join(', ')}.`;
+		await log('Tabelle lesen', 'fehler', message, start);
+		return { created: 0, errors: [{ line: 1, message }] };
+	}
+	if (table.length > PREIS_LIMIT + 1 || (await db.all('belegpreis')).length >= PREIS_LIMIT) {
+		await log('Tabelle lesen', 'fehler', 'Höchstens 2000 Belegpreise je Arbeitsbereich', start);
+		throw new Fail('Höchstens 2000 Belegpreise je Arbeitsbereich.');
+	}
+	await log('Tabelle lesen', 'ok', `${table.length - 1} Tabellenzeilen`, start);
+	const schools = await db.all<School>('school'), events = await db.all<Event>('event');
+	const errors: { line: number; message: string }[] = [];
+	let created = 0;
+	for (let i = 1; i < table.length; i++) {
+		const cells = table[i], line = i + 1, rowStart = Date.now();
+		if (cells.every((value) => !value.trim())) continue;
+		const v = (col: string) => (cells[cols.get(col)!] ?? '').trim();
+		let fare: Partial<Belegpreis>;
+		try {
+			const school = schools.find((s) => norm(s.name) === norm(v('schule')));
+			const event = events.find((e) => [norm(e.name), norm(e.place)].includes(norm(v('ziel'))));
+			const gruppentarif = norm(v('gruppentarif'));
+			if (!['', '1', '0', 'ja', 'nein', 'true', 'false'].includes(gruppentarif)) throw new Fail('Gruppentarif ungültig.');
+			fare = {
+				beleg: beleg.id, school: school?.id ?? null, event: event?.id ?? null,
+				dir: oneOf(norm(v('richtung')), 'Richtung', [...DIRS, 'beide'] as const),
+				mode: oneOf(norm(v('verkehrsmittel')), 'Verkehrsmittel', BELEG_MODES),
+				von: v('von'), nach: v('nach'), betrag: tabellenZahl(v('betrag'), 'Betrag'),
+				waehrung: v('waehrung').toUpperCase() || 'EUR', jugendliche: tabellenZahl(v('jugendliche'), 'Jugendliche'),
+				erwachsene: tabellenZahl(v('erwachsene'), 'Erwachsene'), tarif: v('tarif'),
+				gruppentarif: gruppentarif ? ['1', 'ja', 'true'].includes(gruppentarif) : null,
+				buchungsdatum: v('buchungsdatum') ? tabellenDatum(v('buchungsdatum')) : null,
+				reisedatum: tabellenDatum(v('reisedatum')), seite: v('seite') ? tabellenZahl(v('seite'), 'Seite') : null,
+				herkunft: 'tabelle', geprueft: false, felder: Object.fromEntries(BELEG_SPALTEN.filter((col) => cols.get(col)! >= 0)
+					.map((col) => [col, { fundstelle: `Zeile ${line}, Spalte ${col}`, konfidenz: 1 }]))
+			};
+		} catch (err) {
+			if (!(err instanceof Fail)) throw err;
+			await log('Felder', 'fehler', `Ungültige Werte in Zeile ${line}`, rowStart);
+			errors.push({ line, message: err.message });
+			continue;
+		}
+		try {
+			await speichereBelegpreis(db, env, beleg, { fare, bookingNumber: v('buchungsnummer') }, { ...lauf });
+			created++;
+		} catch (err) {
+			if (!(err instanceof Fail)) throw err;
+			errors.push({ line, message: err.message });
+		}
+	}
+	if (created) await aktualisiereBeleg(db, beleg);
+	return { created, errors };
+}
+
+function kurzEuro(value: number): string {
+	return value.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+async function historyForMode(db: Db, env: Env, g: Group, school: School, event: Event, dir: Dir, mode: Mode, lauf: Lauf, option?: Option) {
+	const provider = 'belege_historie';
+	const job = `Belegpreise ${MODE_NAME[mode]} ${DIR_NAME[dir]}`;
+	let result: Ergebnis;
+	if (school.lat == null || school.lon == null) {
+		result = { status: 'uebersprungen', daten: null, quelle: Q[provider].name, stand: env.now().toISOString(),
+			kosten: 0, kurz: 'Ort nicht zugeordnet', cache: false, veraltet: false };
+		await env.store.log({ run: lauf.run, event: event.id, group: g.id, provider, job,
+			state: result.status, summary: result.kurz, ms: 0, costCents: 0, cached: false });
+	} else {
+		const date = option?.requestedDate ?? (dir === 'hin' ? event.arrivalDate : event.departureDate);
+		result = await runTool(env, provider, toolInput(school, event, g, dir, mode, date), { ...lauf, job });
+	}
+	const data = result.daten as ReturnType<typeof belegStatistik>;
+	const ebene = data?.ebene === 'relation' ? 'Relation'
+		: `Land ${school.country} × ${MODE_NAME[mode]}, ${data?.satzJeKm?.toLocaleString('de-DE', { maximumFractionDigits: 3 })} €/km`;
+	const price: Price | null = result.status === 'ok' && data ? {
+		status: 'beleg', tool: provider, source: `Belege: ${data.anzahl} Belege ab ${data.aeltestesJahr} (${ebene})`,
+		total: Math.round(data.median * persons(g)), perPerson: data.median, currency: 'EUR', at: result.stand,
+		note: `Spanne ${kurzEuro(data.p25)}–${kurzEuro(data.p75)} € je Person (25.–75. Perzentil)`
+	} : null;
+	const options = option ? [option] : (await db.all<Option>('option'))
+		.filter((o) => o.group === g.id && o.dir === dir && o.mode === mode);
+	for (const o of options) {
+		o.prices = o.prices.filter((p) => p.status !== 'beleg');
+		if (price) o.prices.push(price);
+		await db.save('option', o);
+	}
+	const step = { step: `beleg.${dir}.${mode}`, provider, state: result.status,
+		ok: result.status === 'ok' || result.status === 'leer', message: result.grund ?? result.kurz };
+	return { result, price, step };
+}
+
 export const TOOLS: Record<string, Tool> = {
 	list_events: {
 		min: 'viewer', writes: false,
@@ -396,7 +645,7 @@ export const TOOLS: Record<string, Tool> = {
 			const db = await open(env), groups = await db.all<Group>('group');
 			return (await db.all<Event>('event')).sort((a, b) => a.arrivalDate.localeCompare(b.arrivalDate)).map((e) => {
 				const mine = groups.filter((g) => g.event === e.id);
-				return { ...e, schools: mine.length, persons: mine.reduce((s, g) => s + persons(g), 0) };
+				return { ...e, loeschfrist: loeschfrist(e), schools: mine.length, persons: mine.reduce((s, g) => s + persons(g), 0) };
 			});
 		}
 	},
@@ -423,7 +672,9 @@ export const TOOLS: Record<string, Tool> = {
 				station: p.station == null && found !== undefined ? found : v('station', null),
 				airports: p.airports !== undefined ? v('airports') : (found !== undefined || !old ? airportCodes({ lat, lon }) : old.airports),
 				arrivalDate, departureDate: v('departureDate'), latestArrival: v('latestArrival', '18:00'), earliestDeparture: v('earliestDeparture', '09:00'),
-				programYear: v('programYear', isDate(arrivalDate) ? +arrivalDate.slice(0, 4) : 0), flightFromHours: v('flightFromHours', EINST.flug_ab_bahn_stunden), tz: v('tz', EINST.zeitzone_ziel)
+				programYear: v('programYear', isDate(arrivalDate) ? +arrivalDate.slice(0, 4) : 0), flightFromHours: v('flightFromHours', EINST.flug_ab_bahn_stunden), tz: v('tz', EINST.zeitzone_ziel),
+				...(v('schlusszahlung') === undefined ? {} : { schlusszahlung: v('schlusszahlung') }),
+				...(v('zuschussBis60000') === undefined ? {} : { zuschussBis60000: v('zuschussBis60000') })
 			};
 			if (!ERASMUS[String(e.programYear)]) throw new Fail(`Für das Programmjahr ${e.programYear} gibt es keine Pauschalen-Datei (vorhanden: ${Object.keys(ERASMUS).join(', ')}).`);
 			if (!isTime(e.latestArrival) || !isTime(e.earliestDeparture)) throw new Fail('Späteste Ankunft und früheste Abfahrt als HH:MM.');
@@ -431,7 +682,133 @@ export const TOOLS: Record<string, Tool> = {
 			if (old && (old.lat !== e.lat || old.lon !== e.lon || old.programYear !== e.programYear)) {
 				for (const g of await groupsOf(db, e)) await budgetFor(db, env, g, 0);
 			}
-			return e;
+			return { ...e, loeschfrist: loeschfrist(e) };
+		}
+	},
+
+	receipt_add: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			if (!belegHash(p.sha256)) throw new Fail('SHA-256 des Belegs ungültig.');
+			const db = await open(env), start = Date.now(), run = await startRun(env, p.run);
+			const belege = await db.all<Beleg>('beleg');
+			const duplicate = belege.find((b) => b.sha256 === p.sha256);
+			if (duplicate) {
+				await stufe(env, { run }, duplicate)('Dublette', 'leer', `Dublette von ${duplicate.bezeichnung}`, start);
+				return { duplicate: true, beleg: duplicate };
+			}
+			if (belege.length >= BELEG_LIMIT) throw new Fail('Höchstens 1000 Belege je Arbeitsbereich.');
+			const beleg = {
+				id: `blg-${p.sha256}`, sha256: p.sha256, art: p.art, typ: p.typ ?? 'unbekannt',
+				bezeichnung: p.bezeichnung ?? `Beleg ${p.sha256.slice(0, 8)}`, seiten: p.seiten ?? null,
+				eingang: env.now().toISOString(), summe: p.summe ?? null, waehrung: p.waehrung ?? null, status: 'neu'
+			} as Beleg;
+			await db.save('beleg', beleg);
+			const log = stufe(env, { run }, beleg);
+			await log('Dublette', 'ok', 'Beleg angelegt', start);
+			for (const name of ['Text lesen', 'Schwärzen']) {
+				await log(name, 'uebersprungen', 'nicht eingerichtet (Datei bleibt auf dem Rechner)', Date.now());
+			}
+			return { duplicate: false, beleg, run };
+		}
+	},
+
+	receipt_update: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const db = await open(env), old = await belegOf(db, p.beleg), run = await startRun(env, p.run);
+			const start = Date.now();
+			const changes = Object.fromEntries(BELEG_FELDER.filter((key) => p[key] !== undefined).map((key) => [key, p[key]]));
+			const beleg = { ...old, ...changes };
+			try {
+				await db.save('beleg', beleg);
+			} catch (err) {
+				await stufe(env, { run }, old)('Felder', 'fehler', 'Beleg konnte nicht geändert werden', start);
+				throw err;
+			}
+			await stufe(env, { run }, beleg)('Felder', 'ok', 'Beleg geändert', start);
+			if (beleg.summe !== old.summe || beleg.waehrung !== old.waehrung) {
+				const pruefung = Date.now();
+				await aktualisiereBeleg(db, beleg, false);
+				await stufe(env, { run }, beleg)('Plausibilität', 'ok', 'Teilbeträge geprüft', pruefung);
+			}
+			return { beleg, run };
+		}
+	},
+
+	receipt_delete: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const db = await open(env), beleg = await belegOf(db, p.beleg), run = await startRun(env, p.run);
+			const start = Date.now();
+			for (const fare of await db.all<Belegpreis>('belegpreis')) {
+				if (fare.beleg === beleg.id) await db.drop('belegpreis', fare.id);
+			}
+			await db.drop('beleg', beleg.id);
+			await stufe(env, { run }, beleg)('Zuordnung', 'ok', 'Beleg und zugehörige Preise gelöscht', start);
+			return { beleg: beleg.id, deleted: true, run };
+		}
+	},
+
+	fare_put: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const db = await open(env);
+			const input = p.fare as Partial<Belegpreis> | undefined;
+			const old = input?.id === undefined ? undefined : await db.get<Belegpreis>('belegpreis', input.id, 'Belegpreis');
+			const beleg = await belegOf(db, input?.beleg ?? old?.beleg);
+			const run = await startRun(env, p.run);
+			const fare = await speichereBelegpreis(db, env, beleg, p, { run });
+			await aktualisiereBeleg(db, beleg);
+			return { fare, run };
+		}
+	},
+
+	fare_delete: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const db = await open(env), fare = await db.get<Belegpreis>('belegpreis', p.fare, 'Belegpreis');
+			const beleg = await belegOf(db, fare.beleg), run = await startRun(env, p.run), start = Date.now();
+			await db.drop('belegpreis', fare.id);
+			await aktualisiereBeleg(db, beleg);
+			await stufe(env, { run, event: fare.event ?? undefined }, beleg)('Zuordnung', 'ok', 'Belegpreis gelöscht', start);
+			return { fare: fare.id, deleted: true, run };
+		}
+	},
+
+	receipt_import: {
+		min: 'editor', writes: true,
+		run: async (env, p) => {
+			const db = await open(env), beleg = await belegOf(db, p.beleg), run = await startRun(env, p.run);
+			return await importiereBelege(db, env, beleg, p, { run });
+		}
+	},
+
+	receipt_template: {
+		min: 'viewer', writes: false,
+		run: async () => ({
+			csv: BELEG_SPALTEN.join(';') + '\n'
+				+ 'Beispielschule;Projektwoche;hin;bahn;Startort;Zielort;84,50;EUR;3;1;Sparpreis;nein;2026-11-20;2026-12-08;;1\n'
+		})
+	},
+
+	receipts: {
+		min: 'viewer', writes: false,
+		run: async (env) => {
+			const db = await open(env), belege = await db.all<Beleg>('beleg'), preise = await db.all<Belegpreis>('belegpreis');
+			const konfidenz = (f: Belegpreis) => Math.min(1, ...Object.values(f.felder).map((v) => v.konfidenz));
+			const pruefliste = preise.filter((f) => !f.geprueft).sort((a, b) =>
+				Number(b.hinweise.length > 0) - Number(a.hinweise.length > 0) || konfidenz(a) - konfidenz(b));
+			return { belege, preise, pruefliste: pruefliste.map((f) => f.id) };
+		}
+	},
+
+	receipt_stats: {
+		min: 'viewer', writes: false,
+		run: async (env) => {
+			const db = await open(env), preise = await db.all<Belegpreis>('belegpreis');
+			return { ...belegAuswertung(preise, await db.all<School>('school')), anzahl: preise.length,
+				geprueft: preise.filter((f) => f.geprueft).length, stand: env.now().toISOString() };
 		}
 	},
 
@@ -545,16 +922,18 @@ export const TOOLS: Record<string, Tool> = {
 		min: 'editor', writes: true,
 		run: async (env, p) => {
 			const db = await open(env), o = await db.get<Option>('option', p.option, 'Option');
-			const src = p.source == null ? 'formel' : S(p.source, 'source', 40);
+			const src = S(p.source ?? p.provider ?? 'formel', 'source', 40);
 			if (!Object.hasOwn(Q, src)) throw new Fail('Werkzeug unbekannt.');
-			if (src !== 'formel' && src !== 'tarifregel' && !o.selected && o.violations?.length) {
+			if (src !== 'formel' && src !== 'tarifregel' && src !== 'belege_historie' && !o.selected && o.violations?.length) {
 				throw new Fail(`Diese Verbindung ist nicht machbar (${o.violations.join('; ')}); dafür wird kein Preis abgefragt.`);
 			}
 			if (src === 'manuell') throw new Fail('Handpreise trägt set_manual_price ein.');
 			const run = await startRun(env, p.run);
 			const g = await db.get<Group>('group', o.group, 'Gruppe'), s = await db.get<School>('school', o.school, 'Schule'), e = await eventOf(db, { event: o.event });
-			if (src === 'tarifregel') {
-				const { result, price } = await refreshTariff(db, env, o, g, s, e, { run, event: e.id, group: g.id });
+			if (src === 'tarifregel' || src === 'belege_historie') {
+				const lauf = { run, event: e.id, group: g.id };
+				const { result, price } = src === 'tarifregel' ? await refreshTariff(db, env, o, g, s, e, lauf)
+					: await historyForMode(db, env, g, s, e, o.dir, o.mode, lauf, o);
 				const unavailable: Price = { total: null, perPerson: null, currency: 'EUR', source: result.quelle, at: result.stand,
 					status: 'nicht_verfuegbar', tool: src, note: (result.grund ?? result.kurz).slice(0, 500) };
 				return { run, option: o.id, price: price ?? unavailable, prices: o.prices, effective: bestPrice(o), result };
@@ -673,7 +1052,7 @@ export const TOOLS: Record<string, Tool> = {
 			const run = p.after != null && p.run !== undefined ? runId(p.run) : await startRun(env, p.run);
 			if (p.fresh !== undefined && typeof p.fresh !== 'boolean') throw new Fail('fresh muss ein Schalter sein.');
 			const only = p.only;
-			if (only !== undefined && only !== 'transitous' && only !== 'formel' && only !== 'tarifregel') throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
+			if (only !== undefined && only !== 'transitous' && only !== 'formel' && only !== 'tarifregel' && only !== 'belege_historie') throw new Fail('Werkzeug kann nicht im Gesamtlauf ausgeführt werden.');
 			const limit = p.budgetMs == null ? 40000 : N(p.budgetMs, 'budgetMs', 1000, 100000);
 			const groups = p.group === undefined ? await groupsOf(db, e) : [await db.get<Group>('group', p.group, 'Gruppe')];
 			if (groups.some((g) => g.event !== e.id)) throw new Fail('Gruppe gehört nicht zur Projektwoche.');
@@ -688,6 +1067,10 @@ export const TOOLS: Record<string, Tool> = {
 				const s = await db.get<School>('school', g.school, 'Schule');
 				if (only === 'tarifregel') {
 					for (const dir of DIRS) steps.push(await tariffsForDirection(db, env, g, s, e, dir, lauf));
+				} else if (only === 'belege_historie') {
+					for (const dir of DIRS) for (const mode of MODES) {
+						steps.push((await historyForMode(db, env, g, s, e, dir, mode, lauf)).step);
+					}
 				} else if (only === 'formel') {
 					const options = (await db.all<Option>('option')).filter(o => o.group === g.id);
 					for (const o of options) {
@@ -716,6 +1099,7 @@ export const TOOLS: Record<string, Tool> = {
 						const r = await search(db, env, g, d, m, lauf);
 						steps.push({ step: `${d}.${m}`, ok: r.ok, message: r.message, state: r.state, provider: r.provider });
 						if (m === 'bahn') steps.push(await tariffsForDirection(db, env, g, s, e, d, lauf));
+						if (!only) steps.push((await historyForMode(db, env, g, s, e, d, m, lauf)).step);
 					}
 				}
 				progress.push({ group: g.id, school: schools.find((s) => s.id === g.school)?.name ?? g.school,

@@ -3,10 +3,12 @@
  * 429 und Serverfehler erlauben einen Wiederholungsversuch; 403, 451 und Sperrseiten
  * blockieren sofort. Bot-Schutz wird nie umgangen.
  */
-import { Fail, type Env, type Leg, type Option, type LogState } from './modell.ts';
-import { DIRS, EINST, estimate, hash, haversine, isDate, isTime, MODES, QUELLEN, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
+import { Fail, isCurrency, type Env, type Leg, type Option, type LogState, type Belegpreis, type School } from './modell.ts';
+import { addDays, DIRS, EINST, estimate, hash, haversine, isDate, isTime, MODES, QUELLEN, zonedToUtc, type Dir, type Mode } from './rechnen.ts';
 
 import { tarif, type Verbindung, type TarifAbschnitt } from './tarif.ts';
+
+import { belegAnzahl, belegStatistik, mitSchulen, type StatistikPreis } from './belege.ts';
 
 export interface QCfg {
 	name: string; kategorie: string; rechtsstatus: string; liefert: string; reihenfolge: number;
@@ -21,7 +23,7 @@ export interface Eingabe {
 	von: { lat: number; lon: number; name?: string; land?: string };
 	nach: { lat: number; lon: number; name?: string; land?: string };
 	datum: string; zeit?: string; richtung?: Dir; verkehrsmittel?: Mode;
-	personen?: { jugendliche: number; erwachsene: number }; zeitzone?: string; verbindung?: Verbindung;
+	personen?: { jugendliche: number; erwachsene: number }; zeitzone?: string; verbindung?: Verbindung; waehrung?: string;
 }
 export type Abschluss = 'ok' | 'leer' | 'fehler' | 'uebersprungen';
 export interface Ergebnis<T = unknown> {
@@ -34,6 +36,7 @@ interface ModulCtx {
 	secret(): Promise<string | null>;
 	basis: string;
 	now(): Date;
+	belegpreise(): Promise<StatistikPreis[]>;
 }
 interface ModulResult { daten: unknown; leer: boolean; kurz: string; kosten?: number }
 export interface Modul { beispiel: Eingabe; run(ctx: ModulCtx, eingabe: Eingabe): Promise<ModulResult> }
@@ -64,6 +67,7 @@ export function eingabeError(value: unknown): string | null {
 	if (value.personen !== undefined && (!record(value.personen) || !count(value.personen.jugendliche, 60) || !count(value.personen.erwachsene, 20))) {
 		return 'Ungültige Personenzahlen.';
 	}
+	if (value.waehrung !== undefined && !isCurrency(value.waehrung)) return 'Ungültiger Währungscode.';
 	if (value.verbindung !== undefined && !validConnection(value.verbindung)) return 'Ungültige Verbindung: Zeiten oder Abschnitte prüfen.';
 	if (value.zeitzone !== undefined) {
 		if (typeof value.zeitzone !== 'string' || !value.zeitzone || value.zeitzone.length > 60) return 'Ungültige Zeitzone.';
@@ -114,7 +118,53 @@ const tarifregel: Modul = {
 			kurz: `${result.name}, ${result.tickets} ${result.tickets === 1 ? 'Ticket' : 'Tickets'}, ${result.gesamt.toLocaleString('de-DE')} €` };
 	}
 };
-export const MODULE: Record<string, Modul> = { transitous, formel, tarifregel };
+export interface Referenzkurs { waehrung: string; kurs: number; kursDatum: string }
+type EcbData = {
+	dataSets?: { series?: Record<string, { observations?: Record<string, unknown[]> }> }[];
+	structure?: { dimensions?: { observation?: { values?: { id?: string }[] }[] } };
+};
+const shortDate = (date: string) => date.split('-').reverse().join('.');
+const decimal = (n: number, min = 2, max = min) => n.toLocaleString('de-DE', { minimumFractionDigits: min, maximumFractionDigits: max });
+
+const ezb_kurs: Modul = {
+	beispiel: { von: { lat: 0, lon: 0 }, nach: { lat: 0, lon: 0 }, datum: '2026-11-20', waehrung: 'RON' },
+	async run(ctx, input) {
+		const waehrung = input.waehrung;
+		if (waehrung === 'EUR') return { daten: null, leer: true, kurz: 'Euro braucht keinen Kurs' };
+		if (!waehrung) return { daten: null, leer: true, kurz: 'Währung fehlt' };
+		const { datum } = input;
+		const query = new URLSearchParams({ startPeriod: addDays(datum, -10), endPeriod: datum, format: 'jsondata' });
+		const answer = await ctx.get(`${ctx.basis}/service/data/EXR/D.${waehrung}.EUR.SP00.A?${query}`) as EcbData | null;
+		const obs = answer?.dataSets?.[0]?.series?.['0:0:0:0:0']?.observations;
+		const dates = answer?.structure?.dimensions?.observation?.[0]?.values;
+		let best: Referenzkurs | null = null;
+		for (const [index, values] of Object.entries(obs ?? {})) {
+			const kursDatum = dates?.[Number(index)]?.id, kurs = values?.[0];
+			if (isDate(kursDatum) && kursDatum <= datum && typeof kurs === 'number' && Number.isFinite(kurs) && kurs > 0
+				&& (!best || best.kursDatum < kursDatum)) best = { waehrung, kurs, kursDatum };
+		}
+		if (!best) return { daten: null, leer: true, kurz: 'Kein EZB-Referenzkurs gefunden' };
+		return { daten: best, leer: false, kurz: `1 EUR = ${decimal(best.kurs, 0, 8)} ${waehrung} (${shortDate(best.kursDatum)})` };
+	}
+};
+
+const belege_historie: Modul = {
+	beispiel: EXAMPLE,
+	async run(ctx, input) {
+		const request = { von: input.von, nach: input.nach, land: input.von.land ?? input.nach.land, mode: input.verkehrsmittel ?? 'bahn' };
+		const fares = await ctx.belegpreise(), stats = belegStatistik(fares, request);
+		if (!stats) return { daten: null, leer: true, kurz: `zu wenige Belege (${belegAnzahl(fares, request)} von ${EINST.beleg_min_anzahl})` };
+		const persons = input.personen && input.personen.jugendliche + input.personen.erwachsene;
+		const { ebene, median, p25, p75, anzahl, aeltestesJahr } = stats;
+		const daten = { ebene, median, p25, p75, anzahl, aeltestesJahr,
+			...(ebene === 'land' ? { satzJeKm: stats.satzJeKm } : {}),
+			...(persons === undefined ? {} : { gesamt: Math.round(median * persons * 100) / 100 }) };
+		const level = stats.ebene === 'relation' ? 'Relation' : `Land ${request.land}`;
+		return { daten, leer: false, kurz: `Median ${decimal(stats.median)} € je Person (${decimal(stats.p25)}–${decimal(stats.p75)} €), `
+			+ `${stats.anzahl} Belege ab ${stats.aeltestesJahr}, ${level}` };
+	}
+};
+export const MODULE: Record<string, Modul> = { transitous, formel, tarifregel, ezb_kurs, belege_historie };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export function runId(value: unknown): string {
@@ -192,6 +242,7 @@ function queued<T>(id: string, fn: () => Promise<T>): Promise<T> {
 }
 
 function normalized(input: Eingabe, id: string): Eingabe {
+	if (id === 'ezb_kurs') return { von: { lat: 0, lon: 0 }, nach: { lat: 0, lon: 0 }, datum: input.datum, waehrung: input.waehrung };
 	const pos = (p: Eingabe['von']) => ({ lat: Number(p.lat.toFixed(5)), lon: Number(p.lon.toFixed(5)) });
 	const mode = input.verkehrsmittel ?? 'bahn';
 	if (id === 'transitous') return {
@@ -201,8 +252,10 @@ function normalized(input: Eingabe, id: string): Eingabe {
 	const land = input.von.land;
 	const party = input.personen;
 	return {
-		von: { ...pos(input.von), ...(land ? { land } : {}) }, nach: pos(input.nach), datum: input.datum, verkehrsmittel: mode,
-		personen: party ? { erwachsene: party.erwachsene, jugendliche: party.jugendliche } : { erwachsene: 1, jugendliche: 0 },
+		von: { ...pos(input.von), ...(land ? { land } : {}) },
+		nach: { ...pos(input.nach), ...(id === 'belege_historie' && input.nach.land ? { land: input.nach.land } : {}) }, datum: input.datum, verkehrsmittel: mode,
+		...(party ? { personen: { erwachsene: party.erwachsene, jugendliche: party.jugendliche } }
+			: id === 'belege_historie' ? {} : { personen: { erwachsene: 1, jugendliche: 0 } }),
 		...(id !== 'formel' ? { richtung: input.richtung, zeit: input.zeit, zeitzone: input.zeitzone } : {}),
 		...(id === 'tarifregel' && input.verbindung ? {
 			verbindung: {
@@ -252,7 +305,8 @@ async function get(env: Env, id: string, basis: string, url: string | URL, optio
 			const cause = error instanceof Error && error.name === 'TimeoutError' ? 'Zeitüberschreitung' : 'kein Netz';
 			throw new ToolStop(`${c.name} nicht erreichbar (${cause}).`, 'fehler', true);
 		}
-		if (response.status === 403 || response.status === 451 || (response.ok && !response.headers.get('content-type')?.includes('json'))) {
+		const json = response.headers.get('content-type')?.includes('json');
+		if (response.status === 403 || response.status === 451 || (response.ok && !json && id !== 'ezb_kurs')) {
 			const reason = response.ok ? 'Sperrseite statt Daten' : `HTTP ${response.status}`;
 			await response.body?.cancel();
 			await env.store.block(id, reason);
@@ -276,6 +330,18 @@ async function get(env: Env, id: string, basis: string, url: string | URL, optio
 		if (!response.ok) {
 			await response.body?.cancel();
 			throw new ToolStop(`${c.name} meldet einen Fehler (HTTP ${response.status}).`);
+		}
+		if (id === 'ezb_kurs') {
+			let body: string;
+			try { body = await response.text(); }
+			catch { throw new ToolStop(`${c.name}: Antwort nicht lesbar.`, 'fehler', true); }
+			if (response.status === 200 && body.length === 0) return null;
+			if (!json) {
+				await env.store.block(id, 'Sperrseite statt Daten');
+				throw new ToolStop(`${c.name} hat die Abfrage abgewiesen (Sperrseite statt Daten). Das Modul ist jetzt abgeschaltet.`);
+			}
+			try { return JSON.parse(body); }
+			catch { throw new ToolStop(`${c.name}: Antwort nicht lesbar.`); }
 		}
 		try { return await response.json(); }
 		catch { throw new ToolStop(`${c.name}: Antwort nicht lesbar.`); }
@@ -328,7 +394,8 @@ async function execute(
 				if (!hit) throw new ToolStop('Lauf ohne Netz.', 'uebersprungen');
 				result = await cached('Lauf ohne Netz.');
 			} else {
-				if (network || c.tageslimit !== null || c.monatslimit !== null || c.kosten_cent_je_aufruf > 0) {
+				const ohneKurs = id === 'ezb_kurs' && !network;
+				if (!ohneKurs && (network || c.tageslimit !== null || c.monatslimit !== null || c.kosten_cent_je_aufruf > 0)) {
 					const billing = { perCallCents: c.kosten_cent_je_aufruf, capCents: c.monatsdeckel_cent };
 					let slot = await env.store.claim(id, c.abstand_ms, c.tageslimit, c.monatslimit, billing);
 					for (let i = 0; slot.reason === 'busy' && i < 60; i++) {
@@ -345,7 +412,13 @@ async function execute(
 					if (slot.waitMs) await env.sleep(slot.waitMs);
 				}
 				cost = c.kosten_cent_je_aufruf;
-				const raw = await invoke({ get: (url, options) => get(env, id, basis, url, options), secret: async () => keyValue, basis, now: env.now });
+				const raw = await invoke({
+					get: (url, options) => get(env, id, basis, url, options), secret: async () => keyValue, basis, now: env.now,
+					belegpreise: async () => {
+						const [preise, schulen] = await Promise.all([env.store.list<Belegpreis>('belegpreis'), env.store.list<School>('school')]);
+						return mitSchulen(preise, schulen);
+					}
+				});
 				const data = { daten: redact(raw.daten, keyValue), leer: raw.leer, kurz: String(redact(raw.kurz, keyValue)).slice(0, 300) };
 				if (typeof raw.kosten === 'number' && Number.isFinite(raw.kosten) && raw.kosten >= 0) cost = raw.kosten;
 				if (c.cache_stunden) await env.store.cachePut(id, key, '', data);
@@ -367,10 +440,11 @@ export async function runTool(env: Env, id: string, input: Eingabe, lauf?: Lauf)
 	if (!Object.hasOwn(Q, id)) throw new Fail('Werkzeug unbekannt.');
 	const invalid = eingabeError(input);
 	if (invalid) throw new Fail(invalid);
+	if (id === 'ezb_kurs' && !input.waehrung) throw new Fail('Währung fehlt.');
 	const args = normalized(input, id), mod = MODULE[id];
-	const calculation = id === 'formel' ? { ...args, von: input.von, nach: input.nach } : args;
+	const calculation = id === 'formel' || id === 'belege_historie' ? { ...args, von: input.von, nach: input.nach } : args;
 	const run = lauf ?? { run: await startRun(env) };
-	const network = !!Q[id].basis && !(id === 'transitous' && args.verkehrsmittel === 'flug');
+	const network = !!Q[id].basis && !(id === 'transitous' && args.verkehrsmittel === 'flug') && !(id === 'ezb_kurs' && args.waehrung === 'EUR');
 	return execute(env, id, args, run, mod ? (ctx) => mod.run(ctx, calculation) : undefined, network);
 }
 

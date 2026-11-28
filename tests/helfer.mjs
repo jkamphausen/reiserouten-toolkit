@@ -6,7 +6,7 @@ const REC = path.join(import.meta.dirname, 'aufzeichnungen');
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 export function memoryStore(clock) {
-	const docs = { event: new Map(), school: new Map(), group: new Map(), option: new Map() };
+	const docs = { event: new Map(), school: new Map(), group: new Map(), option: new Map(), beleg: new Map(), belegpreis: new Map() };
 	const cache = new Map(), states = {}, logs = [], overrides = new Map();
 	let nextId = 1;
 	const st = (id) => (states[id] ??= { enabled: true, blockedAt: null, reason: null, day: null, count: 0, lastAt: null, lastError: null });

@@ -1,0 +1,227 @@
+/** Belege, Preisstatistik und Währungsumrechnung mit aufgezeichneter EZB-Antwort. */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { validate, bestPrice } from '../supabase/functions/_shared/reise/modell.ts';
+import * as calc from '../supabase/functions/_shared/reise/rechnen.ts';
+import { TOOLS } from '../supabase/functions/_shared/reise/werkzeuge.ts';
+import { runTool } from '../supabase/functions/_shared/reise/quellen.ts';
+import { makeEnv } from './helfer.mjs';
+
+const logic = () => import('../supabase/functions/_shared/reise/belege.ts');
+const at = '2026-11-28T10:00:00Z';
+const hash = 'a'.repeat(64);
+const beleg = { id:'bl-1', sha256:hash, art:'pdf', typ:'ticket', bezeichnung:'Beleg 1', seiten:1, eingang:at,
+	summe:100, waehrung:'EUR', status:'fertig' };
+const school = { lat:52, lon:13, land:'DE' };
+const ziel = { lat:50, lon:10, name:'Ziel' };
+const base = {
+	id:'bp-1', beleg:beleg.id, seite:1, school:'sc-1', event:'ev-1', ziel,
+	dir:'hin', mode:'bahn', von:'Start', nach:'Ziel', betrag:100, waehrung:'EUR', kurs:null, kursDatum:null, kursQuelle:null,
+	betragEur:100, jugendliche:3, erwachsene:1, proPersonEur:25, km:300, tarif:'Sparpreis', gruppentarif:false,
+	buchungsdatum:'2026-11-22', reisedatum:'2026-12-08', vorlaufTage:16, buchungHash:null, herkunft:'hand', felder:{},
+	hinweise:[], geprueft:true, notiz:'', at
+};
+const run = (env, name, params = {}) => TOOLS[name].run(env, params);
+const payload = (extra = {}) => ({
+	beleg:beleg.id, school:base.school, event:base.event, dir:'hin', mode:'bahn', von:'Start', nach:'Ziel',
+	betrag:base.betrag, waehrung:base.waehrung, jugendliche:3, erwachsene:1,
+	buchungsdatum:base.buchungsdatum, reisedatum:base.reisedatum, ...extra
+});
+const ecb = readFileSync(new URL('./aufzeichnungen/ezb-ron.json', import.meta.url), 'utf8');
+
+test('Beleg und Preis lehnen Zusatzfelder, unzulässige Hashes und unvollständige Freigaben ab', () => {
+	assert.equal(validate('beleg', beleg), null);
+	assert.equal(validate('belegpreis', base), null);
+	for (const [kind, element] of [['beleg', beleg], ['belegpreis', base]]) {
+		assert.ok(validate(kind, { ...element, name:'Person' }));
+	}
+	assert.ok(validate('beleg', { ...beleg, sha256:'A'.repeat(64) }));
+	assert.ok(validate('belegpreis', { ...base, buchungHash:'kurz' }));
+	assert.ok(validate('belegpreis', { ...base, school:null }));
+	assert.ok(validate('belegpreis', { ...base, ziel:{ ...ziel, name:'Ziel', filename:'test.pdf' } }));
+});
+
+test('Euro, Fremdwährung, Richtungen, Luftlinie und Vorlauf werden abgeleitet', async () => {
+	const { rechneBelegpreis } = await logic();
+	const ctx = { school, ziel, kurs: null };
+	const eur = rechneBelegpreis(base, ctx);
+	assert.equal(eur.betragEur, 100);
+	assert.equal(eur.proPersonEur, 25);
+	assert.equal(eur.vorlaufTage, 16);
+	assert.equal(eur.km, calc.haversine(school, ziel));
+	const ron = rechneBelegpreis({ ...base, waehrung:'RON', betrag:534.93, dir:'beide' }, { ...ctx, kurs:5.3493 });
+	assert.ok(Math.abs(ron.betragEur - 100) < 0.00001);
+	assert.equal(ron.proPersonEur, 12.5);
+	assert.equal(rechneBelegpreis({ ...base, buchungsdatum:null }, ctx).vorlaufTage, null);
+});
+
+test('Plausibilitätsprüfung nennt jede Abweichung und lässt saubere Preise ohne Hinweis', async () => {
+	const { pruefeBelegpreis } = await logic();
+	const check = (price, receipt = beleg, alle = [price]) => pruefeBelegpreis(price, { beleg:receipt, alleDesBelegs:alle });
+	assert.deepEqual(check(base), []);
+	assert.deepEqual(check({ ...base, reisedatum:'2026-11-21' }), ['Reisedatum liegt vor dem Buchungsdatum']);
+	assert.match(check({ ...base, betrag:95 })[0], /^Teilbeträge .* ergeben nicht die Summe des Belegs/);
+	assert.match(check({ ...base, proPersonEur:500 })[0], /^Preis je km außerhalb/);
+	assert.deepEqual(check({ ...base, waehrung:'RON', kurs:null }), ['Kurs fehlt']);
+	assert.deepEqual(check({ ...base, felder:{ betrag:{ fundstelle:'Seite 1', konfidenz:0.62 } } }), ['Feld betrag unter der Konfidenzschwelle (0,62)']);
+});
+
+const fares = values => values.map((proPersonEur, i) => ({ ...base, id:`bp-${i}`, schule:school, proPersonEur, reisedatum:`${2023 + i % 3}-09-05` }));
+const route = { von:school, nach:ziel, land:'DE', mode:'bahn', km:300 };
+
+test('Relation zählt in beiden Richtungen und nutzt Typ-7-Quartile', async () => {
+	const { belegStatistik } = await logic();
+	const data = fares([30, 50, 55, 70, 95]);
+	data[2].dir = 'rueck';
+	const result = belegStatistik(data, route);
+	assert.deepEqual(result, { ebene:'relation', median:55, p25:50, p75:70, anzahl:5, aeltestesJahr:2023, ausreisser:[] });
+	assert.equal(belegStatistik(data.slice(0, 4), route), null);
+});
+
+test('Landesstatistik ist der Rückfall, ungeprüfte Preise und Ausreißer zählen nicht', async () => {
+	const { belegStatistik } = await logic();
+	const data = fares([30, 60, 90, 120, 600]);
+	data[4].schule = { lat:48, lon:11, land:'DE' };
+	const land = belegStatistik(data, { ...route, km:600 });
+	assert.equal(land.ebene, 'land');
+	assert.equal(land.satzJeKm, 0.25);
+	assert.deepEqual([land.median, land.p25, land.p75, land.anzahl], [150, 105, 195, 4]);
+	assert.deepEqual(land.ausreisser, ['bp-4']);
+	data[3].geprueft = false;
+	assert.equal(belegStatistik(data, route), null);
+});
+
+test('EZB liefert den letzten verfügbaren Kurs, behandelt 200 ohne Körper und respektiert den Schalter', async () => {
+	const requests = [];
+	const { env, store } = makeEnv({ fetch: async url => {
+		requests.push(new URL(url));
+		return requests.length === 1 ? new Response(ecb, { headers:{ 'Content-Type':'application/json' } }) : new Response(null);
+	} });
+	const input = { von:{ lat:0, lon:0 }, nach:{ lat:0, lon:0 }, waehrung:'RON', datum:'2026-11-22' };
+	const result = await runTool(env, 'ezb_kurs', input);
+	assert.deepEqual(result.daten, { waehrung:'RON', kurs:5.3493, kursDatum:'2026-11-20' });
+	assert.equal(requests[0].pathname, '/service/data/EXR/D.RON.EUR.SP00.A');
+	assert.equal(requests[0].searchParams.get('startPeriod'), '2026-11-12');
+	assert.equal((await runTool(env, 'ezb_kurs', { ...input, datum:'2026-11-29' })).status, 'leer');
+	assert.equal((await runTool(env, 'ezb_kurs', { ...input, waehrung:'EUR' })).kurz, 'Euro braucht keinen Kurs');
+	await store.setProvider('ezb_kurs', false);
+	assert.equal((await runTool(env, 'ezb_kurs', input)).status, 'uebersprungen');
+	assert.equal(requests.length, 2);
+});
+
+async function setup() {
+	const urls = [];
+	const t = makeEnv({ fetch: async url => {
+		const u = new URL(url);
+		urls.push(u.href);
+		assert.equal(u.hostname, 'data-api.ecb.europa.eu');
+		return new Response(ecb, { headers:{ 'Content-Type':'application/json' } });
+	} });
+	const { id:event } = await run(t.env, 'upsert_event', {
+		id:'ev-1', name:'Woche', place:'Ziel', lat:50, lon:10, arrivalDate:'2027-03-10', departureDate:'2027-03-15'
+	});
+	const result = await run(t.env, 'import_groups', { event, rows:[{ schule:'Schule', ort:'Start', land:'DE', lat:52, lon:13, schueler:3, begleitungen:1 }] });
+	const { group, school } = result.groups[0];
+	const add = () => run(t.env, 'receipt_add', { sha256:hash, art:'pdf', bezeichnung:'Tickets' });
+	return { ...t, urls, event, group, school, add };
+}
+
+test('Belegaktionen erkennen Hashes und Buchungsdubletten, ohne die Buchungsnummer zu speichern', async () => {
+	const t = await setup(), first = await t.add();
+	assert.equal(first.duplicate, false);
+	assert.equal((await t.add()).duplicate, true);
+	const bookingNumber = 'BUCH 4711 AB';
+	const runId = 'd1e5a836-f43a-4ab0-a116-6ef005e36701';
+	const put = extra => run(t.env, 'fare_put', {
+		fare:payload({ beleg:first.beleg.id, school:t.school, waehrung:'RON', betrag:534.93, geprueft:true }), bookingNumber, run:runId, ...extra
+	});
+	const { fare, run: gespeicherterLauf } = await put();
+	assert.equal(gespeicherterLauf, runId);
+	assert.equal(fare.proPersonEur, 25);
+	assert.equal(fare.kursDatum, '2026-11-20');
+	assert.equal(fare.vorlaufTage, 16);
+	assert.match(fare.buchungHash, /^[a-f0-9]{64}$/);
+	assert.equal(t.urls.length, 1);
+	await assert.rejects(put(), e => e.status === 409 && /Mögliche Dublette/.test(e.message));
+	const bestaetigt = await put({ allowDuplicate:true });
+	assert.notEqual(bestaetigt.fare.id, fare.id);
+	await run(t.env, 'fare_delete', { fare:bestaetigt.fare.id });
+	assert.equal((await run(t.env, 'receipts')).belege[0].status, 'fertig');
+	await t.store.setProvider('ezb_kurs', false);
+	const offen = await run(t.env, 'fare_put', { fare:{ id:fare.id, waehrung:'USD', geprueft:false } });
+	assert.equal(offen.fare.betragEur, null);
+	assert.ok(offen.fare.hinweise.includes('Kurs fehlt'));
+	const { beleg: geaendert } = await run(t.env, 'receipt_update', { beleg:first.beleg.id, bezeichnung:'Fahrkarten' });
+	assert.equal(geaendert.status, 'pruefen');
+	assert.equal(geaendert.bezeichnung, 'Fahrkarten');
+	const persisted = JSON.stringify([(await run(t.env, 'receipts')), t.store.entries, [...t.store.cache.values()]]);
+	assert.ok(!persisted.includes(bookingNumber) && !persisted.includes('BUCH4711AB'));
+	assert.ok(t.store.entries.some(e => e.provider === 'belege_historie' && e.job.endsWith(': Plausibilität') && e.state === 'ok' && e.ms >= 0));
+	await run(t.env, 'receipt_delete', { beleg:first.beleg.id });
+	assert.deepEqual(await run(t.env, 'receipts'), { belege:[], preise:[], pruefliste:[] });
+});
+
+test('Tabellenimport übernimmt gültige Zeilen, ordnet zu und verwirft die fehlerhafte Zeile', async () => {
+	const t = await setup(), { beleg } = await t.add();
+	const csv = [
+		'schule;ziel;richtung;verkehrsmittel;betrag;jugendliche;erwachsene;reisedatum;buchungsnummer',
+		'Schule;Ziel;hin;bahn;24,50;3;1;08.12.2026;TAB-11',
+		'Schule;Ziel;rueck;bahn;kaputt;3;1;2026-12-09;',
+		'Unbekannt;Ziel;beide;fernbus;160;3;1;2026-12-10;'
+	].join('\n');
+	const result = await run(t.env, 'receipt_import', { beleg:beleg.id, csv });
+	assert.equal(result.created, 2);
+	assert.equal(result.errors[0].line, 3);
+	const { preise, pruefliste } = await run(t.env, 'receipts');
+	assert.equal(preise[0].school, t.school);
+	assert.equal(preise[0].betrag, 24.5);
+	assert.equal(preise[0].felder.betrag.konfidenz, 1);
+	assert.equal(preise[1].school, null);
+	assert.match(preise[1].hinweise.join(' '), /Schule/);
+	assert.equal(pruefliste[0], preise[1].id);
+	assert.ok(!JSON.stringify(t.store.entries).includes('TAB-11'));
+	const { csv: vorlage } = await run(t.env, 'receipt_template');
+	assert.match(vorlage, /buchungsnummer/);
+	const beispiel = await run(t.env, 'receipt_import', { beleg:beleg.id, csv:vorlage });
+	assert.deepEqual(beispiel, { created:1, errors:[] });
+});
+
+test('Nur der Beleglauf bewertet vorhandene Optionen, der Gesamtlauf protokolliert ausgeschaltete Belege', async () => {
+	const t = await setup(), { beleg } = await t.add();
+	for (let i = 0; i < 5; i++) await run(t.env, 'fare_put', { fare:payload({ beleg:beleg.id, school:t.school, betrag:100 + i * 4, geprueft:true }) });
+	const o = { id:'op-beleg', group:t.group, school:t.school, event:t.event, mode:'bahn', dir:'hin', dep:null, arr:null, minutes:120, transfers:0,
+		legs:[], agencies:[], selected:true, rank:1, requestedDate:'2027-03-10', date:'2027-03-10', substitute:false, needsExtraDay:false, estimated:false,
+		source:{ name:'Test', at }, prices:[{ total:120, perPerson:30, currency:'EUR', source:'Formel', at, status:'schaetzung' },
+			{ total:140, perPerson:35, currency:'EUR', source:'Tarif', at, status:'tarif' }], links:[], hints:[] };
+	await t.store.put('option', o);
+	await run(t.env, 'run_event', { event:t.event, group:t.group, only:'belege_historie' });
+	const price = bestPrice((await t.store.list('option'))[0]);
+	assert.deepEqual([price.status, price.tool, price.total, price.perPerson], ['beleg', 'belege_historie', 108, 27]);
+	assert.match(price.source, /5 Belege ab 2026 \(Relation\)/);
+	assert.ok(price.at);
+	const einzeln = await run(t.env, 'fetch_prices', { option:o.id, provider:'belege_historie' });
+	assert.equal(einzeln.price.status, 'beleg');
+	const stats = await run(t.env, 'receipt_stats');
+	assert.equal(stats.anzahl, 5);
+	assert.equal(stats.geprueft, 5);
+	assert.equal(stats.relationen[0].median, 27);
+	assert.equal(t.urls.length, 0);
+	await t.store.setProvider('belege_historie', false);
+	await t.store.setProvider('transitous', false);
+	const result = await run(t.env, 'run_event', { event:t.event, group:t.group });
+	assert.equal(result.done, true);
+	assert.ok(t.store.entries.some(e => e.run === result.run && e.provider === 'belege_historie' && e.state === 'uebersprungen'));
+	assert.ok(!(await t.store.list('option'))[0].prices.some(p => p.status === 'beleg'));
+});
+
+test('Löschfrist ist ein Kalenderdatum drei oder fünf Jahre nach der Schlusszahlung', async () => {
+	const { loeschfrist } = await logic();
+	assert.equal(loeschfrist({ schlusszahlung:'2027-03-10' }), '2032-03-10');
+	assert.equal(loeschfrist({ schlusszahlung:'2027-03-10', zuschussBis60000:true }), '2030-03-10');
+	assert.equal(loeschfrist({}), null);
+	const t = await setup();
+	await run(t.env, 'upsert_event', { id:t.event, schlusszahlung:'2027-03-10', zuschussBis60000:true });
+	await run(t.env, 'upsert_event', { id:t.event, name:'Neuer Name' });
+	assert.equal((await run(t.env, 'list_events'))[0].loeschfrist, '2030-03-10');
+});

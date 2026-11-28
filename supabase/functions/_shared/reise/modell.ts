@@ -6,14 +6,15 @@
  */
 import { DIRS, isDate, isTime, MODES, PRICE_PRIORITY, STATUS, type Budget, type Dir, type Mode, type Status, QUELLEN } from './rechnen.ts';
 
-export type Kind = 'event' | 'school' | 'group' | 'option';
-export const KINDS: Kind[] = ['event', 'school', 'group', 'option'];
+export type Kind = 'event' | 'school' | 'group' | 'option' | 'beleg' | 'belegpreis';
+export const KINDS: Kind[] = ['event', 'school', 'group', 'option', 'beleg', 'belegpreis'];
 
 export interface Station { name: string; id: string; lat: number; lon: number }
 export interface Event {
 	id: string; name: string; place: string; lat: number; lon: number; station: Station | null; airports: string[];
 	arrivalDate: string; departureDate: string; latestArrival: string; earliestDeparture: string;
 	programYear: number; flightFromHours: number; tz: string;
+	schlusszahlung?: string | null; zuschussBis60000?: boolean;
 }
 export interface School {
 	id: string; name: string; place: string; country: string; lat: number | null; lon: number | null;
@@ -41,7 +42,31 @@ export interface Option {
 	source: { name: string; at: string; note?: string };
 	prices: Price[]; links: { label: string; url: string }[]; hints: { text: string; url: string }[];
 }
-export type AnyDoc = Event | School | Group | Option;
+export const BELEG_MODES = [...MODES, 'reisebus', 'pkw', 'sonstig'] as const;
+export type BelegMode = (typeof BELEG_MODES)[number];
+export const BELEG_ARTEN = ['pdf', 'bild', 'email', 'excel', 'sonstig'] as const;
+export const BELEG_TYPEN = ['ticket', 'rechnung', 'buchung', 'angebot', 'liste', 'unbekannt'] as const;
+export const BELEG_STATUS = ['neu', 'pruefen', 'fertig', 'verworfen'] as const;
+export interface Beleg {
+	id: string; sha256: string; art: (typeof BELEG_ARTEN)[number]; typ: (typeof BELEG_TYPEN)[number];
+	bezeichnung: string; // Keine Personennamen.
+	seiten: number | null; eingang: string; summe: number | null; waehrung: string | null; status: (typeof BELEG_STATUS)[number];
+}
+export interface FeldInfo { fundstelle: string; konfidenz: number }
+export interface Belegpreis {
+	id: string; beleg: string; seite: number | null; school: string | null; event: string | null;
+	ziel: { name: string; lat: number; lon: number } | null;
+	dir: Dir | 'beide'; mode: BelegMode; von: string; nach: string; betrag: number; waehrung: string;
+	kurs: number | null; kursDatum: string | null; kursQuelle: string | null; betragEur: number | null;
+	jugendliche: number; erwachsene: number; proPersonEur: number | null; km: number | null;
+	tarif: string; // Keine Personennamen.
+	gruppentarif: boolean | null; buchungsdatum: string | null; reisedatum: string; vorlaufTage: number | null;
+	buchungHash: string | null; herkunft: 'hand' | 'tabelle' | 'ki'; felder: Record<string, FeldInfo>;
+	hinweise: string[]; geprueft: boolean;
+	notiz: string; // Keine Personennamen.
+	at: string;
+}
+export type AnyDoc = Event | School | Group | Option | Beleg | Belegpreis;
 
 const str = (v: unknown, max: number, min = 0) => typeof v === 'string' && v.length >= min && v.length <= max;
 const num = (v: unknown, lo: number, hi: number) => typeof v === 'number' && isFinite(v) && v >= lo && v <= hi;
@@ -66,13 +91,72 @@ export function priceError(p: unknown): string | null {
 	return null;
 }
 
+export const belegDatum = (v: unknown): v is string =>
+	isDate(v) && new Date(v + 'T00:00:00Z').toISOString().slice(0, 10) === v;
+export const belegHash = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
+export const isCurrency = (v: unknown): v is string => typeof v === 'string' && /^[A-Z]{3}$/.test(v);
+const belegIso = (v: unknown) => iso(v) && typeof v === 'string' && belegDatum(v.slice(0, 10))
+	&& /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(v);
+const nullable = (v: unknown, check: (value: unknown) => boolean) => v === null || check(v);
+const id = (v: unknown) => typeof v === 'string' && ID.test(v);
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const fields = (value: Record<string, unknown>, keys: string) => Object.keys(value).every((key) => keys.split(' ').includes(key));
+const page = (v: unknown) => int(v, 1, 100000);
+const amount = (v: unknown) => num(v, 0, 1e6);
+const money = (v: unknown) => num(v, 0, Number.MAX_SAFE_INTEGER);
+
+const BELEG_KEYS = 'id sha256 art typ bezeichnung seiten eingang summe waehrung status';
+const FARE_KEYS = 'id beleg seite school event ziel dir mode von nach betrag waehrung kurs kursDatum kursQuelle betragEur '
+	+ 'jugendliche erwachsene proPersonEur km tarif gruppentarif buchungsdatum reisedatum vorlaufTage buchungHash herkunft felder hinweise geprueft notiz at';
+
+function belegError(b: Beleg, source: Record<string, unknown>): string | null {
+	if (!fields(source, BELEG_KEYS)) return 'Beleg enthält unbekannte Felder.';
+	if (!belegHash(b.sha256)) return 'SHA-256 des Belegs ungültig.';
+	if (!BELEG_ARTEN.includes(b.art) || !BELEG_TYPEN.includes(b.typ) || !BELEG_STATUS.includes(b.status)) return 'Belegart, Typ oder Status ungültig.';
+	if (!str(b.bezeichnung, 120, 1) || !nullable(b.seiten, page) || !belegIso(b.eingang)) return 'Bezeichnung, Seiten oder Eingangsdatum ungültig.';
+	if (!nullable(b.summe, amount) || !nullable(b.waehrung, isCurrency)) return 'Summe oder Währung des Belegs ungültig.';
+	return null;
+}
+
+function fareError(f: Belegpreis, source: Record<string, unknown>): string | null {
+	if (!fields(source, FARE_KEYS)) return 'Belegpreis enthält unbekannte Felder.';
+	const target = (z: unknown) => object(z) && fields(z, 'name lat lon') && str(z.name, 120, 1) && num(z.lat, -90, 90) && num(z.lon, -180, 180);
+	if (!id(f.beleg) || !nullable(f.seite, page) || !nullable(f.school, id) || !nullable(f.event, id) || !nullable(f.ziel, target)) {
+		return 'Beleg, Seite oder Zuordnung ungültig.';
+	}
+	if ((!DIRS.includes(f.dir as Dir) && f.dir !== 'beide') || !BELEG_MODES.includes(f.mode) || !str(f.von, 120) || !str(f.nach, 120)) {
+		return 'Richtung, Verkehrsmittel oder Orte ungültig.';
+	}
+	if (!amount(f.betrag) || !isCurrency(f.waehrung)) return 'Betrag oder Währung ungültig.';
+	if (!int(f.jugendliche, 0, 60) || !int(f.erwachsene, 0, 20) || f.jugendliche + f.erwachsene < 1) return 'Personenzahlen ungültig.';
+	if (!nullable(f.kurs, (v) => typeof v === 'number' && v > 0 && Number.isFinite(v))
+		|| !nullable(f.kursDatum, belegDatum) || !nullable(f.kursQuelle, (v) => str(v, 300, 1))) return 'Kursangaben ungültig.';
+	if (!nullable(f.betragEur, money) || !nullable(f.proPersonEur, money) || !nullable(f.km, (v) => num(v, 0, 20020))) return 'Berechnete Beträge oder Distanz ungültig.';
+	if (!str(f.tarif, 120) || !nullable(f.gruppentarif, (v) => typeof v === 'boolean')) return 'Tarif ungültig.';
+	if (!nullable(f.buchungsdatum, belegDatum) || !belegDatum(f.reisedatum) || !nullable(f.vorlaufTage, (v) => Number.isSafeInteger(v))) return 'Reise- oder Buchungsdatum ungültig.';
+	if (!nullable(f.buchungHash, belegHash) || !['hand', 'tabelle', 'ki'].includes(f.herkunft)) return 'Buchungshash oder Herkunft ungültig.';
+	if (!object(f.felder) || Object.keys(f.felder).length > 30 || !Object.entries(f.felder).every(([key, v]) =>
+		/^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(key) && !/^(name|filename|bookingNumber)$/i.test(key) && object(v)
+		&& fields(v, 'fundstelle konfidenz') && str(v.fundstelle, 200) && num(v.konfidenz, 0, 1))) return 'Fundstellen oder Konfidenz ungültig.';
+	if (!Array.isArray(f.hinweise) || f.hinweise.length > 40 || !f.hinweise.every((v) => str(v, 300))
+		|| typeof f.geprueft !== 'boolean' || !str(f.notiz, 300) || !belegIso(f.at)) return 'Hinweise, Prüfung, Notiz oder Stand ungültig.';
+	if (f.geprueft && (f.school === null || f.ziel === null || f.betragEur === null || f.proPersonEur === null || f.km === null)) {
+		return 'Zum Prüfen fehlen Schule, Zielort, Euro-Betrag, Preis pro Person oder Luftlinie.';
+	}
+	return null;
+}
+
 /** null = in Ordnung, sonst der Grund. */
 export function validate(kind: Kind, d: unknown): string | null {
 	if (!d || typeof d !== 'object' || Array.isArray(d)) return 'Kein Objekt';
 	const o = d as Record<string, unknown>;
 	if (typeof o.id !== 'string' || !ID.test(o.id)) return 'Ungültige ID';
+	if (kind === 'beleg') return belegError(d as Beleg, o);
+	if (kind === 'belegpreis') return fareError(d as Belegpreis, o);
 	if (kind === 'event') {
 		const e = d as Event;
+		if (e.schlusszahlung !== undefined && !nullable(e.schlusszahlung, belegDatum)) return 'Datum der Schlusszahlung ungültig.';
+		if (e.zuschussBis60000 !== undefined && typeof e.zuschussBis60000 !== 'boolean') return 'Zuschusskennzeichen ungültig.';
 		if (!str(e.name, 120, 1) || !str(e.place, 120, 1)) return 'Projektwoche braucht Name und Zielort';
 		if (!num(e.lat, -90, 90) || !num(e.lon, -180, 180)) return 'Zielkoordinaten fehlen';
 		if (!station(e.station)) return 'Zielbahnhof ungültig';
