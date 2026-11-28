@@ -495,3 +495,53 @@ test('Modus- und Landfilter wählen dieselben Punkte für Diagramme und Datentab
 test('KI-Übernahme gibt die Gesamtzahl der Reisenden an den Server weiter', () => {
  assert.match(html, /personenGesamt:\s*preis\.personen_gesamt/);
 });
+
+test('Ablage zeigt nur laufende Belege und solche mit Handlungsbedarf', () => {
+ const offen = belegFunktion('belegOffen');
+ for (const zustand of ['wartet', 'hochladen', 'dateipruefung', 'lesen', 'ungelesen', 'fehler', 'pruefen']) assert.equal(offen(zustand), true, zustand);
+ for (const zustand of ['erledigt', 'verworfen']) assert.equal(offen(zustand), false, zustand);
+});
+
+test('Belegsuche liefert jeden Belegpreis als Zeile und findet über Schule, Ziel, Reiseweg und Bezeichnung', () => {
+ const suche = belegFunktion('belegSuche');
+ const schools = [{ id:'s1', name:'Deutsche Schule', place:'Dunakeszi', country:'HU' }, { id:'s2', name:'Deutsche Schule', place:'Stara Zagora', country:'BG' }];
+ const events = [{ id:'e1', name:'SB 03-2027', place:'Lübeck' }];
+ const belege = [
+  { id:'b1', bezeichnung:'Abrechnung März', eingang:'2026-11-01T10:00:00Z', zustand:'erledigt', anmerkung:'' },
+  { id:'b2', bezeichnung:'Ticket Sofia', eingang:'2026-11-03T10:00:00Z', zustand:'pruefen', anmerkung:'Rückfrage offen' },
+  { id:'b3', bezeichnung:'Scan ohne Preise', eingang:'2026-11-02T10:00:00Z', zustand:'ungelesen', anmerkung:'' }
+ ];
+ const preise = [
+  { id:'p1', beleg:'b1', school:'s1', event:'e1', ziel:null, dir:'hin', mode:'bahn', von:'Budapest', nach:'Lübeck', route:'Bahn über Wien', reisedatum:'2026-03-02', tarif:'' , notiz:'' },
+  { id:'p2', beleg:'b1', school:'s1', event:'e1', ziel:null, dir:'rueck', mode:'bahn', von:'Lübeck', nach:'Budapest', route:'', reisedatum:'2026-03-08', tarif:'', notiz:'' },
+  { id:'p3', beleg:'b2', school:'s2', event:null, ziel:{ name:'Weimar' }, dir:'hin', mode:'flug', von:'Sofia', nach:'Berlin', route:'Flug Sofia – Berlin', reisedatum:'2025-09-01', tarif:'', notiz:'' }
+ ];
+ const alle = suche(belege, preise, schools, events);
+ assert.deepEqual(Array.from(alle, r => [r.beleg.id, r.preis?.id ?? null]), [['b2', 'p3'], ['b3', null], ['b1', 'p1'], ['b1', 'p2']]);
+ assert.equal(alle[0].schule, 'Deutsche Schule – Stara Zagora (BG)');
+ assert.equal(alle[0].ziel, 'Weimar');
+ assert.equal(alle[2].ziel, 'Lübeck');
+ const ids = (optionen) => Array.from(suche(belege, preise, schools, events, optionen), r => r.preis?.id ?? r.beleg.id);
+ assert.deepEqual(ids({ text:'dunakeszi' }), ['p1', 'p2']);
+ assert.deepEqual(ids({ text:'LÜBECK wien' }), ['p1']);
+ assert.deepEqual(ids({ text:'flug' }), ['p3']);
+ assert.deepEqual(ids({ text:'scan' }), ['b3']);
+ assert.deepEqual(ids({ text:'rückfrage' }), ['p3']);
+ assert.deepEqual(ids({ text:'gibt es nicht' }), []);
+ assert.deepEqual(ids({ zustand:'erledigt' }), ['p1', 'p2']);
+ assert.deepEqual(ids({ zustand:'pruefen', text:'bahn' }), []);
+});
+
+test('Ablage, Belegsuche und Analyse sind getrennte Bereiche mit eigener Adresse', () => {
+ for (const ziel of ['ablage', 'belege', 'analyse']) assert.match(html, new RegExp(`<a class="railbtn" href="#/${ziel}" data-go="${ziel}"`), ziel);
+ const bereich = belegFunktion('belegBereich');
+ assert.deepEqual(['eingang', 'suche', 'auswertung'].map(bereich), ['ablage', 'belege', 'analyse']);
+ assert.ok(!html.includes('data-act="belegTab"'), 'keine Reiter mehr');
+ assert.ok(!html.includes('data-act="belegFilter"'), 'Ablage ohne Filterknöpfe');
+ assert.match(html, /data-beleg-suche/);
+ const tabelle = belegFunktion('belegSuchTabelle');
+ const out = tabelle([{ beleg:{ id:'b1', bezeichnung:'<b>Bogen</b>', zustand:'erledigt' }, preis:null, schule:'', ziel:'' }]);
+ assert.match(out, /&lt;b&gt;Bogen/);
+ assert.match(out, /data-act="belegOeffnen" data-id="b1"/);
+ assert.match(tabelle([]), /Keine Belege/);
+});

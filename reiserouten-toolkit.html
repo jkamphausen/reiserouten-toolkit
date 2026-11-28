@@ -243,6 +243,13 @@
   .receipt-form [hidden]{ display:none; }
   .receipt-form .note{ overflow-wrap:anywhere; }
   .receipt-rows td{ border-bottom:1px solid var(--line); }
+  .receipt-search td{ vertical-align:top; }
+  .receipt-search .back-link{ min-width:150px; text-align:left; font-weight:600; }
+  .receipt-search td:nth-last-child(2){ min-width:220px; }
+  .receipt-search td:nth-last-child(n+3):nth-last-child(-n+6){ white-space:nowrap; }
+  .receipt-search tr.receipt-first > *{ border-top:1px solid var(--line); }
+  .receipt-search tbody td{ border-bottom:0; }
+  .receipt-suchfeld{ flex:1 1 320px; }
   .chart-kpis{ grid-template-columns:repeat(auto-fit,minmax(min(100%, 160px),1fr)); }
   .chart-filter{ display:flex; align-items:flex-start; flex-wrap:wrap; gap:12px 22px; }
   .chart-filter fieldset{ border:0; padding:0; margin:0; min-width:0; }
@@ -445,9 +452,17 @@ const SideUI = (() => {
     <button class="railbtn" data-go="karte" aria-label="Karte" title="Karte">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/></svg>
     </button>
-    <a class="railbtn" href="#/belege" data-go="belege" aria-label="Belege" title="Belege">
+    <a class="railbtn" href="#/ablage" data-go="ablage" aria-label="Belege ablegen" title="Belege ablegen">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4m0 0L8 8m4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg>
+    </a>
+    <a class="railbtn" href="#/belege" data-go="belege" aria-label="Belegsuche" title="Belegsuche">
       <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
         stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6m-6 4h6"/></svg>
+    </a>
+    <a class="railbtn" href="#/analyse" data-go="analyse" aria-label="Analyse" title="Analyse">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+        stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20v-9m7 9V4m7 16v-6M3 20h18"/></svg>
     </a>
     <span class="railsep"></span>
     <button class="railbtn" data-go="quellen" aria-label="Werkzeuge und Protokoll" title="Werkzeuge und Protokoll">
@@ -644,6 +659,58 @@ function belegZeile(beleg, preise = []){
     || (preise.length ? `${preise.length} ${preise.length === 1 ? "Preis" : "Preise"}${betrag}`
       : beleg.datei ? "Keine Preise erfasst" : "Keine Datei gespeichert");
   return { zeichen, wort, klasse, info };
+}
+/* Drei Bereiche teilen sich die Ansicht "belege": Adresse → innerer Bereich. */
+const BELEG_BEREICH = { ablage:"eingang", belege:"suche", analyse:"auswertung" };
+function belegBereich(tab){
+  return Object.keys(BELEG_BEREICH).find(key => BELEG_BEREICH[key] === tab) ?? "belege";
+}
+/* Die Ablage zeigt nur, was noch läuft oder Handlungsbedarf hat. */
+function belegOffen(zustand){
+  return !["erledigt", "verworfen"].includes(zustand);
+}
+/* Eine Zeile je Belegpreis, Belege ohne Preis als eigene Zeile; neueste Belege zuerst. */
+function belegSuche(belege, preise, schools, events, { text = "", zustand = "" } = {}){
+  const worte = text.toLocaleLowerCase("de").split(/\s+/).filter(Boolean);
+  const zeilen = [];
+  for (const beleg of [...belege].sort((a, b) => String(b.eingang).localeCompare(String(a.eingang)))){
+    const eigene = preise.filter(preis => preis.beleg === beleg.id);
+    const stand = beleg.zustand ?? belegZeile(beleg, eigene).klasse;
+    if (zustand && (zustand === "offen" ? !belegOffen(stand) : stand !== zustand)) continue;
+    for (const preis of eigene.length ? eigene : [null]){
+      const school = schools.find(s => s.id === preis?.school);
+      const schule = school ? schulName(school) : "";
+      const ziel = events.find(e => e.id === preis?.event)?.place ?? preis?.ziel?.name ?? "";
+      const heu = [beleg.bezeichnung, beleg.anmerkung, schule, ziel, preis?.von, preis?.nach, preis?.route,
+        chartModi[preis?.mode] ?? preis?.mode, preis?.reisedatum, preis?.tarif, preis?.notiz, preis?.besonderheitText]
+        .filter(Boolean).join(" ").toLocaleLowerCase("de");
+      if (worte.every(wort => heu.includes(wort))) zeilen.push({ beleg, preis, schule, ziel });
+    }
+  }
+  return zeilen;
+}
+function belegSuchTabelle(zeilen, { modus = {}, richtung = {}, datum = d => d } = {}){
+  if (!zeilen.length) return '<p class="src">Keine Belege für diese Suche.</p>';
+  const spalten = ["Beleg", "Zustand", "Schule", "Ziel", "Reise", "Reisedatum", "Betrag", "Personen", "je Person",
+    "Reiseweg", "Auswertung"];
+  const rows = zeilen.map(({ beleg, preis, schule, ziel }, index) => {
+    const erste = zeilen[index - 1]?.beleg.id !== beleg.id; // Beleg und Zustand stehen einmal je Beleg
+    const spanne = zeilen.filter(zeile => zeile.beleg.id === beleg.id).length;
+    const { zeichen, wort, klasse } = belegZeile(beleg, preis ? [preis] : []);
+    const fremd = preis && preis.waehrung !== "EUR";
+    const werte = preis ? [schule || "–", ziel || "–", `${modus[preis.mode] ?? preis.mode} · ${richtung[preis.dir] ?? preis.dir}`,
+      datum(preis.reisedatum) || "–",
+      `${belegDezimal(preis.betrag)} ${fremd ? preis.waehrung : "€"}${fremd && preis.betragEur != null ? ` (${belegDezimal(preis.betragEur)} €)` : ""}`,
+      `${preis.jugendliche ?? 0} + ${preis.erwachsene ?? 0}`, preis.proPersonEur == null ? "–" : belegDezimal(preis.proPersonEur) + " €",
+      preis.route || "–", preis.zaehlt === false ? "ausgenommen" : preis.geprueft ? "zählt" : "ungeprüft"]
+      : ["–", "–", "–", "–", "–", "–", "–", "–", "keine Preise"];
+    return `<tr${erste ? ' class="receipt-first"' : ""}>${erste ? `<td rowspan="${spanne}">
+        <button class="back-link" data-act="belegOeffnen" data-id="${esc(beleg.id)}">${esc(beleg.bezeichnung)}</button></td>
+      <td rowspan="${spanne}"><span class="receipt-state ${esc(klasse)}"><span aria-hidden="true">${esc(zeichen)}</span> ${esc(wort)}</span></td>` : ""}
+      ${werte.map(wert => `<td>${esc(wert)}</td>`).join("")}</tr>`;
+  }).join("");
+  return `<div class="scroll"><table class="list receipt-rows receipt-search"><thead><tr>${spalten.map(spalte =>
+    `<th scope="col">${esc(spalte)}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function fareFromKi(preis, beleg, waehrungBeleg){
   const felder = { ...preis.felder };
@@ -899,8 +966,8 @@ const ui = {
   view: "wochen", id: null, cmp: null, cmpFor: null, sort: { key: "school", dir: 1 }, land: "", busy: false,
   progress: null, weekTools: null, weekToolsFor: null, history: null, historyFor: null, historyCounts: new Map(), importResult: null, resolve: null, status: null, log: null, editEvent: null, openOptions: new Set(),
   kiAgain: null, kiInfo: null, mapAll: false, budgetTried: new Set(), budgetPending: new Set(),
-  belegTab:"eingang", belege:null, belegStats:null, belegVisit:0, belegResult:null,
-  belegImport:null, belegProgress:null, belegFilter:"alle", belegConfirm:null, belegPreview:null, belegLoadFailed:false, belegStatsFailed:false,
+  belegTab:"suche", belegSuchText:"", belegSuchZustand:"", belege:null, belegStats:null, belegVisit:0, belegResult:null,
+  belegImport:null, belegProgress:null, belegConfirm:null, belegPreview:null, belegLoadFailed:false, belegStatsFailed:false,
   belegKiAgain:new Set(), belegKiSammel:null, belegVorlaeufig:false, belegLeseId:null,
   belegChartModi:new Set(Object.keys(chartModi)), belegChartLand:""
 };
@@ -953,13 +1020,15 @@ function applyRemote(changes){
   else if (!ui.busy) render();
 }
 
-/* ---------- Routen: #/wochen · #/woche/<id> · #/schule/<gruppe> · #/karte/<id> · #/belege[/<id>] · #/quellen ---------- */
+/* ---------- Routen: #/wochen · #/woche/<id> · #/schule/<gruppe> · #/karte/<id> · #/ablage · #/belege[/<id>] · #/analyse · #/quellen ---------- */
 function go(view, id){ location.hash = "#/" + view + (id ? "/" + encodeURIComponent(id) : ""); }
 function applyRoute(){
   const previous = currentScope(), previousView = ui.view;
   const m = /^#\/(\w+)(?:\/(.+))?$/.exec(location.hash) || [];
-  ui.view = ["wochen", "woche", "schule", "karte", "belege", "quellen"].includes(m[1]) ? m[1] : "wochen";
-  ui.id = m[2] ? decodeURIComponent(m[2]) : null;
+  const bereich = BELEG_BEREICH[m[1]];
+  ui.view = bereich ? "belege" : ["wochen", "woche", "schule", "karte", "quellen"].includes(m[1]) ? m[1] : "wochen";
+  ui.id = m[2] && (!bereich || m[1] === "belege") ? decodeURIComponent(m[2]) : null;
+  if (bereich && !ui.id) ui.belegTab = bereich; // die Korrekturansicht merkt sich so, woher sie geöffnet wurde
   if ((ui.view === "woche" || ui.view === "karte") && !ev(ui.id)) ui.id = ev(lastEvent()) ? lastEvent() : (D.events[0] || {}).id || null;
   if ((ui.view === "woche" || ui.view === "karte") && !ui.id) ui.view = "wochen";
   if (ui.view === "schule" && !D.groups.some(g => g.id === ui.id)) ui.view = "wochen";
@@ -990,7 +1059,8 @@ function applyRoute(){
 /* ---------- Ansichten ---------- */
 function render(){
   for (const b of document.querySelectorAll("[data-go]")){
-    if (b.dataset.go === ui.view || (ui.view === "schule" && b.dataset.go === "woche")) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    const aktiv = ui.view === "belege" ? belegBereich(ui.belegTab) : ui.view === "schule" ? "woche" : ui.view;
+    if (b.dataset.go === aktiv) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   }
   const v = qs("#view");
   const mapAction = document.activeElement?.dataset.act;
@@ -1195,7 +1265,7 @@ function sideWoche(){
   ${weekToolPanel(e.id)}${visibleRun() ? progressPanel(ui.progress) : ""}${historyPanel(e.id)}${ui.importResult ? importPanel() : ""}`;
 }
 function currentScope(){
-  return `${ui.view}:${ui.id ?? ""}`;
+  return `${ui.view}:${ui.id ?? (ui.view === "belege" ? ui.belegTab : "")}`;
 }
 function weekId(){
   return ui.view === "woche" ? ui.id : ui.view === "schule" ? D.groups.find(g => g.id === ui.id)?.event : null;
@@ -2022,12 +2092,7 @@ function belegVerarbeitung(){
   }
   eintraege.sort((a, b) => String(b.eingang).localeCompare(String(a.eingang)));
   const korrektur = row => ["fehler", "pruefen"].includes(row.zustand);
-  const arbeit = row => ["wartet", "hochladen", "dateipruefung", "lesen", "ungelesen"].includes(row.zustand);
-  const filters = [
-    ["alle", "Alle", () => true], ["pruefen", `Braucht Korrektur (${eintraege.filter(korrektur).length})`, korrektur],
-    ["arbeit", "In Arbeit", arbeit], ["erledigt", "Erledigt", row => row.zustand === "erledigt"]
-  ];
-  const sichtbare = eintraege.filter(filters.find(([key]) => key === ui.belegFilter)[2]);
+  const sichtbare = eintraege.filter(row => belegOffen(row.zustand));
   const rows = sichtbare.map(entry => {
     const { zeichen, wort, klasse, info } = belegZeile(entry, entry.preise);
     const content = `<span class="receipt-state"><span aria-hidden="true">${esc(zeichen)}</span> ${esc(wort)}</span>
@@ -2039,12 +2104,10 @@ function belegVerarbeitung(){
   const ids = new Set(result?.rows.map(row => row.beleg?.id).filter(Boolean) ?? []);
   const fertig = eintraege.filter(b => ids.has(b.id) && b.zustand === "erledigt").length;
   const probleme = eintraege.filter(b => (ids.has(b.id) || !b.id) && korrektur(b)).length;
-  return `<h2>Verarbeitung</h2>
-    <div class="row" aria-label="Belege filtern">${filters.map(([key, label]) =>
-      `<button class="btn small" data-act="belegFilter" data-id="${key}" aria-pressed="${key === ui.belegFilter}">
-        ${esc(label)}</button>`).join("")}</div>
+  return `<h2>In Arbeit und offen</h2>
     <div class="stack">
-      ${rows ? `<ul class="stack receipt-list">${rows}</ul>` : '<p class="src">Keine Belege für diesen Filter.</p>'}
+      ${rows ? `<ul class="stack receipt-list">${rows}</ul>`
+        : '<p class="src">Nichts offen. Erledigte Belege stehen in der <a class="back-link" href="#/belege">Belegsuche</a>.</p>'}
       ${result ? `<p class="src">${esc(ids.size)} Belege · ${esc(fertig)} erledigt · ${esc(probleme)} brauchen Korrektur
         · Kosten ${esc(belegKiCent(result.cents))} ct</p>
         ${result.stoppGrund ? `<p class="note warn">${esc(result.stoppGrund)}</p>` : ""}
@@ -2178,7 +2241,8 @@ function belegAufbewahrung(beleg){
 
 function belegKorrektur(){
   const beleg = belegById(ui.id);
-  const back = '<a class="back-link" href="#/belege">← Belege</a>';
+  const heim = belegBereich(ui.belegTab);
+  const back = `<a class="back-link" href="#/${heim}">← ${{ ablage:"Belege ablegen", belege:"Belegsuche", analyse:"Analyse" }[heim]}</a>`;
   if (!beleg) return `<section class="panel stack receipt-head">${back}
     ${ui.belegLoadFailed ? '<button class="btn small" data-act="belegRetry">Beleg erneut laden</button>'
       : `<p>${ui.belege ? "Beleg nicht gefunden." : "Beleg wird geladen …"}</p>`}</section>`;
@@ -2377,15 +2441,38 @@ function belegChartTooltip(marke, event){
   tooltip.style.top = Math.max(8, Math.min(y + 12, innerHeight - tooltip.offsetHeight - 8)) + "px";
 }
 
+function belegSuchErgebnis(){
+  const zeilen = belegSuche(ui.belege.belege, ui.belege.preise, D.schools, D.events,
+    { text:ui.belegSuchText, zustand:ui.belegSuchZustand });
+  const belege = new Set(zeilen.map(zeile => zeile.beleg.id)).size;
+  return `<p class="src" role="status">${esc(belege)} von ${esc(ui.belege.belege.length)} Belegen ·
+    ${esc(zeilen.filter(zeile => zeile.preis).length)} Preise</p>
+    ${belegSuchTabelle(zeilen, { modus:BELEG_MODE, richtung:{ ...DIR, beide:"Hin und zurück" }, datum:dmy })}`;
+}
+function belegSuchAnsicht(){
+  const zustaende = [["", "Alle"], ["offen", "Offen"], ["erledigt", "Erledigt"], ["verworfen", "Verworfen"]];
+  return `<section class="panel stack">
+    <div class="row">
+      <label class="field receipt-suchfeld"><span class="lbl">Suche</span><input type="search" data-beleg-suche
+        value="${esc(ui.belegSuchText)}" placeholder="Schule, Ort, Ziel, Reiseweg, Bezeichnung"></label>
+      ${belegField("Zustand", `<select data-beleg-suchzustand>${belegSelect(zustaende, ui.belegSuchZustand)}</select>`)}
+    </div>
+    <div class="stack" data-beleg-suchergebnis>${belegSuchErgebnis()}</div>
+  </section>`;
+}
 function viewBelege(){
   if (ui.id) return belegKorrektur();
-  const tabs = { eingang:"Belege", auswertung:"Auswertung" }, tab = ui.belegTab;
-  return `<section class="panel stack receipt-head"><h1>Belege</h1><div class="row" aria-label="Belegansichten">
-    ${Object.entries(tabs).map(([key, label]) => `<button class="btn" data-act="belegTab" data-id="${key}"
-      aria-pressed="${key === tab}">${esc(label)}</button>`).join("")}
-  </div></section>
+  const tab = ui.belegTab;
+  const kopf = {
+    eingang:["Belege ablegen", "Dateien ablegen; rechts steht, was noch läuft oder deine Korrektur braucht."],
+    suche:["Belegsuche", "Alle erfassten Belege mit ihren gespeicherten Preisen."],
+    auswertung:["Analyse", "Was die Belege über Reisekosten und Budget zeigen."]
+  }[tab];
+  const inhalt = { eingang:belegEingang, suche:belegSuchAnsicht,
+    auswertung:() => (ui.belegStats?.kennzahlen ? belegDiagramme(ui.belegStats) : "") + belegAuswertung() }[tab];
+  return `<section class="panel stack receipt-head"><h1>${esc(kopf[0])}</h1><p class="muted">${esc(kopf[1])}</p></section>
   ${tab === "auswertung" && ui.belegKiSammel ? `<div data-beleg-ki-sammel>${belegKiSammelPanel()}</div>` : ""}
-  ${ui.belege ? (tab === "auswertung" ? (ui.belegStats?.kennzahlen ? belegDiagramme(ui.belegStats) : "") + belegAuswertung() : belegEingang()) : ui.belegLoadFailed
+  ${ui.belege ? inhalt() : ui.belegLoadFailed
     ? '<section class="panel"><button class="btn small" data-act="belegRetry">Belege erneut laden</button></section>'
     : '<section class="panel"><p class="src">Belege werden geladen …</p></section>'}`;
 }
@@ -2463,9 +2550,10 @@ function redrawBelege({ action, id, form = false } = {}){
   const act = action ?? (root.contains(active) ? active.dataset?.act : null);
   const key = action ? id : active?.dataset?.id;
   const runFocus = focusedRunKey(root);
+  const sucheAktiv = active?.hasAttribute?.("data-beleg-suche"); // Tippen übersteht das Neuzeichnen nach dem Laden
   root.innerHTML = viewBelege();
   const focus = (form ? qs("[data-fare-focus]", root) : belegFocus(root, act, key))
-    ?? (ui.id ? qs("[data-fare-focus]", root) : action ? belegFocus(root, "belegTab", ui.belegTab) : null);
+    ?? (ui.id ? qs("[data-fare-focus]", root) : sucheAktiv ? qs("[data-beleg-suche]", root) : null);
   if (focus) focus.focus({ preventScroll:!form });
   else restoreRunFocus(root, runFocus);
   void showBelegPreview();
@@ -3032,17 +3120,6 @@ function belegFormValues(root){
     [input.dataset.f, input.type === "checkbox" ? input.checked : input.value]));
 }
 
-function setBelegTab(tab){
-  if (tab === ui.belegTab && tab !== "auswertung") return;
-  ui.belegTab = tab;
-  redrawBelege({ action:"belegTab", id:tab });
-  if (tab !== "auswertung") return;
-  const visit = ui.belegVisit;
-  void loadBelegStats().catch(() => {}).then(() => {
-    if (belegAktiv(visit) && !ui.id && ui.belegTab === tab) redrawBelege();
-  });
-}
-
 function belegMeldung(el, message){
   el.textContent = message;
   el.hidden = !message;
@@ -3132,8 +3209,7 @@ async function belegKorrekturSpeichern(action){
         await run("receipt_resolve", { beleg, ...(action === "belegOhnePreise" ? { ohnePreise:true } : {}) }, true);
         toast("Beleg als erledigt gespeichert.");
         if (belegAktiv(visit)){
-          ui.belegTab = "eingang";
-          go("belege");
+          go(belegBereich(ui.belegTab));
         }
       }
     } catch (error){
@@ -3194,8 +3270,7 @@ async function belegLoeschen(action, button){
     } else {
       await run("receipt_delete", { beleg });
       if (ui.belegResult) ui.belegResult.rows = ui.belegResult.rows.filter(row => row.beleg?.id !== beleg);
-      ui.belegTab = "eingang";
-      go("belege");
+      go(belegBereich(ui.belegTab));
     }
     ui.belegConfirm = null;
   });
@@ -3220,15 +3295,13 @@ function belegClick(button){
     return true;
   }
   if (ui.busy) return true;
-  if (act === "belegTab") setBelegTab(id);
   if (act === "belegVorlaeufig") schalteBelegVorlaeufig();
   if (act === "belegKiSammelSchliessen"){
     ui.belegKiSammel = null;
-    redrawBelege({ action:"belegTab", id:ui.belegTab });
+    redrawBelege();
   }
   if (act === "belegRetry") void loadBelegeOnOpen();
-  if (act === "belegOeffnen"){ ui.belegTab = "eingang"; go("belege", id); }
-  if (act === "belegFilter"){ ui.belegFilter = id; zeichneBelegVerarbeitung(); }
+  if (act === "belegOeffnen") go("belege", id);
   if (act === "belegDownload") void downloadBeleg().catch(() => toast("Datei konnte nicht heruntergeladen werden."));
   if (act === "belegDrop") qs("#belegFiles").click();
   if (act === "belegOrdner") qs("#belegFolder").click();
@@ -3283,7 +3356,17 @@ function bindBelege(){
     target.classList.remove("drag");
     void belegAblegen(Array.from(event.dataTransfer.files));
   });
+  view.addEventListener("input", event => {
+    if (!event.target.hasAttribute("data-beleg-suche")) return;
+    ui.belegSuchText = event.target.value;
+    qs("[data-beleg-suchergebnis]", view).innerHTML = belegSuchErgebnis();
+  });
   view.addEventListener("change", event => {
+    if (event.target.hasAttribute("data-beleg-suchzustand")){
+      ui.belegSuchZustand = event.target.value;
+      qs("[data-beleg-suchergebnis]", view).innerHTML = belegSuchErgebnis();
+      return;
+    }
     const modus = event.target.dataset.chartModus;
     if (modus || event.target.hasAttribute("data-chart-land")){
       if (modus && event.target.checked) ui.belegChartModi.add(modus);
@@ -3360,7 +3443,7 @@ const keepForm = () => { if (ui.editEvent) try { Object.assign(ui.editEvent, Obj
 
 async function onClick(ev_){
   const t = ev_.target.closest("[data-act], [data-go]"); if (!t || t.disabled) return;
-  if (t.dataset.go === "belege") return;
+  if (Object.hasOwn(BELEG_BEREICH, t.dataset.go)) return;
   if (t.dataset.go){ go(t.dataset.go, ["woche", "karte"].includes(t.dataset.go) ? (ui.view === "schule" ? (D.groups.find(g => g.id === ui.id) || {}).event : ui.id) || lastEvent() : null); return; }
   const a = t.dataset.act, id = t.dataset.id;
   if (ev_.target.closest("a")) return;
